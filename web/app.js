@@ -500,6 +500,7 @@ const providerDefaults = {
   xai: "grok-2-latest",
   openrouter: "openrouter/free",
   custom: "",
+  ollama: "default-model",
 };
 
 const providerLabels = {
@@ -512,6 +513,7 @@ const providerLabels = {
   xai: "xAI (Grok)",
   openrouter: "OpenRouter gratuito",
   custom: "API compatibile OpenAI",
+  ollama: "Ollama",
 };
 
 let configuredProviders = new Set();
