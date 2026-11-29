@@ -265,6 +265,23 @@ fn call(
     }
 }
 
+/// GET JSON non autenticato: lo usano meteo e geocodifica di Open-Meteo.
+pub fn http_json(url: &str, timeout: Duration) -> Result<Value, String> {
+    let agent = agent(timeout);
+    let mut response = agent
+        .get(url)
+        .header("Accept", "application/json")
+        .header("User-Agent", "nokk-dock-rs/0.1")
+        .call()
+        .map_err(|error| connection_message(&error))?;
+    let status = response.status().as_u16();
+    let text = response.body_mut().read_to_string().unwrap_or_default();
+    if status >= 400 {
+        return Err(format!("Open-Meteo ha risposto {status}."));
+    }
+    Ok(parse(&text))
+}
+
 fn connection_message(error: &ureq::Error) -> String {
     match error {
         ureq::Error::Timeout(_) => "NOKK non ha risposto in tempo.".to_owned(),

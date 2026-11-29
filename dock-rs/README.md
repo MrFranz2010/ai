@@ -1,50 +1,93 @@
-# Chiedi a NOKK — dock in Rust
+# Dock di NOKK — Rust
 
-La finestra «Chiedi a NOKK» scritta in Rust con `egui`/`eframe`, senza Python:
-legge `dock.json`, chiama l'API di NOKK e disegna tutto da sola.
+La barra in stile notch e la finestra «Chiedi a NOKK», scritte in Rust con
+`egui`/`eframe`, senza Python: leggono `dock.json`, interrogano l'API di NOKK e
+disegnano tutto da sole.
 
-Su questo ramo c'è solo questa versione: il dock Python/Tk vive su `nokk-dock`
-e non viene mescolato qui.
+Su questo ramo c'è solo questa versione: il dock Python/Tk vive su `nokk-dock` e
+non viene mescolato qui.
 
-**Stato:** la richiesta funziona per intero — configurazione, `POST /api/v1/chat`,
-job in polling, risposta, errori leggibili. Mancano ancora la barra del dock
-(notch, schede) e la cattura dello schermo.
+**Stato:** la barra funziona per intero (pillola compatta, pannello a schede,
+musica, meteo, ora, appunti, origine della scheda NOKK) e la finestra di
+richiesta è la stessa di prima, aperta dalla scheda NOKK. Manca la copertina
+dell'album e la cattura dello schermo.
 
-![Finestra «Chiedi a NOKK» in Rust](screenshot.png)
+![Barra compatta](screenshot-compact.png)
+
+![Barra aperta sulla scheda Musica](screenshot-dock.png)
 
 ## Perché Rust
 
 Tk disegna bordi, chip e angoli a pixel interi: la barra sembrava «pixelata» e
 il pannello restava squadrato. Con `egui` forme, bordi e testo passano da un
 renderer con antialiasing, gli angoli sono arrotondati davvero e la finestra non
-ha barra del titolo: lo sfondo è trasparente e dentro ci sta il pannello con
-raggio 22.
+ha barra del titolo: lo sfondo è trasparente e dentro ci stanno la pillola e il
+pannello con raggio 22.
 
 ## Requisiti
 
 - toolchain Rust (`rustc` 1.100, `eframe` 0.37, `ureq` 3.5);
 - Linux con X11 e OpenGL (va bene anche software: `LIBGL_ALWAYS_SOFTWARE=1`);
-- Windows/macOS: solo librerie di sistema, ma il binario va compilato lì.
+- comandi di sistema, se ci sono si usano, altrimenti la scheda lo dice:
+
+| Comando | Serve per | Scheda |
+| --- | --- | --- |
+| `playerctl` | brano, artista, stato, durata, controlli | Musica |
+| `xclip` | testo negli appunti su X11 | Appunti |
+| `wl-paste` | testo negli appunti su Wayland | Appunti |
+
+Il meteo non usa comandi: parla direttamente con Open-Meteo (`ureq`), geocodifica
+della città e previsione oraria. La batteria si legge da `/sys/class/power_supply`.
 
 ## Compilazione e avvio
 
 ```bash
 cd dock-rs
 cargo build --release          # binario in target/release/dock-rs (.exe su Windows)
-./target/release/dock-rs
+./target/release/dock-rs        # barra
+./target/release/dock-rs --ask-window   # solo la finestra «Chiedi a NOKK»
 ```
 
 Opzioni della riga di comando:
 
 | Argomento | Valore | Effetto |
 | --- | --- | --- |
-| `--question` | testo | precompila il campo della barra |
-| `--image` | percorso di un'immagine | allega lo screenshot (PNG, JPEG, WebP, GIF) |
-| `--ask` | — | invia subito la domanda iniziale all'avvio |
+| `--ask-window` | — | apre la finestra di richiesta invece della barra |
+| `--question` | testo | precompila il campo della barra (solo ask) |
+| `--image` | percorso di un'immagine | allega lo screenshot (solo ask) |
+| `--ask` | — | invia subito la domanda iniziale all'avvio (solo ask) |
 | `--config` | percorso | usa un `dock.json` diverso da quello di sistema |
 | `--opaque` | — | finestra senza trasparenza: serve su server senza compositor (Xvfb) |
 
-Esempio: `cargo run --release -- --image shot.png --question "Che vedi?" --ask`
+Esempio: `cargo run --release -- --ask-window --image shot.png --question "Che vedi?" --ask`
+
+## La barra
+
+La finestra nasce come **pillola compatta** di 376×46, ancorata in alto al centro
+dello schermo, senza bordi e sempre sopra le altre. Mostra un'icona, una riga
+riassuntiva (brano in ascolto oppure «Nessuna traccia»), il livello di rete o
+batteria e l'ora.
+
+- Quando il puntatore entra nella pillola la finestra si **espande** a 560×306 e
+  mostra il pannello: intestazione con la scheda attiva, riga di chip per
+  cambiare scheda, contenuto.
+- Quando il puntatore esce la finestra si **richiude** dopo 450 ms, così il
+  pannello non sparisce mentre lo si attraversa.
+- La finestra si sposta da sola tenendosi agganciata in alto al centro.
+
+Schede (l'ordine segue `widgets` in `dock.json`):
+
+| Scheda | Cosa mostra |
+| --- | --- |
+| Musica | copertina (icona della nota), brano, artista, barra di avanzamento, indietro/play-pausa/avanti via `playerctl` |
+| Meteo | icona disegnata a mano, temperatura, condizione, città, min/max e ora dell'aggiornamento |
+| Ora | orologio grande, data in italiano, batteria e stato di rete |
+| Appunti | anteprima del testo negli appunti (con `xclip`/`wl-paste`), lunghezza, righe |
+| NOKK | riepilogo della configurazione API e pulsante che lancia `dock-rs --ask-window` |
+
+Le icone (nota, sole, luna, nuvola, pioggia, neve, lampo, nebbia, batteria,
+appunti, NOKK) sono disegnate con le forme di `egui`: niente file, niente font
+di icone, quindi non c'è rischio di glifi mancanti sui sistemi senza font giusti.
 
 ## Configurazione
 
@@ -57,9 +100,6 @@ configurazione del dock.
 | Windows | `%APPDATA%\nokk\dock.json` |
 | override | variabile `NOKK_DOCK_CONFIG`, oppure `--config /percorso/file.json` |
 
-Del file si leggono solo quattro valori della sezione `nokk`; il resto (tema,
-widget, dock) è ignorato perché riguarda la barra, non questa finestra:
-
 ```json
 {
   "nokk": {
@@ -67,16 +107,34 @@ widget, dock) è ignorato perché riguarda la barra, non questa finestra:
     "api_key": "nokk_…",
     "mode": "",
     "timeout": 240
-  }
+  },
+  "weather": {
+    "city": "Roma",
+    "latitude": null,
+    "longitude": null,
+    "units": "metric",
+    "refresh_minutes": 20
+  },
+  "theme": {
+    "preset": "nokk"
+  },
+  "widgets": ["music", "weather", "clock", "clipboard", "nokk"]
 }
 ```
 
 | Chiave | Default | Uso |
 | --- | --- | --- |
-| `base_url` | `http://127.0.0.1:8000` | indirizzo di NOKK (slash finali tolti) |
-| `api_key` | vuoto | header `X-API-Key`; senza chiave la finestra lo dice e non invia |
-| `mode` | vuoto | modalità passata nel payload (`codice`, `studio`, `analista`) |
-| `timeout` | `240` | secondi massimi di attesa per l'intera richiesta (30–900) |
+| `nokk.base_url` | `http://127.0.0.1:8000` | indirizzo di NOKK (slash finali tolti) |
+| `nokk.api_key` | vuoto | header `X-API-Key`; senza chiave la finestra lo dice e non invia |
+| `nokk.mode` | vuoto | modalità passata nel payload (`codice`, `studio`, `analista`) |
+| `nokk.timeout` | `240` | secondi massimi di attesa per l'intera richiesta (30–900) |
+| `weather.city` | `Roma` | città geocodificata da Open-Meteo |
+| `weather.latitude` / `longitude` | vuoti | se presenti saltano la geocodifica |
+| `weather.units` | `metric` | `metric` o `imperial` (°C/°F, km/h/mph) |
+| `weather.refresh_minutes` | `20` | ogni quanto rileggere la previsione (minimo 5) |
+| `theme.preset` | `nokk` | `nokk` (nero), `midnight`, `graphite`, `mint`, `sand` (chiaro) |
+| `theme.background` / `panel` / `border` / `text` / `muted` / `accent` | dal preset | colori `#rrggbb` che sovrascrivono il preset |
+| `widgets` | schede tutte | quali schede mostrare e in che ordine (`music`, `weather`, `clock`, `clipboard`, `nokk`) |
 
 Se il file manca o è corrotto si usano i default e la finestra mostra «Chiave API
 mancante» nel footer. La chiave non finisce mai nei log.
@@ -94,23 +152,32 @@ mancante» nel footer. La chiave non finisce mai nei log.
 4. Ogni errore HTTP è tradotto come nel dock Python: 401 «Chiave API non
    valida…», 429 «Troppe richieste…», 5xx errore interno.
 
-La rete gira su un thread: l'interfaccia riceve gli aggiornamenti per canale e
-resta reattiva mentre NOKK pensa.
+## Come arrivano i dati della barra
+
+Un thread raccoglie tutto ogni 500 ms e manda uno `Snapshot` all'interfaccia,
+che quindi non blocca mai il disegno:
+
+- musica: `playerctl metadata --format` con separatore `\x1f` (stato, titolo,
+  artista, album, posizione, durata) e `playerctl play-pause/next/previous`;
+- appunti: `xclip -selection clipboard -o` oppure `wl-paste --no-newline`;
+- batteria: capacità e stato da `/sys/class/power_supply/BAT*`;
+- meteo: Open-Meteo, con cache nei `refresh_minutes` configurati.
 
 ## Cosa manca
 
-- la barra/notch con le schede (musica, meteo, ora, appunti) — qui c'è solo la
-  finestra di richiesta;
-- la cattura dello schermo: per ora un allegato si passa con `--image`;
-- i colori sono fissi nel preset «nokk» (`Palette::nokk()` in `src/main.rs`):
-  non seguono ancora `theme.*` di `dock.json`;
+- la copertina dell'album: per ora al posto dell'artwork c'è l'icona della nota;
+- la cattura dello schermo: un allegato si passa con `--image`;
+- gli angoli hanno un raggio fisso (23): `theme.radius` non viene ancora letto;
 - il pacchetto `.exe`: richiede `cargo build --release` su Windows.
 
 ## Struttura
 
 | File | Contenuto |
 | --- | --- |
-| `src/main.rs` | finestra egui: barra, allegati, conversazione, footer, chip |
+| `src/main.rs` | scelta fra barra e finestra di richiesta (`--ask-window`) |
+| `src/dock.rs` | barra: pillola compatta, pannello a schede, icone, tema |
+| `src/data.rs` | snapshot periodico: musica, meteo, appunti, batteria, formati italiani |
+| `src/ask.rs` | finestra egui: barra della domanda, allegati, conversazione, footer |
 | `src/api.rs` | lettura di `dock.json`, client HTTP, polling dei job, traduzione errori |
 
 ## Test
@@ -119,11 +186,14 @@ resta reattiva mentre NOKK pensa.
 cargo test
 ```
 
-Otto test coprono la parte senza interfaccia: lettura del file di
+Diciotto test coprono la parte senza interfaccia: lettura del file di
 configurazione, risposta diretta senza job, polling fino a `complete` con
 `X-API-Key` e cronologia, 401 tradotto, chiave mancante, allegato in base64,
-cronologia nell'ordine giusto, default quando il file non c'è. Girano contro un
-server HTTP usa-e-getta su `127.0.0.1`, quindi non serve né rete né NOKK.
+cronologia nell'ordine giusto, default quando il file non c'è, parse di
+`playerctl`, codici meteo con icona ed etichetta, formati di ora e data in
+italiano, metadati incompleti. Girano contro un server HTTP usa-e-getta su
+`127.0.0.1`, quindi non serve né rete né NOKK.
 
-La finestra si verifica guardandola: `cargo run --release -- --ask` con un
-`dock.json` valido.
+Barra e finestra si verificano guardandole: `cargo run --release` con un
+`dock.json` valido, e le due schermate in cima sono prese così (Xvfb, OpenGL
+software).
