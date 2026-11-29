@@ -5,6 +5,7 @@ const WEATHER_REFRESH_MS = 15 * 60 * 1000;
 const PLANNER_REFRESH_MS = 60 * 1000;
 const JOB_POLL_MS = 800;
 const JOB_TIMEOUT_MS = 120 * 1000;
+const WORLD_STORAGE_KEY = "nokk-hub-world-v1";
 
 const WIDGETS = [
   { id: "clock", label: "Orologio" },
@@ -46,6 +47,16 @@ const els = {
   speakReplies: document.getElementById("speak-replies"),
   themeSelect: document.getElementById("theme-select"),
   audio: document.getElementById("player"),
+  worldButton: document.getElementById("world-button"),
+  world: document.getElementById("world"),
+  worldClose: document.getElementById("world-close"),
+  worldAction: document.getElementById("world-action"),
+  worldCity: document.getElementById("world-city"),
+  worldQuery: document.getElementById("world-query"),
+  worldQueryField: document.getElementById("world-query-field"),
+  worldGo: document.getElementById("world-go"),
+  worldStatus: document.getElementById("world-status"),
+  worldResult: document.getElementById("world-result"),
 };
 
 function element(tag, className, text) {
@@ -601,6 +612,157 @@ async function waitForJob(jobId) {
   throw new Error("Nessuna risposta entro due minuti.");
 }
 
+/* Occhio di dio: immagini, aerei e webcam disegnati su richiesta */
+
+function planeDetail(plane) {
+  const parts = [];
+  if (Number.isFinite(plane.altitude_ft)) {
+    parts.push(`${Math.round(plane.altitude_ft).toLocaleString("it-IT")} ft`);
+  }
+  if (Number.isFinite(plane.speed_kmh)) {
+    parts.push(`${Math.round(plane.speed_kmh)} km/h`);
+  }
+  if (Number.isFinite(plane.distance_km)) {
+    parts.push(`${plane.distance_km.toFixed(1)} km`);
+  }
+  if (plane.model) parts.push(plane.model);
+  return parts.join(" · ");
+}
+
+function imageGrid(items) {
+  const grid = element("div", "world-images");
+  for (const item of items.slice(0, 8)) {
+    if (!item || typeof item.url !== "string") continue;
+    const link = document.createElement("a");
+    link.className = "world-image";
+    link.href = item.link || item.url;
+    link.target = "_blank";
+    link.rel = "noreferrer noopener";
+    const picture = document.createElement("img");
+    picture.loading = "lazy";
+    picture.src = item.url;
+    picture.alt = item.caption || "Immagine";
+    link.append(picture, element("span", "world-caption", item.caption || ""));
+    grid.append(link);
+  }
+  return grid;
+}
+
+function renderWorldView(view, container) {
+  if (!view || typeof view !== "object") return;
+  const card = element("div", "world-card");
+  if (view.title) card.append(element("p", "world-title", String(view.title)));
+  if (view.subtitle) card.append(element("p", "world-sub", String(view.subtitle)));
+  const items = Array.isArray(view.items) ? view.items : [];
+  if (view.kind === "images") {
+    if (items.length) card.append(imageGrid(items));
+    else card.append(element("p", "widget-empty", "Nessuna immagine."));
+  } else if (view.kind === "planes") {
+    const list = element("ul", "world-planes");
+    for (const plane of items) {
+      const row = element("li", "world-plane");
+      row.append(element("span", "world-plane-name", plane.callsign || "—"));
+      row.append(element("span", "world-plane-meta", planeDetail(plane)));
+      list.append(row);
+    }
+    if (!items.length) {
+      list.append(element("li", "widget-empty", "Nessun aereo adesso."));
+    }
+    card.append(list);
+  } else if (view.kind === "webcams") {
+    if (typeof view.embed === "string" && view.embed.startsWith("https://")) {
+      const frame = document.createElement("iframe");
+      frame.className = "world-frame";
+      frame.src = view.embed;
+      frame.loading = "lazy";
+      frame.title = view.title || "Mappa live";
+      frame.referrerPolicy = "no-referrer";
+      card.append(frame);
+    }
+    if (items.length) card.append(imageGrid(items));
+    if (typeof view.link === "string" && view.link.startsWith("https://")) {
+      const link = document.createElement("a");
+      link.className = "world-link";
+      link.href = view.link;
+      link.target = "_blank";
+      link.rel = "noreferrer noopener";
+      link.textContent = "Apri le webcam sulla mappa";
+      card.append(link);
+    }
+  }
+  if (container) container.append(card);
+}
+
+function worldSettings() {
+  try {
+    const stored = JSON.parse(localStorage.getItem(WORLD_STORAGE_KEY) || "null");
+    return stored && typeof stored === "object" ? stored : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveWorldSettings() {
+  try {
+    localStorage.setItem(WORLD_STORAGE_KEY, JSON.stringify({
+      city: els.worldCity.value.trim(),
+      action: els.worldAction.value,
+    }));
+  } catch {
+    /* private mode: the choice lasts for the session */
+  }
+}
+
+function syncWorldFields() {
+  els.worldQueryField.hidden = els.worldAction.value !== "images";
+}
+
+function openWorld() {
+  const stored = worldSettings();
+  if (stored.city && !els.worldCity.value) els.worldCity.value = stored.city;
+  if (["images", "planes", "webcams"].includes(stored.action)) {
+    els.worldAction.value = stored.action;
+  }
+  syncWorldFields();
+  els.world.hidden = false;
+  els.worldButton.setAttribute("aria-expanded", "true");
+}
+
+function closeWorld() {
+  els.world.hidden = true;
+  els.worldButton.setAttribute("aria-expanded", "false");
+}
+
+async function showWorld() {
+  const action = els.worldAction.value;
+  const city = els.worldCity.value.trim();
+  const query = els.worldQuery.value.trim();
+  if (action === "images" && !query && !city) {
+    els.worldStatus.textContent = "Scrivi cosa cercare.";
+    els.worldQuery.focus();
+    return;
+  }
+  saveWorldSettings();
+  els.worldGo.disabled = true;
+  els.worldStatus.textContent = "Cerco…";
+  try {
+    const response = await fetch("/api/world", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, city, query }),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || "Vista non disponibile.");
+    els.worldStatus.textContent = result.reply || "";
+    els.worldResult.replaceChildren();
+    renderWorldView(result.view, els.worldResult);
+  } catch (error) {
+    els.worldStatus.textContent = error.message || "Vista non disponibile.";
+  } finally {
+    els.worldGo.disabled = false;
+  }
+}
+
 function showJob(job) {
   if (job.status === "failed") {
     showError(job.error || "Non sono riuscito a rispondere.");
@@ -608,6 +770,7 @@ function showJob(job) {
     showReply("Questa richiesta ha bisogno di un'approvazione: aprila nella pagina principale di NOKK.", []);
   } else {
     showReply(job.reply || "", Array.isArray(job.artifacts) ? job.artifacts : []);
+    if (job.view) renderWorldView(job.view, els.reply);
     speak(job.reply || "");
   }
   setPttState("idle", "Tieni premuto e parla");
@@ -743,7 +906,23 @@ els.settings.addEventListener("click", (event) => {
   if (event.target === els.settings) closeSettings();
 });
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && !els.settings.hidden) closeSettings();
+  if (event.key !== "Escape") return;
+  if (!els.settings.hidden) closeSettings();
+  else if (!els.world.hidden) closeWorld();
+});
+
+els.worldButton.addEventListener("click", openWorld);
+els.worldClose.addEventListener("click", closeWorld);
+els.world.addEventListener("click", (event) => {
+  if (event.target === els.world) closeWorld();
+});
+els.worldAction.addEventListener("change", () => {
+  syncWorldFields();
+  saveWorldSettings();
+});
+els.worldGo.addEventListener("click", showWorld);
+els.worldQuery.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") showWorld();
 });
 
 els.streamUrl.addEventListener("change", () => {
@@ -800,7 +979,8 @@ for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
 els.ptt.addEventListener("contextmenu", (event) => event.preventDefault());
 
 document.addEventListener("keydown", (event) => {
-  if (event.code !== "Space" || event.repeat || !els.settings.hidden) return;
+  if (event.code !== "Space" || event.repeat) return;
+  if (!els.settings.hidden || !els.world.hidden) return;
   const tag = event.target?.tagName;
   if (["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(tag)) return;
   event.preventDefault();
@@ -852,6 +1032,7 @@ window.addEventListener("offline", updateConnection);
 /* Boot */
 
 applyTheme(document.documentElement.dataset.theme);
+syncWorldFields();
 renderRails();
 loadPlanner();
 keepAwake();

@@ -106,7 +106,7 @@ class ProviderTests(unittest.TestCase):
                     ]
                 self.assertEqual(names, [
                     "get_app_data", "manage_planner_item", "manage_workflow",
-                    "save_timetable", "web_search", "fetch_url",
+                    "save_timetable", "world_view", "web_search", "fetch_url",
                     "google_calendar", "home_assistant", "export_file",
                     "list_repository_files", "read_repository_file",
                     "create_pull_request",

@@ -127,6 +127,29 @@ class AppRouteTests(unittest.TestCase):
         with urlopen(request) as response:
             return json.loads(response.read())
 
+
+    def test_world_endpoint_draws_the_planes_over_a_city(self):
+        payload = {"ac": [
+            {"hex": "abc123", "flight": "TEST1", "lat": 45.47, "lon": 9.19,
+             "alt_baro": 10000, "gs": 300, "t": "A320"},
+        ]}
+        place = {"name": "Milano", "country": "IT", "latitude": 45.4642,
+                 "longitude": 9.19}
+        app.world_cache.clear()
+        with patch("app.world_city", return_value=place), patch(
+            "app._world_json", return_value=payload
+        ):
+            result = self.request_json("/api/world", {"action": "planes"})
+        self.assertEqual(result["view"]["kind"], "planes")
+        self.assertEqual(result["view"]["count"], 1)
+        self.assertIn("1 aerei", result["reply"])
+
+    def test_world_endpoint_rejects_an_unknown_action(self):
+        with self.assertRaises(HTTPError) as raised:
+            self.request_json("/api/world", {"action": "boh"})
+        self.assertEqual(raised.exception.code, 400)
+        self.assertIn("immagini", json.loads(raised.exception.read())["error"])
+
     def test_reminder_endpoint_saves_the_deadline(self):
         payload = self.request_json(
             "/api/reminders", {"text": "Riunione con cliente domani alle 10"}
@@ -348,6 +371,10 @@ class AppRouteTests(unittest.TestCase):
                 self.assertIn(content_type, response.headers["Content-Type"])
                 assets[path] = response.read().decode("utf-8")
                 self.assertTrue(assets[path])
+                if path == "/hub":
+                    policy = response.headers.get("Content-Security-Policy", "")
+                    self.assertIn("img-src 'self' data: https:", policy)
+                    self.assertIn("frame-src https://embed.windy.com", policy)
         self.assertIn('id="ptt"', assets["/hub"])
         self.assertIn('id="rail-left"', assets["/hub"])
         self.assertIn('id="rail-right"', assets["/hub"])
@@ -364,6 +391,14 @@ class AppRouteTests(unittest.TestCase):
         self.assertIn("grid-template-columns", assets["/hub.css"])
         self.assertIn("/style.css", assets["/hub"])
         self.assertIn('id="theme-select"', assets["/hub"])
+        self.assertIn('id="world-button"', assets["/hub"])
+        self.assertIn('id="world-go"', assets["/hub"])
+        self.assertIn('id="world-result"', assets["/hub"])
+        self.assertIn("function renderWorldView", assets["/hub.js"])
+        self.assertIn("/api/world", assets["/hub.js"])
+        self.assertIn("function openWorld", assets["/hub.js"])
+        self.assertIn(".world-images", assets["/hub.css"])
+        self.assertIn(".world-frame", assets["/hub.css"])
         self.assertIn('localStorage.getItem("nokk-theme")', assets["/hub"])
         self.assertIn("function applyTheme", assets["/hub.js"])
         self.assertIn("nokk-theme", assets["/hub.js"])
@@ -2533,6 +2568,108 @@ class WebSearchToolTests(unittest.TestCase):
             with self.subTest(arguments=arguments):
                 with self.assertRaises(ValueError):
                     app.execute_app_tool("web_search", arguments)
+
+
+class WorldViewTests(unittest.TestCase):
+    def setUp(self):
+        app.world_cache.clear()
+
+    def test_world_tool_is_offered_to_the_assistant(self):
+        tool = next(
+            item for item in app.APP_TOOLS if item["name"] == "world_view"
+        )
+        self.assertEqual(
+            tool["parameters"]["properties"]["action"]["enum"],
+            ["images", "planes", "webcams"],
+        )
+
+    def test_images_use_commons_thumbnails(self):
+        payload = {"query": {"pages": {
+            "2": {"index": 2, "title": "File:Skyline.png", "imageinfo": [
+                {"url": "https://upload.example/skyline.png"},
+            ]},
+            "1": {"index": 1, "title": "File:Duomo_di_Milano.jpg", "imageinfo": [
+                {"thumburl": "https://thumb.example/duomo.jpg",
+                 "descriptionurl": "https://commons.example/duomo"},
+            ]},
+        }}}
+        with patch("app._world_json", return_value=payload):
+            result = app.world_view({"action": "images", "query": "duomo milano"})
+        items = result["view"]["items"]
+        self.assertEqual([item["caption"] for item in items],
+                         ["Duomo di Milano", "Skyline"])
+        self.assertEqual(items[0]["link"], "https://commons.example/duomo")
+        self.assertIn("2 immagini", result["reply"])
+
+    def test_planes_are_sorted_by_distance(self):
+        payload = {"ac": [
+            {"hex": "aaa111", "flight": "FAR1", "lat": 45.9, "lon": 9.4,
+             "alt_baro": 30000, "gs": 700, "t": "A320"},
+            {"hex": "bbb222", "flight": "NEAR1", "lat": 45.47, "lon": 9.19,
+             "alt_baro": 12000, "gs": 400, "t": "B738"},
+            {"hex": "ccc333", "flight": "GROUND", "lat": 45.46,
+             "lon": 9.19, "alt_baro": "ground"},
+        ]}
+        place = {"name": "Milano", "country": "IT", "latitude": 45.4642,
+                 "longitude": 9.19}
+        with patch("app.world_city", return_value=place), patch(
+            "app._world_json", return_value=payload
+        ):
+            result = app.world_view({"action": "planes", "city": "Milano"})
+        items = result["view"]["items"]
+        callsigns = [item["callsign"] for item in items]
+        self.assertLess(callsigns.index("NEAR1"), callsigns.index("FAR1"))
+        self.assertEqual(result["view"]["count"], 3)
+        near = next(item for item in items if item["callsign"] == "NEAR1")
+        self.assertEqual(near["altitude_ft"], 12000)  # readsb already sends feet
+        ground = next(item for item in items if item["callsign"] == "GROUND")
+        self.assertIsNone(ground["altitude_ft"])
+        self.assertIn("3 aerei", result["reply"])
+
+    def test_planes_fall_back_to_opensky(self):
+        opensky = {"states": [[
+            "abc123", "TEST1 ", "Italy", 0, 0, 9.19, 45.47, 9000.0, False,
+            200.0, 90.0, None, None, 9100.0, "1000", False, 0,
+        ]]}
+        requested = []
+
+        def fake_json(url, parameters=None, headers=None, timeout=15):
+            requested.append(url)
+            if "opensky" in url:
+                return opensky
+            raise RuntimeError("rete assente")
+
+        place = {"name": "Milano", "country": "IT", "latitude": 45.4642,
+                 "longitude": 9.19}
+        with patch("app.world_city", return_value=place), patch(
+            "app._world_json", side_effect=fake_json
+        ):
+            result = app.world_view({"action": "planes"})
+        self.assertEqual(result["view"]["count"], 1)
+        self.assertEqual(result["view"]["items"][0]["callsign"], "TEST1")
+        self.assertTrue(any("opensky" in url for url in requested))
+
+    def test_webcams_embed_the_live_map(self):
+        place = {"name": "Roma", "country": "IT", "latitude": 41.9,
+                 "longitude": 12.5}
+        with patch("app.world_city", return_value=place), patch.dict(
+            os.environ, {"WINDY_WEBCAMS_KEY": ""}
+        ):
+            result = app.world_view({"action": "webcams", "city": "Roma"})
+        view = result["view"]
+        self.assertTrue(view["embed"].startswith("https://embed.windy.com"))
+        self.assertIn("lat=41.9000", view["embed"])
+        self.assertIn("webcams", view["link"])
+        self.assertEqual(view["items"], [])
+
+    def test_world_view_rejects_an_unknown_action(self):
+        with self.assertRaises(ValueError):
+            app.world_view({"action": "tutto"})
+
+    def test_a_city_is_required(self):
+        with patch.dict(app.config, {"weather_city": ""}):
+            with self.assertRaises(ValueError):
+                app.world_city("")
 
 
 class ToolLimitTests(unittest.TestCase):

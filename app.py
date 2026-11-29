@@ -6,6 +6,7 @@ import html
 import io
 import ipaddress
 import json
+import math
 import os
 import platform
 import re
@@ -459,6 +460,34 @@ APP_TOOLS = [
                 "lunedi", "martedi", "mercoledi", "giovedi", "venerdi",
                 "sabato",
             ],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "world_view",
+        "description": (
+            "Mostra nel hub una vista da 'occhio di dio': immagini da Wikimedia "
+            "Commons per una ricerca, gli aerei in volo sopra una città, o le "
+            "webcam e la mappa live di una zona. Usalo quando l'utente chiede "
+            "di vedere qualcosa; non inventare immagini, voli o città."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["images", "planes", "webcams"],
+                },
+                "query": {
+                    "type": "string",
+                    "description": "Cosa cercare nelle immagini.",
+                },
+                "city": {
+                    "type": "string",
+                    "description": "Città per gli aerei o le webcam.",
+                },
+            },
+            "required": ["action"],
             "additionalProperties": False,
         },
     },
@@ -4266,6 +4295,14 @@ def run_chat_job(job_id, messages, active_config, mode=None):
                                     job.setdefault("artifacts", []).append(
                                         app_result["artifact"]
                                     )
+                        if (
+                            isinstance(app_result, dict)
+                            and isinstance(app_result.get("view"), dict)
+                        ):
+                            with chat_jobs_lock:
+                                job = chat_jobs.get(job_id)
+                                if job is not None:
+                                    job["view"] = app_result["view"]
                         tool_result = {"exit_code": 0, "output": json.dumps(
                             app_result, ensure_ascii=False,
                         ), "executed": True}
@@ -5176,6 +5213,364 @@ def fetch_weather(city):
     return data
 
 
+# The hub's "god's eye": live views drawn on request. Sources are public and
+# keyless on purpose, so the same code serves the desktop and the hosted app.
+
+WORLD_USER_AGENT = "NOKK/1.0 (personal assistant; +https://github.com/MrFranz2010/ai)"
+WORLD_PLANE_RADIUS_KM = 60
+WORLD_MAX_PLANES = 8
+WORLD_MAX_IMAGES = 6
+WORLD_CACHE_SECONDS = 30
+WORLD_GEOCACHE_SECONDS = 3600
+WORLD_PLANE_SOURCES = (
+    "https://opendata.adsb.fi/api/v3/lat/{lat}/lon/{lon}/dist/{radius}",
+    "https://api.adsb.lol/v2/point/{lat}/{lon}/{radius}",
+)
+WORLD_OPENSKY_URL = "https://opensky-network.org/api/states/all"
+WORLD_IMAGES_URL = "https://commons.wikimedia.org/w/api.php"
+WORLD_EMBED_URL = "https://embed.windy.com/embed2.html"
+WORLD_WEBCAMS_PAGE = "https://www.windy.com/-Webcams/webcams"
+WORLD_WEBCAMS_API = "https://api.windy.com/webcams/api/v3/webcams"
+world_cache = {}
+world_cache_lock = threading.Lock()
+
+
+def _world_json(url, parameters=None, headers=None, timeout=15):
+    """One call to a public world service, with NOKK's own error wording."""
+    request_url = url if not parameters else f"{url}?{urlencode(parameters)}"
+    request = Request(
+        request_url,
+        headers={"User-Agent": WORLD_USER_AGENT, **(headers or {})},
+    )
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except HTTPError as error:
+        status = error.code
+        error.close()
+        raise RuntimeError(
+            f"Il servizio ha rifiutato la richiesta (HTTP {status})."
+        ) from None
+    except URLError:
+        raise RuntimeError("Impossibile raggiungere il servizio.") from None
+    except (OSError, TimeoutError):
+        raise RuntimeError("Il servizio non ha risposto in tempo.") from None
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        raise RuntimeError("Il servizio ha risposto in modo non valido.") from None
+
+
+def _world_cached(key, builder, seconds=WORLD_CACHE_SECONDS):
+    now = time.time()
+    with world_cache_lock:
+        cached = world_cache.get(key)
+    if cached is not None and now - cached["at"] < seconds:
+        return cached["value"]
+    value = builder()
+    with world_cache_lock:
+        world_cache[key] = {"at": time.time(), "value": value}
+    return value
+
+
+def world_city(city=None):
+    """Resolve a city name to coordinates, reusing the weather geocoder."""
+    name = " ".join(str(city or "").split())
+    if not name:
+        with config_lock:
+            name = " ".join(str(config.get("weather_city") or "").split())
+    if not name:
+        raise ValueError("Dimmi la città: non è impostata nelle preferenze.")
+    if len(name) > 80:
+        raise ValueError("Il nome della città è troppo lungo.")
+    place = _world_cached(
+        ("place", name.lower()),
+        lambda: _weather_place([name]),
+        WORLD_GEOCACHE_SECONDS,
+    )
+    if place is None:
+        raise RuntimeError(f"Città non trovata: {name}.")
+    return {
+        "name": str(place.get("name") or name),
+        "country": str(place.get("country_code") or "").upper(),
+        "latitude": float(place["latitude"]),
+        "longitude": float(place["longitude"]),
+    }
+
+
+def _world_distance_km(lat1, lon1, lat2, lon2):
+    radius = 6371.0
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    delta_phi = math.radians(lat2 - lat1)
+    delta_lambda = math.radians(lon2 - lon1)
+    value = (
+        math.sin(delta_phi / 2) ** 2
+        + math.cos(phi1) * math.cos(phi2) * math.sin(delta_lambda / 2) ** 2
+    )
+    return 2 * radius * math.asin(min(1.0, math.sqrt(value)))
+
+
+def _plane_item(callsign, model, altitude_ft, speed_kmh, latitude, longitude, origin):
+    return {
+        "callsign": callsign or "Sconosciuto",
+        "model": model,
+        "altitude_ft": (
+            int(round(altitude_ft)) if _is_weather_number(altitude_ft) else None
+        ),
+        "speed_kmh": (
+            int(round(speed_kmh)) if _is_weather_number(speed_kmh) else None
+        ),
+        "distance_km": round(
+            _world_distance_km(origin[0], origin[1], latitude, longitude), 1
+        ),
+    }
+
+
+def _planes_view(planes, place):
+    planes.sort(key=lambda plane: plane["distance_km"])
+    return {
+        "kind": "planes",
+        "place": place["name"],
+        "count": len(planes),
+        "title": f"Aerei sopra {place['name']}",
+        "subtitle": (
+            f"{len(planes)} in volo entro {WORLD_PLANE_RADIUS_KM} km"
+            if planes
+            else f"Nessun aereo rilevato entro {WORLD_PLANE_RADIUS_KM} km"
+        ),
+        "items": planes[:WORLD_MAX_PLANES],
+    }
+
+
+def _planes_from_feed(payload, origin, place):
+    """adsb.fi and adsb.lol both answer with readsb-style aircraft."""
+    entries = payload.get("ac") if isinstance(payload, dict) else None
+    planes = []
+    for entry in entries or []:
+        if not isinstance(entry, dict):
+            continue
+        latitude, longitude = entry.get("lat"), entry.get("lon")
+        if not (_is_weather_number(latitude) and _is_weather_number(longitude)):
+            continue
+        altitude = entry.get("alt_baro")
+        if not _is_weather_number(altitude):
+            altitude = entry.get("alt_geom")
+        speed = entry.get("gs")
+        planes.append(_plane_item(
+            str(entry.get("flight") or "").strip()
+            or str(entry.get("hex") or "").upper(),
+            str(entry.get("t") or entry.get("desc") or "").strip(),
+            altitude if _is_weather_number(altitude) else None,
+            speed * 1.852 if _is_weather_number(speed) else None,
+            latitude, longitude, origin,
+        ))
+    return _planes_view(planes, place)
+
+
+def _planes_from_opensky(payload, origin, place):
+    states = payload.get("states") if isinstance(payload, dict) else None
+    planes = []
+    for state in states or []:
+        if not isinstance(state, list) or len(state) < 14:
+            continue
+        longitude, latitude = state[5], state[6]
+        if not (_is_weather_number(latitude) and _is_weather_number(longitude)):
+            continue
+        altitude = state[13] if _is_weather_number(state[13]) else state[7]
+        speed = state[9]
+        planes.append(_plane_item(
+            str(state[1] or "").strip() or str(state[0] or "").upper(),
+            "",
+            altitude * 3.28084 if _is_weather_number(altitude) else None,
+            speed * 3.6 if _is_weather_number(speed) else None,
+            latitude, longitude, origin,
+        ))
+    return _planes_view(planes, place)
+
+
+def planes_overhead(city=None):
+    """Aircraft currently flying around a city, the nearest first."""
+    place = world_city(city)
+    origin = (place["latitude"], place["longitude"])
+
+    def fetch():
+        failures = []
+        for template in WORLD_PLANE_SOURCES:
+            url = template.format(
+                lat=f"{origin[0]:.4f}", lon=f"{origin[1]:.4f}",
+                radius=WORLD_PLANE_RADIUS_KM,
+            )
+            try:
+                return _planes_from_feed(_world_json(url), origin, place)
+            except RuntimeError as error:
+                failures.append(str(error))
+        latitude_span = WORLD_PLANE_RADIUS_KM / 111.0
+        longitude_span = latitude_span / max(
+            0.1, math.cos(math.radians(origin[0]))
+        )
+        try:
+            payload = _world_json(WORLD_OPENSKY_URL, {
+                "lamin": f"{origin[0] - latitude_span:.4f}",
+                "lamax": f"{origin[0] + latitude_span:.4f}",
+                "lomin": f"{origin[1] - longitude_span:.4f}",
+                "lomax": f"{origin[1] + longitude_span:.4f}",
+            })
+        except RuntimeError as error:
+            failures.append(str(error))
+            raise RuntimeError(
+                "Aerei non disponibili: " + " ".join(failures[:2])
+            ) from None
+        return _planes_from_opensky(payload, origin, place)
+
+    return _world_cached(
+        ("planes", round(origin[0], 2), round(origin[1], 2)), fetch
+    )
+
+
+def search_images(query, limit=WORLD_MAX_IMAGES):
+    """Bitmap images from Wikimedia Commons, free and without a key."""
+    text = " ".join(str(query or "").split())
+    if len(text) < 2:
+        raise ValueError("Scrivi cosa cercare nelle immagini.")
+    if len(text) > 120:
+        raise ValueError("La ricerca è troppo lunga.")
+    payload = _world_cached(("images", text.lower()), lambda: _world_json(
+        WORLD_IMAGES_URL,
+        {
+            "action": "query", "format": "json", "generator": "search",
+            "gsrsearch": f"filetype:bitmap {text}", "gsrnamespace": 6,
+            "gsrlimit": limit, "prop": "imageinfo", "iiprop": "url",
+            "iiurlwidth": 800,
+        },
+    ))
+    pages = {}
+    if isinstance(payload, dict):
+        pages = (payload.get("query") or {}).get("pages") or {}
+    items = []
+    for page in sorted(pages.values(), key=lambda item: item.get("index", 0)):
+        info = (page.get("imageinfo") or [{}])[0]
+        url = info.get("thumburl") or info.get("url")
+        if not isinstance(url, str) or not url.startswith("https://"):
+            continue
+        title = re.sub(r"^File:", "", str(page.get("title") or "")).strip()
+        caption = re.sub(
+            r"\.(jpe?g|png|gif|webp|tiff?)$", "", title, flags=re.IGNORECASE
+        ).replace("_", " ")
+        items.append({
+            "url": url,
+            "link": str(info.get("descriptionurl") or url),
+            "caption": caption[:120] or "Immagine",
+        })
+    if not items:
+        raise RuntimeError(f"Nessuna immagine trovata per {text}.")
+    return {
+        "kind": "images",
+        "title": f"Immagini: {text}",
+        "subtitle": f"{len(items)} da Wikimedia Commons",
+        "items": items,
+    }
+
+
+def webcams_view(city=None):
+    """A live map around the city, plus real webcams when a key is set."""
+    place = world_city(city)
+    latitude, longitude = place["latitude"], place["longitude"]
+    view = {
+        "kind": "webcams",
+        "place": place["name"],
+        "title": f"Webcam intorno a {place['name']}",
+        "subtitle": "Mappa live. Aggiungi WINDY_WEBCAMS_KEY per le webcam.",
+        "embed": (
+            f"{WORLD_EMBED_URL}?lat={latitude:.4f}&lon={longitude:.4f}"
+            "&zoom=6&overlay=radar&menu=&message=&marker=&calendar=now"
+            "&pressure=&type=map&location=coordinates&detail="
+            "&metricWind=default&metricTemp=default&radarRange=-1"
+        ),
+        "link": (
+            f"{WORLD_WEBCAMS_PAGE}?webcams,{latitude:.4f},{longitude:.4f},7"
+        ),
+        "items": [],
+    }
+    key = os.environ.get("WINDY_WEBCAMS_KEY", "").strip()
+    if not key:
+        return view
+    try:
+        payload = _world_json(
+            WORLD_WEBCAMS_API,
+            {
+                "near": f"{latitude:.4f},{longitude:.4f},{WORLD_PLANE_RADIUS_KM}",
+                "limit": WORLD_MAX_IMAGES,
+                "include": "images,location,urls",
+            },
+            headers={"x-windy-api-key": key},
+        )
+    except RuntimeError as error:
+        view["subtitle"] = str(error)
+        return view
+    cams = payload.get("webcams") if isinstance(payload, dict) else None
+    items = []
+    for cam in cams or []:
+        if not isinstance(cam, dict):
+            continue
+        images = cam.get("images") or {}
+        thumbnail = (images.get("current") or {}).get("thumbnail") or (
+            images.get("daylight") or {}
+        ).get("thumbnail")
+        if not isinstance(thumbnail, str):
+            continue
+        urls = cam.get("urls") or {}
+        items.append({
+            "url": thumbnail,
+            "link": str(urls.get("detail") or view["link"]),
+            "caption": str(cam.get("title") or "Webcam")[:120],
+        })
+    if items:
+        view["items"] = items
+        view["subtitle"] = f"{len(items)} webcam vicine"
+    return view
+
+
+def world_view(arguments):
+    """The assistant's god's eye: images, planes or webcams for the hub."""
+    action = arguments.get("action")
+    city = arguments.get("city")
+    query = arguments.get("query")
+    if action == "images":
+        target = " ".join(str(query or "").split()) or " ".join(
+            str(city or "").split()
+        )
+        if not target:
+            raise ValueError("Dimmi cosa cercare nelle immagini.")
+        view = search_images(target)
+        reply = (
+            f"Ho trovato {len(view['items'])} immagini per {target}: "
+            "le vedi nel hub."
+        )
+    elif action == "planes":
+        view = planes_overhead(city)
+        if view["count"]:
+            nearest = view["items"][0]
+            detail = nearest["callsign"]
+            if nearest["altitude_ft"]:
+                feet = f"{nearest['altitude_ft']:,}".replace(",", ".")
+                detail += f" a {feet} ft"
+            reply = (
+                f"{view['count']} aerei in volo entro "
+                f"{WORLD_PLANE_RADIUS_KM} km da {view['place']}: "
+                f"il più vicino è {detail}."
+            )
+        else:
+            reply = (
+                f"Nessun aereo rilevato sopra {view['place']} in questo momento."
+            )
+    elif action == "webcams":
+        view = webcams_view(city)
+        reply = (
+            f"Ho preparato la vista delle webcam intorno a {view['place']}."
+        )
+    else:
+        raise ValueError("Scegli immagini, aerei o webcam.")
+    return {"reply": reply, "view": view}
+
+
 def _telegram_reminder_now():
     return _local_now(TELEGRAM_REMINDER_TIMEZONE)
 
@@ -5845,6 +6240,8 @@ def save_timetable_from_tool(days):
 def execute_app_tool(name, arguments):
     if not isinstance(arguments, dict):
         raise ValueError("Argomenti dello strumento non validi.")
+    if name == "world_view":
+        return world_view(arguments)
     if name == "save_timetable":
         return save_timetable_from_tool(arguments)
     if name == "get_app_data":
@@ -6299,7 +6696,7 @@ class AppHandler(BaseHTTPRequestHandler):
                     key: job[key]
                     for key in (
                         "status", "action", "reply", "tool_events", "error",
-                        "details", "hint", "artifacts",
+                        "details", "hint", "artifacts", "view",
                     )
                     if key in job
                 }
@@ -6332,7 +6729,9 @@ class AppHandler(BaseHTTPRequestHandler):
         self.send_header(
             "Content-Security-Policy",
             "default-src 'self'; style-src 'self'; script-src 'self'; "
-            "connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+            "connect-src 'self'; img-src 'self' data: https:; "
+            "frame-src https://embed.windy.com; "
+            "base-uri 'none'; frame-ancestors 'none'",
         )
         self.end_headers()
         self.wfile.write(body)
@@ -6348,6 +6747,7 @@ class AppHandler(BaseHTTPRequestHandler):
             "/api/config", "/api/chat", "/api/workflows", "/api/extract",
             "/api/planner", "/api/reminders", "/api/telegram",
             "/api/google-calendar", "/api/api-keys", "/api/transcribe",
+            "/api/world",
         } and not approval_match:
             self._send_json(404, {"error": "Endpoint non trovato."})
             return
@@ -6359,6 +6759,8 @@ class AppHandler(BaseHTTPRequestHandler):
                 self._transcribe_audio(data)
             elif self.path == "/api/config":
                 self._save_config(data)
+            elif self.path == "/api/world":
+                self._send_world(data)
             elif self.path == "/api/telegram":
                 self._save_telegram(data)
             elif self.path == "/api/chat":
@@ -6445,6 +6847,19 @@ class AppHandler(BaseHTTPRequestHandler):
             })
             return
         self._send_json(200, {"configured": True, **weather})
+
+    def _send_world(self, data):
+        """The hub's god's eye: images, planes or webcams on request."""
+        try:
+            result = world_view(data)
+        except ValueError as error:
+            self._send_json(400, {"error": str(error)})
+            return
+        except RuntimeError as error:
+            self.log_error("Vista del mondo non disponibile: %s", error)
+            self._send_json(503, {"error": str(error)})
+            return
+        self._send_json(200, result)
 
     def _save_config(self, data):
         with config_lock:
@@ -6837,7 +7252,7 @@ class AppHandler(BaseHTTPRequestHandler):
                     key: job[key]
                     for key in (
                         "status", "action", "reply", "tool_events", "error",
-                        "details", "hint", "artifacts",
+                        "details", "hint", "artifacts", "view",
                     )
                     if key in job
                 }
