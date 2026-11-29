@@ -1,6 +1,11 @@
 "use strict";
 
 const STORAGE_KEY = "nokk-hub-settings-v1";
+const ROTATION_KEY = "nokk-hub-rotation";
+const ROTATIONS = [0, 90, 180, 270];
+const LAYOUT_WIDE_MIN_WIDTH = 861;
+const LAYOUT_COMPACT_MIN_WIDTH = 700;
+const LAYOUT_COMPACT_MAX_HEIGHT = 560;
 const WEATHER_REFRESH_MS = 15 * 60 * 1000;
 const PLANNER_REFRESH_MS = 60 * 1000;
 const JOB_POLL_MS = 800;
@@ -40,9 +45,11 @@ const els = {
   railRight: document.getElementById("rail-right"),
   ptt: document.getElementById("ptt"),
   pttHint: document.getElementById("ptt-hint"),
+  stop: document.getElementById("stop-button"),
   transcript: document.getElementById("transcript"),
   reply: document.getElementById("reply"),
   connection: document.getElementById("connection"),
+  rotateButton: document.getElementById("rotate-button"),
   fullscreenButton: document.getElementById("fullscreen-button"),
   settingsButton: document.getElementById("settings-button"),
   settings: document.getElementById("settings"),
@@ -138,6 +145,52 @@ function sanitizeSettings(raw) {
   return clean;
 }
 
+function currentRotation() {
+  const saved = Number(document.documentElement.dataset.rotation);
+  return ROTATIONS.includes(saved) ? saved : 0;
+}
+
+function storedRotation() {
+  try {
+    const stored = Number(localStorage.getItem(ROTATION_KEY));
+    return ROTATIONS.includes(stored) ? stored : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/* The manual rotation swaps the viewport on screen, so pick the layout from the
+   size the page really renders at instead of relying on the device media queries. */
+function effectiveViewport() {
+  const turned = currentRotation() === 90 || currentRotation() === 270;
+  return {
+    width: turned ? window.innerHeight : window.innerWidth,
+    height: turned ? window.innerWidth : window.innerHeight,
+  };
+}
+
+function updateHubLayout() {
+  const { width, height } = effectiveViewport();
+  let layout = "stack";
+  if (width >= LAYOUT_COMPACT_MIN_WIDTH && height <= LAYOUT_COMPACT_MAX_HEIGHT) layout = "compact";
+  else if (width >= LAYOUT_WIDE_MIN_WIDTH) layout = "wide";
+  document.documentElement.dataset.hubLayout = layout;
+}
+
+function applyRotation(degrees) {
+  const rotation = ROTATIONS.includes(degrees) ? degrees : 0;
+  if (rotation === 0) delete document.documentElement.dataset.rotation;
+  else document.documentElement.dataset.rotation = String(rotation);
+  updateHubLayout();
+  els.rotateButton.setAttribute("aria-label", `Ruota la schermata (attuale ${rotation}°)`);
+  els.rotateButton.title = `Ruota la schermata (attuale ${rotation}°)`;
+  try {
+    localStorage.setItem(ROTATION_KEY, String(rotation));
+  } catch {
+    /* private mode: the rotation lasts for the session only */
+  }
+}
+
 function loadSettings() {
   try {
     return sanitizeSettings(JSON.parse(localStorage.getItem(STORAGE_KEY) || "null"));
@@ -156,6 +209,48 @@ function saveSettings() {
 
 let settings = loadSettings();
 let controllers = new Map();
+
+/* The stream is shared by every device: the server copy wins over this device. */
+
+async function pullSharedStream() {
+  try {
+    const response = await fetch("/api/hub", { cache: "no-store" });
+    if (!response.ok) return;
+    const data = await response.json().catch(() => null);
+    if (!data || typeof data !== "object") return;
+    const url = normalizeStreamUrl(data.stream_url);
+    const name = typeof data.stream_name === "string"
+      ? data.stream_name.trim().slice(0, 60)
+      : "";
+    if (url === settings.streamUrl && name === settings.streamName) return;
+    settings.streamUrl = url;
+    settings.streamName = name;
+    saveSettings();
+    if (document.activeElement !== els.streamUrl) els.streamUrl.value = url;
+    if (document.activeElement !== els.streamName) els.streamName.value = name;
+    renderRails();
+  } catch {
+    /* offline: this device keeps its last known stream */
+  }
+}
+
+async function pushSharedStream() {
+  try {
+    const response = await fetch("/api/hub", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        stream_url: settings.streamUrl,
+        stream_name: settings.streamName,
+      }),
+    });
+    if (response.ok) return;
+    const result = await response.json().catch(() => ({}));
+    els.connection.textContent = result.error || "Flusso non salvato";
+  } catch {
+    els.connection.textContent = "Flusso non salvato";
+  }
+}
 
 /* Widgets */
 
@@ -586,6 +681,7 @@ async function transcribeAndAsk(blob) {
     els.transcript.textContent = `Tu: ${text}`;
     await askAssistant(text);
   } catch (error) {
+    if (error?.name === "AbortError") return;
     showError(error.message);
     setPttState("idle", "Tieni premuto e parla");
   } finally {
@@ -593,28 +689,64 @@ async function transcribeAndAsk(blob) {
   }
 }
 
-async function askAssistant(text) {
-  setPttState("thinking", "Ci penso…");
-  const response = await fetch("/api/chat", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ messages: [{ role: "user", content: text }] }),
-  });
-  const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(result.error || "Richiesta non riuscita.");
-  if (!result.job_id) throw new Error("Il server non ha avviato la richiesta.");
-  const job = await waitForJob(result.job_id);
-  showJob(job);
+/* Interrupting the answer */
+
+const interruption = { controller: null, speaking: false };
+
+function updateStopButton() {
+  if (!els.stop) return;
+  els.stop.hidden = !interruption.controller && !interruption.speaking;
 }
 
-async function waitForJob(jobId) {
+function interrupt() {
+  const controller = interruption.controller;
+  interruption.controller = null;
+  interruption.speaking = false;
+  if (controller) controller.abort();
+  if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+  setPttState("idle", "Tieni premuto e parla");
+  updateStopButton();
+  showReply("Ho interrotto la risposta.", []);
+  els.connection.textContent = "pronto";
+}
+
+async function askAssistant(text) {
+  interruption.speaking = false;
+  if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+  const controller = new AbortController();
+  interruption.controller = controller;
+  setPttState("thinking", "Ci penso…");
+  updateStopButton();
+  try {
+    const response = await fetch("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messages: [{ role: "user", content: text }] }),
+      signal: controller.signal,
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || "Richiesta non riuscita.");
+    if (!result.job_id) throw new Error("Il server non ha avviato la richiesta.");
+    const job = await waitForJob(result.job_id, controller.signal);
+    showJob(job);
+  } finally {
+    if (interruption.controller === controller) {
+      interruption.controller = null;
+      updateStopButton();
+      setPttState("idle", "Tieni premuto e parla");
+    }
+  }
+}
+
+async function waitForJob(jobId, signal) {
   const deadline = Date.now() + JOB_TIMEOUT_MS;
   while (Date.now() < deadline) {
-    const response = await fetch(`/api/jobs/${jobId}`, { cache: "no-store" });
+    const response = await fetch(`/api/jobs/${jobId}`, { cache: "no-store", signal });
     const job = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(job.error || "Attività non trovata.");
     if (["complete", "failed", "awaiting_approval"].includes(job.status)) return job;
     await delay(JOB_POLL_MS);
+    if (signal?.aborted) throw new DOMException("Interrotto", "AbortError");
   }
   throw new Error("Nessuna risposta entro due minuti.");
 }
@@ -911,11 +1043,21 @@ function speak(text) {
   utterance.rate = 1;
   const voice = window.speechSynthesis.getVoices().find((item) => /^it/i.test(item.lang));
   if (voice) utterance.voice = voice;
+  const done = () => {
+    interruption.speaking = false;
+    updateStopButton();
+  };
+  utterance.onend = done;
+  utterance.onerror = done;
+  interruption.speaking = true;
+  updateStopButton();
   window.speechSynthesis.speak(utterance);
 }
 
 function stopSpeaking() {
   if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+  interruption.speaking = false;
+  updateStopButton();
   if (els.audio && !els.audio.paused) {
     /* speaking starts from a press: pause the stream so the mic is clean */
     els.audio.pause();
@@ -998,6 +1140,17 @@ function moveWidget(index, delta) {
   applySettings({ rebuildPanel: true });
 }
 
+els.rotateButton.addEventListener("click", () => {
+  const next = ROTATIONS[(ROTATIONS.indexOf(currentRotation()) + 1) % ROTATIONS.length];
+  applyRotation(next);
+  els.connection.textContent = next === 0 ? "pronto" : `schermo ruotato di ${next}°`;
+});
+applyRotation(storedRotation());
+window.addEventListener("resize", updateHubLayout);
+window.addEventListener("orientationchange", updateHubLayout);
+
+els.stop.addEventListener("click", interrupt);
+
 els.settingsButton.addEventListener("click", openSettings);
 els.settingsClose.addEventListener("click", closeSettings);
 els.settings.addEventListener("click", (event) => {
@@ -1029,12 +1182,14 @@ els.streamUrl.addEventListener("change", () => {
   resetPlayer();
   saveSettings();
   renderRails();
+  pushSharedStream();
 });
 els.streamName.addEventListener("change", () => {
   settings.streamName = els.streamName.value.trim().slice(0, 60);
   els.streamName.value = settings.streamName;
   saveSettings();
   renderRails();
+  pushSharedStream();
 });
 els.speakReplies.addEventListener("change", () => {
   settings.speakReplies = els.speakReplies.checked;
@@ -1132,6 +1287,7 @@ window.addEventListener("offline", updateConnection);
 applyTheme(document.documentElement.dataset.theme);
 syncWorldFields();
 renderRails();
+pullSharedStream();
 loadPlanner();
 keepAwake();
 updateConnection();

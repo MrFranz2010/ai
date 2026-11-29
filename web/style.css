@@ -250,6 +250,7 @@ body.sidebar-resizing { cursor: col-resize; user-select: none; }
   scrollbar-color: #454052 transparent;
 }
 
+
 .conversation::-webkit-scrollbar { width: 8px; }
 .conversation::-webkit-scrollbar-thumb { background: #454052; border: 2px solid transparent; border-radius: 8px; background-clip: padding-box; }
 
@@ -270,10 +271,10 @@ body.sidebar-resizing { cursor: col-resize; user-select: none; }
 .welcome-setup:hover, .save-button:hover { background: #6558a2; }
 .welcome-setup span { margin-left: 9px; }
 
-.message { display: flex; gap: 13px; margin: 0 0 25px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+.message { display: flex; flex-wrap: wrap; gap: 13px; margin: 0 0 28px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
 .message-role { flex: 0 0 29px; display: grid; place-items: center; width: 29px; height: 29px; color: #c7bfff; background: #27223c; border-radius: 9px; font-size: 13px; }
 .message.user .message-role { color: #bbd5ff; background: #202b40; }
-.message-body { min-width: 0; padding-top: 3px; color: #d7d9e2; font-size: 14px; }
+.message-body { min-width: 0; padding-top: 3px; color: #d7d9e2; font-size: 15px; }
 .message-body > :first-child { margin-top: 0; }
 .message-body > :last-child { margin-bottom: 0; }
 .message-body p { margin: 0 0 13px; white-space: pre-wrap; }
@@ -585,6 +586,7 @@ body { background: var(--page); }
 }
 .voice-button:hover:not(:disabled), .speak-message:hover { background: #f1f3f5; }
 .voice-button.voice-active { color: #fff; background: #b42318; border-color: #b42318; }
+.voice-button.voice-muted { color: #8a9299; background: #f0f2f4; border-color: #dfe3e6; }
 .voice-button:disabled { opacity: .45; cursor: not-allowed; }
 .speak-message { min-width: 28px; min-height: 27px; margin: 8px 0 0 3px; padding: 0 6px; vertical-align: middle; font-size: 11px; }
 .voice-settings {
@@ -796,6 +798,7 @@ body { background: var(--page); }
 :root[data-theme="dark"] .attach-button:hover:not(:disabled),
 :root[data-theme="dark"] .theme-button:hover { background: #17343d; }
 :root[data-theme="dark"] .voice-button.voice-active { color: #fff; background: #b42318; border-color: #b42318; }
+:root[data-theme="dark"] .voice-button.voice-muted { color: #7d979e; background: #0a1a21; border-color: #223c45; }
 :root[data-theme="dark"] .voice-settings-title { color: #d5e6e6; }
 :root[data-theme="dark"] .voice-privacy { color: #9ab2b8; }
 
@@ -2028,4 +2031,664 @@ a.message-attachment:hover { border-color: var(--text); }
   background: #2a1a15;
   border-color: #4a2a22;
 }
+
+/* ==========================================================================
+   UI refresh — superfici, ritmo e micro-interazioni più moderne.
+   Palette, contrasti e carattere editoriale dei temi restano quelli già
+   esistenti: qui cambiano solo forme, profondità, spaziature e transizioni.
+   ========================================================================== */
+
+:root[data-theme] {
+  --ui-radius-sm: 10px;
+  --ui-radius: 14px;
+  --ui-radius-lg: 20px;
+  --ui-shadow-soft: 0 18px 40px color-mix(in srgb, #000 22%, transparent);
+  --ui-shadow-pop: 0 24px 70px color-mix(in srgb, #000 38%, transparent);
+  --ui-ring: 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+:root[data-theme] button,
+:root[data-theme] a,
+:root[data-theme] input,
+:root[data-theme] select,
+:root[data-theme] textarea {
+  transition: background-color .18s ease, border-color .18s ease, color .18s ease,
+    box-shadow .18s ease, transform .18s ease, opacity .18s ease;
+}
+:root[data-theme] :is(button, a, input, select, textarea):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+:root[data-theme] button:active:not(:disabled) { transform: translateY(1px); }
+
+/* Barra superiore */
+:root[data-theme] .topbar {
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--page) 74%, transparent);
+  backdrop-filter: blur(18px) saturate(130%);
+}
+:root[data-theme] .topbar .eyebrow { margin-bottom: 5px; letter-spacing: 1.5px; }
+:root[data-theme] .theme-button,
+:root[data-theme] .settings-button {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--panel) 65%, transparent);
+  border-color: var(--border);
+}
+:root[data-theme] .theme-button:hover,
+:root[data-theme] .settings-button:hover {
+  background: var(--panel-hover);
+  border-color: color-mix(in srgb, var(--accent) 38%, var(--border));
+}
+:root[data-theme] .launcher-trigger {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--panel) 65%, transparent);
+}
+:root[data-theme] .launcher-trigger:hover {
+  background: var(--panel-hover);
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
+}
+:root[data-theme] .launcher-card {
+  border-radius: var(--ui-radius-lg);
+  box-shadow: var(--ui-shadow-pop);
+}
+:root[data-theme] .launcher-result,
+:root[data-theme] .launcher-result-icon { border-radius: 9px; }
+
+/* Barra laterale */
+:root[data-theme] .sidebar-clock,
+:root[data-theme] .sidebar-weather { border-radius: 12px; }
+:root[data-theme] .new-chat {
+  border-radius: 12px;
+  border-color: color-mix(in srgb, var(--accent) 24%, var(--border));
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--accent) 14%, transparent), transparent 72%),
+    var(--panel);
+  font-weight: 600;
+  letter-spacing: .2px;
+}
+:root[data-theme] .new-chat:hover {
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--border));
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--accent) 20%, transparent), transparent 72%),
+    var(--panel-hover);
+}
+:root[data-theme] .app-menu { gap: 3px; }
+:root[data-theme] .app-menu-item {
+  border-radius: 10px;
+  color: color-mix(in srgb, var(--text) 86%, var(--muted));
+}
+:root[data-theme] .app-menu-item > span:first-child { transition: transform .18s ease; }
+:root[data-theme] .app-menu-item:hover {
+  background: var(--panel);
+  border-color: var(--border);
+  transform: translateX(2px);
+}
+:root[data-theme] .sidebar-section-label { letter-spacing: 1.6px; }
+
+/* Schermata di benvenuto */
+:root[data-theme] .welcome {
+  position: relative;
+  isolation: isolate;
+}
+:root[data-theme] .welcome::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: -12%;
+  left: 50%;
+  width: min(760px, 110%);
+  height: min(440px, 85%);
+  transform: translateX(-50%);
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 15%, transparent), transparent 78%);
+  filter: blur(6px);
+  pointer-events: none;
+}
+:root[data-theme] .welcome .eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  color: color-mix(in srgb, var(--accent) 88%, var(--text));
+  background: color-mix(in srgb, var(--panel) 60%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--border));
+  border-radius: 999px;
+  letter-spacing: 1.3px;
+}
+:root[data-theme] .welcome h2 { letter-spacing: -1.4px; line-height: 1.02; }
+:root[data-theme] .welcome-copy { margin-top: 16px; letter-spacing: .1px; }
+:root[data-theme] .welcome-capabilities { gap: 7px; }
+:root[data-theme] .welcome-capabilities span {
+  padding: 6px 11px;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--panel) 55%, transparent);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  letter-spacing: 1.1px;
+}
+:root[data-theme] .welcome-capabilities span:first-child {
+  padding-left: 11px;
+  border-left: 1px solid var(--border);
+}
+:root[data-theme] .welcome-setup {
+  border-radius: 12px;
+  font-weight: 600;
+  box-shadow: 0 12px 28px color-mix(in srgb, var(--accent) 20%, transparent);
+}
+:root[data-theme] .welcome-setup:hover { transform: translateY(-1px); }
+:root[data-theme] .welcome-setup[hidden] { display: none; }
+
+/* Composer */
+:root[data-theme] .composer {
+  background: color-mix(in srgb, var(--panel) 90%, var(--page));
+  border-color: color-mix(in srgb, var(--border) 82%, var(--accent));
+  box-shadow:
+    0 18px 42px color-mix(in srgb, #000 24%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--accent) 6%, transparent);
+}
+:root[data-theme] .composer:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 52%, var(--border));
+  box-shadow: 0 18px 42px color-mix(in srgb, #000 26%, transparent), var(--ui-ring);
+}
+:root[data-theme] .send-button {
+  border-radius: 11px;
+  background: linear-gradient(150deg, var(--accent), color-mix(in srgb, var(--accent) 72%, #000));
+  box-shadow: 0 6px 16px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+:root[data-theme] .send-button:hover:not(:disabled) {
+  filter: brightness(1.08);
+  box-shadow: 0 8px 20px color-mix(in srgb, var(--accent) 36%, transparent);
+}
+:root[data-theme] .voice-button,
+:root[data-theme] .attach-button,
+:root[data-theme] .speak-message,
+:root[data-theme] .copy-message { border-radius: 10px; }
+
+/* Messaggi */
+:root[data-theme] .message { gap: 14px; margin-bottom: 22px; }
+:root[data-theme] .message-role { border-radius: 10px; }
+:root[data-theme] .message.user .message-body {
+  padding: 10px 14px;
+  background: color-mix(in srgb, var(--panel) 82%, transparent);
+  border: 1px solid var(--border);
+  border-radius: 4px 14px 14px 14px;
+}
+
+/* Impostazioni, procedure, finestre */
+:root[data-theme] .settings-tab { border-radius: 11px; }
+:root[data-theme] .settings-tab:hover { background: color-mix(in srgb, var(--panel) 70%, transparent); }
+:root[data-theme] .settings-tab[aria-selected="true"] {
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel));
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
+  box-shadow: none;
+}
+:root[data-theme] .settings-card input,
+:root[data-theme] .settings-card select,
+:root[data-theme] .settings-card textarea { border-radius: 10px; }
+:root[data-theme] .settings-actions .cancel-button,
+:root[data-theme] .settings-actions .save-button { border-radius: 11px; }
+:root[data-theme] .workflow-card-item {
+  border-radius: 14px;
+  transition: transform .18s ease, border-color .18s ease;
+}
+:root[data-theme] .workflow-card-item:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
+}
+:root[data-theme] .workflow-card-actions button { border-radius: 9px; }
+:root[data-theme] .window-control:hover { background: var(--panel-hover); }
+
+/* Misure e spaziature: solo desktop, per non alterare i target touch. */
+@media (min-width: 821px) {
+  :root[data-theme] .topbar { padding: 14px clamp(22px, 4vw, 48px); }
+  :root[data-theme] .topbar h1 { font-size: 17px; letter-spacing: -.2px; }
+  :root[data-theme] .topbar-actions { gap: 10px; }
+  :root[data-theme] .theme-button,
+  :root[data-theme] .settings-button { min-height: 36px; padding: 0 14px; font-size: 11.5px; }
+  :root[data-theme] .launcher-trigger { min-height: 38px; }
+
+  :root[data-theme] .sidebar-note {
+    margin: 12px 0;
+    padding: 10px 11px;
+    background: color-mix(in srgb, var(--panel) 55%, transparent);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+  }
+  :root[data-theme] .new-chat { min-height: 42px; padding: 0 13px; font-size: 12.5px; }
+  :root[data-theme] .app-menu { margin-top: 10px; }
+  :root[data-theme] .app-menu-item { min-height: 38px; padding: 0 12px; font-size: 11.5px; }
+
+  :root[data-theme] .welcome .eyebrow { font-size: 9px; }
+  :root[data-theme] .welcome-capabilities { margin-bottom: 24px; }
+  :root[data-theme] .welcome-capabilities span { font-size: 8.5px; }
+  :root[data-theme] .welcome-setup { min-height: 42px; padding: 0 16px; font-size: 12.5px; }
+
+  :root[data-theme] .composer {
+    width: min(calc(100% - 48px), 760px);
+    margin-bottom: 26px;
+    padding: 14px 15px 11px 18px;
+    border-radius: 18px;
+  }
+  :root[data-theme] .composer textarea { font-size: 14.5px; line-height: 1.6; }
+  :root[data-theme] .message.user .message-body { padding: 11px 15px; }
+
+  :root[data-theme] .settings-card { border-radius: var(--ui-radius-lg); }
+  :root[data-theme] .settings-card.settings-window { padding: 24px; }
+  :root[data-theme] .settings-actions .cancel-button,
+  :root[data-theme] .settings-actions .save-button { min-height: 40px; padding: 0 15px; }
+  :root[data-theme] .app-window { border-radius: 14px; box-shadow: var(--ui-shadow-soft); }
+}
+
+/* ==========================================================================
+   UI refresh — mobile e tablet.
+   Stessa palette e stesso carattere: cambiano forme, densità e gesti, mentre
+   i target touch restano da 44px e il drawer conserva comportamento e safe area.
+   ========================================================================== */
+
+/* Il livello desktop compatta alcuni pulsanti: qui tornano i 44px touch. */
+@media (any-pointer: coarse) {
+  :root[data-theme] .theme-button,
+  :root[data-theme] .settings-button,
+  :root[data-theme] .launcher-trigger,
+  :root[data-theme] .mobile-menu-button,
+  :root[data-theme] .sidebar-close,
+  :root[data-theme] .send-button,
+  :root[data-theme] .voice-button,
+  :root[data-theme] .attach-button,
+  :root[data-theme] .welcome-setup,
+  :root[data-theme] .copy-message,
+  :root[data-theme] .speak-message,
+  :root[data-theme] .close-button,
+  :root[data-theme] .window-control,
+  :root[data-theme] .calendar-nav {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  :root[data-theme] .new-chat,
+  :root[data-theme] .app-menu-item { min-height: 46px; }
+  :root[data-theme] .send-button { width: 44px; height: 44px; border-radius: 14px; }
+  :root[data-theme] .composer textarea,
+  :root[data-theme] #settings-form input,
+  :root[data-theme] #settings-form select,
+  :root[data-theme] #settings-form textarea,
+  :root[data-theme] #workflow-form input,
+  :root[data-theme] #workflow-form textarea { font-size: 16px; }
+}
+
+@media (max-width: 820px) {
+  /* Barra superiore e comandi */
+  :root[data-theme] .topbar {
+    gap: 10px;
+    background: color-mix(in srgb, var(--page) 82%, transparent);
+  }
+  :root[data-theme] .topbar h1 { font-size: 15px; letter-spacing: -.1px; }
+  :root[data-theme] .mobile-menu-button,
+  :root[data-theme] .theme-button,
+  :root[data-theme] .settings-button,
+  :root[data-theme] .launcher-trigger {
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--panel) 80%, transparent);
+  }
+  :root[data-theme] .theme-button,
+  :root[data-theme] .settings-button { padding: 0; }
+
+  /* Drawer: pannello arrotondato, ombra profonda, stessa transizione */
+  :root[data-theme] .sidebar {
+    border-radius: 0 22px 22px 0;
+    background: color-mix(in srgb, var(--sidebar) 96%, transparent);
+    box-shadow: 24px 0 70px color-mix(in srgb, #000 45%, transparent);
+    backdrop-filter: blur(16px) saturate(120%);
+    transition: transform .24s cubic-bezier(.22, .61, .36, 1);
+  }
+  :root[data-theme] .sidebar-backdrop {
+    background: color-mix(in srgb, #000 55%, transparent);
+    backdrop-filter: blur(3px);
+  }
+  :root[data-theme] .brand { margin-bottom: 20px; }
+  :root[data-theme] .new-chat { border-radius: 14px; }
+  :root[data-theme] .app-menu { gap: 4px; }
+  :root[data-theme] .app-menu-item { border-radius: 12px; }
+  :root[data-theme] .sidebar-note {
+    margin: 16px 0;
+    padding: 11px 12px;
+    background: color-mix(in srgb, var(--panel) 70%, transparent);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+  }
+  :root[data-theme] .sidebar-clock,
+  :root[data-theme] .sidebar-weather { border-radius: 14px; }
+  :root[data-theme] .window-dock-item { border-radius: 10px; }
+
+  /* Benvenuto */
+  :root[data-theme] .welcome { padding-top: clamp(20px, 7vh, 54px); }
+  :root[data-theme] .welcome::before { top: -18%; width: 130%; height: 300px; }
+  :root[data-theme] .welcome .eyebrow { padding: 6px 10px; letter-spacing: 1px; }
+  :root[data-theme] .welcome-capabilities { margin-bottom: 20px; }
+  :root[data-theme] .welcome-setup { width: 100%; max-width: 320px; justify-content: center; }
+
+  /* Composer */
+  :root[data-theme] .composer {
+    width: calc(100% - 24px);
+    padding: 12px 12px 10px 14px;
+    border-radius: 18px;
+    background: color-mix(in srgb, var(--panel) 96%, var(--page));
+    box-shadow: 0 14px 34px color-mix(in srgb, #000 26%, transparent);
+  }
+  :root[data-theme] .composer-actions { gap: 6px; }
+  :root[data-theme] .voice-button,
+  :root[data-theme] .attach-button { border-radius: 12px; }
+  :root[data-theme] .command-menu { border-radius: 14px; }
+  :root[data-theme] .composer-attachments { gap: 6px; }
+  :root[data-theme] .attachment-chip { border-radius: 999px; }
+
+  /* Messaggi */
+  :root[data-theme] .message { gap: 10px; margin-bottom: 20px; }
+  :root[data-theme] .message-role { border-radius: 9px; }
+  :root[data-theme] .message.user .message-body {
+    padding: 10px 13px;
+    border-radius: 4px 14px 14px 14px;
+  }
+
+  /* Impostazioni a tutta pagina: tab a pillola scorrevoli */
+  :root[data-theme] .settings-card { border-radius: 0; }
+  :root[data-theme] .settings-tabs {
+    flex-wrap: nowrap;
+    gap: 6px;
+    padding: 0 0 9px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+  }
+  :root[data-theme] .settings-tabs::-webkit-scrollbar { display: none; }
+  :root[data-theme] .settings-tab {
+    padding: 9px 13px;
+    background: color-mix(in srgb, var(--panel) 70%, transparent);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    font-size: 11px;
+  }
+  :root[data-theme] .settings-tab[aria-selected="true"] {
+    background: color-mix(in srgb, var(--accent) 15%, var(--panel));
+    border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+    box-shadow: none;
+  }
+  :root[data-theme] .settings-actions {
+    background: color-mix(in srgb, var(--panel) 94%, transparent);
+    border-top-color: var(--border);
+    backdrop-filter: blur(12px);
+  }
+  :root[data-theme] .settings-actions .save-button,
+  :root[data-theme] .settings-actions .cancel-button { border-radius: 999px; }
+
+  /* Launcher, finestre e procedure */
+  :root[data-theme] .launcher-card { top: 12%; border-radius: 18px; }
+  :root[data-theme] .launcher-input-row { min-height: 56px; }
+  :root[data-theme] .app-window { border-radius: 16px; }
+  :root[data-theme] .app-window-titlebar { background: color-mix(in srgb, var(--sidebar) 92%, transparent); }
+  :root[data-theme] .workflow-panel { border-bottom-color: var(--border); }
+  :root[data-theme] .workflow-card-item { border-radius: 16px; }
+}
+
+/* Tablet con touch: raggi coerenti senza alterare le misure dei controlli. */
+@media (min-width: 821px) and (max-width: 1366px) and (any-pointer: coarse) {
+  :root[data-theme] .theme-button,
+  :root[data-theme] .settings-button,
+  :root[data-theme] .launcher-trigger { border-radius: 12px; }
+  :root[data-theme] .new-chat,
+  :root[data-theme] .app-menu-item { border-radius: 12px; }
+  :root[data-theme] .composer { border-radius: 18px; }
+  :root[data-theme] .settings-card { border-radius: 18px; }
+  :root[data-theme] .app-window { border-radius: 16px; }
+}
 :root[data-theme="dark"] .api-key-secret code { background: #1b1310; }
+
+
+/* Chat actions, draft and local usage estimate */
+.message-actions {
+  display: flex;
+  flex: 0 0 calc(100% - 42px);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 9px 0 0 42px;
+}
+.message-actions .speak-message,
+.message-actions .copy-message { margin: 0; }
+.message-action {
+  padding: 4px 10px;
+  color: #3a424a;
+  background: #fff;
+  border: 1px solid #dfe3e6;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.3;
+  cursor: pointer;
+}
+.message-action:hover { background: #f1f3f5; }
+.message-action:focus-visible { outline: 2px solid #2867e8; outline-offset: 2px; }
+:root[data-theme="dark"] .message-action {
+  color: #c8dfe1;
+  background: #0d222b;
+  border-color: #294852;
+}
+:root[data-theme="dark"] .message-action:hover { background: #17343d; }
+
+.usage-settings { display: grid; gap: 12px; }
+.usage-table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; }
+.usage-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.usage-table th, .usage-table td {
+  padding: 8px 10px;
+  text-align: left;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--border);
+}
+.usage-table th {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+.usage-table tr:last-child td { border-bottom: 0; }
+
+/* ==========================================================================
+   Tema flat — superfici piene, bordi netti, nessuna profondità.
+   Gli angoli restano piccoli (4–6px), le ombre e i gradienti decorativi
+   vengono rimossi: la gerarchia resta affidata a bordi, superfici e tipografia.
+   ========================================================================== */
+
+:root,
+:root[data-theme] {
+  --ui-radius-sm: 4px;
+  --ui-radius: 6px;
+  --ui-radius-lg: 8px;
+  --ui-shadow-soft: none;
+  --ui-shadow-pop: none;
+  --ui-ring: 0 0 0 2px color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+:root[data-theme] body { background: var(--page); }
+
+:root[data-theme] .brand-icon,
+:root[data-theme] .welcome-mark {
+  color: var(--page);
+  background: var(--accent);
+  border-color: var(--accent);
+  border-radius: 4px;
+  box-shadow: none;
+}
+:root[data-theme] .welcome-mark span { text-shadow: none; }
+:root[data-theme] .welcome-mark::before,
+:root[data-theme] .welcome-mark::after,
+:root[data-theme] .welcome-mark i { display: none; }
+:root[data-theme] .status-dot.connected,
+:root[data-theme] .system-pulse { box-shadow: none; }
+
+/* Struttura */
+:root[data-theme] .sidebar { background: var(--sidebar); }
+:root[data-theme] .topbar {
+  background: var(--page);
+  backdrop-filter: none;
+}
+:root[data-theme] .theme-button,
+:root[data-theme] .settings-button,
+:root[data-theme] .launcher-trigger {
+  background: var(--panel);
+  border-radius: 4px;
+}
+:root[data-theme] .theme-button:hover,
+:root[data-theme] .settings-button:hover,
+:root[data-theme] .launcher-trigger:hover { background: var(--panel-hover); }
+:root[data-theme] .new-chat {
+  background: var(--panel);
+  border-radius: 4px;
+}
+:root[data-theme] .new-chat:hover { background: var(--panel-hover); }
+:root[data-theme] .sidebar-clock,
+:root[data-theme] .sidebar-weather,
+:root[data-theme] .sidebar-note { border-radius: 4px; }
+
+/* Benvenuto */
+:root[data-theme] .welcome::before { display: none; }
+:root[data-theme] .welcome .eyebrow {
+  padding: 6px 10px;
+  background: var(--panel);
+  border-radius: 4px;
+  letter-spacing: 1px;
+}
+:root[data-theme] .welcome-capabilities span {
+  background: var(--panel);
+  border-radius: 4px;
+}
+:root[data-theme] .welcome-setup {
+  border-radius: 4px;
+  box-shadow: none;
+}
+:root[data-theme] .welcome-setup:hover { transform: none; }
+
+/* Composer */
+:root[data-theme] .composer {
+  background: var(--panel);
+  border-color: var(--border);
+  border-radius: 6px;
+  box-shadow: none;
+}
+:root[data-theme] .composer:focus-within {
+  border-color: var(--accent);
+  box-shadow: none;
+}
+:root[data-theme] .send-button {
+  color: var(--page);
+  background: var(--accent);
+  border-radius: 4px;
+  box-shadow: none;
+}
+:root[data-theme] .send-button:hover:not(:disabled) {
+  background: var(--accent-hover);
+  filter: none;
+  box-shadow: none;
+}
+:root[data-theme] .voice-button,
+:root[data-theme] .attach-button,
+:root[data-theme] .speak-message,
+:root[data-theme] .copy-message,
+:root[data-theme] .message-action { border-radius: 4px; }
+
+/* Messaggi */
+:root[data-theme] .message.user .message-body {
+  max-width: 78%;
+  background: var(--panel);
+  border-radius: 4px;
+}
+:root[data-theme] .message-role { border-radius: 4px; }
+
+/* Le azioni sono secondarie: discrete a riposo, leggibili al passaggio. */
+:root[data-theme] .message-actions .message-action {
+  color: var(--muted);
+  background: transparent;
+  border-color: transparent;
+}
+:root[data-theme] .message-actions .message-action:hover {
+  color: var(--text);
+  background: var(--panel-hover);
+  border-color: var(--border);
+}
+:root[data-theme] .message.error .message-action {
+  color: var(--text);
+  background: var(--panel);
+  border-color: var(--border);
+}
+
+/* Impostazioni e finestre */
+:root[data-theme] .settings-overlay {
+  background: rgba(0, 0, 0, .55);
+  backdrop-filter: none;
+}
+:root[data-theme] .settings-card {
+  border-radius: 6px;
+  box-shadow: none;
+}
+:root[data-theme] .settings-card input,
+:root[data-theme] .settings-card select,
+:root[data-theme] .settings-card textarea,
+:root[data-theme] .api-settings input[type="text"],
+:root[data-theme] .api-key-secret,
+:root[data-theme] .api-key-secret code,
+:root[data-theme] .api-key-item,
+:root[data-theme] .voice-settings,
+:root[data-theme] .terminal-settings,
+:root[data-theme] .user-memory-card,
+:root[data-theme] .user-memory-card textarea,
+:root[data-theme] .user-memory-actions button,
+:root[data-theme] .settings-actions .save-button,
+:root[data-theme] .settings-actions .cancel-button { border-radius: 4px; }
+:root[data-theme] .settings-tab { border-radius: 4px; }
+:root[data-theme] .settings-tab[aria-selected="true"] { box-shadow: none; }
+:root[data-theme] .settings-actions { backdrop-filter: none; }
+:root[data-theme] .settings-actions .save-button { box-shadow: none; }
+
+/* Procedure, launcher, finestre */
+:root[data-theme] .workflow-card-item { border-radius: 4px; }
+:root[data-theme] .workflow-card-item:hover { transform: none; }
+:root[data-theme] .workflow-card-actions button,
+:root[data-theme] .workflow-day,
+:root[data-theme] .mode-chip,
+:root[data-theme] .attachment-chip,
+:root[data-theme] .command-menu,
+:root[data-theme] .command-item,
+:root[data-theme] .launcher-card,
+:root[data-theme] .launcher-result,
+:root[data-theme] .launcher-result-icon,
+:root[data-theme] .app-window,
+:root[data-theme] .window-dock-item,
+:root[data-theme] .usage-table-wrap { border-radius: 4px; }
+:root[data-theme] .command-menu,
+:root[data-theme] .launcher-card,
+:root[data-theme] .app-window { box-shadow: none; }
+:root[data-theme] .app-menu-item:hover,
+:root[data-theme] button:active:not(:disabled) { transform: none; }
+
+@media (max-width: 820px) {
+  :root[data-theme] .sidebar {
+    background: var(--sidebar);
+    border-radius: 0;
+    box-shadow: none;
+    backdrop-filter: none;
+  }
+  :root[data-theme] .sidebar-backdrop { backdrop-filter: none; }
+  :root[data-theme] .topbar { background: var(--page); }
+  :root[data-theme] .composer {
+    background: var(--panel);
+    border-radius: 6px;
+    box-shadow: none;
+  }
+  :root[data-theme] .settings-tab,
+  :root[data-theme] .attachment-chip,
+  :root[data-theme] .send-button,
+  :root[data-theme] .workflow-card-item { border-radius: 4px; }
+  :root[data-theme] .message.user .message-body { border-radius: 4px; }
+  .message-actions { flex-basis: calc(100% - 39px); margin-left: 39px; }
+  :root[data-theme] .launcher-card,
+  :root[data-theme] .app-window { border-radius: 6px; }
+}

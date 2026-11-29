@@ -18,6 +18,28 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
+/* Manual screen rotation, independent of the device orientation */
+html[data-rotation="90"] body,
+html[data-rotation="180"] body,
+html[data-rotation="270"] body {
+  position: fixed;
+  top: 0;
+  left: 0;
+  transform-origin: top left;
+  overflow: hidden;
+}
+html[data-rotation="90"] body,
+html[data-rotation="270"] body { width: 100vh; height: 100vw; }
+html[data-rotation="180"] body { width: 100vw; height: 100vh; }
+html[data-rotation="90"] body { transform: rotate(90deg) translateY(-100%); }
+html[data-rotation="180"] body { transform: rotate(180deg) translate(-100%, -100%); }
+html[data-rotation="270"] body { transform: rotate(-90deg) translateX(-100%); }
+@supports (width: 100dvh) {
+  html[data-rotation="90"] body,
+  html[data-rotation="270"] body { width: 100dvh; height: 100dvw; }
+  html[data-rotation="180"] body { width: 100dvw; height: 100dvh; }
+}
+
 button, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
 svg {
@@ -86,7 +108,7 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   flex: 1 1 auto;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(170px, 1fr) minmax(300px, 1.5fr) minmax(170px, 1fr);
+  grid-template-columns: minmax(180px, 320px) minmax(280px, 1.4fr) minmax(180px, 320px);
   gap: 16px;
   padding: 4px 18px 18px;
 }
@@ -122,6 +144,8 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   flex-direction: column;
   gap: 6px;
   flex: 0 0 auto;
+  min-width: 0;
+  max-width: 100%;
 }
 .widget-title {
   margin: 0;
@@ -130,6 +154,7 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   letter-spacing: .14em;
   text-transform: uppercase;
   color: var(--muted);
+  overflow-wrap: anywhere;
 }
 .widget-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 
@@ -147,22 +172,22 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   font-weight: 650;
   letter-spacing: -.02em;
   font-variant-numeric: tabular-nums;
-  line-height: 1.05;
+  line-height: 1.12;
   color: var(--text);
 }
-.clock-date { margin: 0; font-size: 13px; color: var(--muted); text-transform: capitalize; }
+.clock-date { margin: 0; font-size: 13px; color: var(--muted); text-transform: capitalize; overflow-wrap: anywhere; }
 
 .weather-temp {
   margin: 0;
   font-size: clamp(28px, 4vh, 40px);
   font-weight: 650;
-  line-height: 1.05;
+  line-height: 1.12;
   color: var(--text);
 }
-.weather-desc { margin: 0; font-size: 13px; color: var(--text); }
-.weather-range { margin: 0; font-size: 12px; color: var(--muted); }
+.weather-desc { margin: 0; font-size: 13px; color: var(--text); overflow-wrap: anywhere; }
+.weather-range { margin: 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 
-.widget-empty { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.4; }
+.widget-empty { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.4; overflow-wrap: anywhere; }
 
 .list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
 .list-item { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
@@ -174,13 +199,14 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
 }
-.list-when { font-size: 11px; color: var(--accent); letter-spacing: .02em; }
+.list-when { font-size: 11px; color: var(--accent); letter-spacing: .02em; overflow-wrap: anywhere; }
 
 /* Media widget */
 .media-title { margin: 0; font-size: 14px; line-height: 1.3; color: var(--text); overflow-wrap: anywhere; }
-.media-sub { margin: 0; font-size: 12px; color: var(--muted); }
-.media-controls { display: flex; align-items: center; gap: 10px; margin-top: 2px; }
+.media-sub { margin: 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.media-controls { display: flex; align-items: center; gap: 10px; margin-top: 2px; flex-wrap: wrap; }
 .media-toggle {
   width: 38px;
   height: 38px;
@@ -193,7 +219,7 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 }
 .media-toggle .hub-inline-icon { width: 18px; height: 18px; flex: 0 0 18px; }
 .media-toggle:hover, .media-toggle:focus-visible { border-color: var(--accent); outline: none; }
-.media-volume { flex: 1 1 auto; min-width: 0; accent-color: var(--accent); }
+.media-volume { flex: 1 1 auto; min-width: 76px; accent-color: var(--accent); }
 
 /* Push to talk */
 .ptt {
@@ -236,6 +262,25 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 }
 
 .ptt-hint { margin: 0; font-size: 12px; color: var(--muted); text-align: center; }
+
+.hub-stop {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.hub-stop[hidden] { display: none; }
+.hub-stop svg { width: 16px; height: 16px; fill: var(--accent); stroke: none; }
+.hub-stop:hover, .hub-stop:focus-visible { border-color: var(--accent); outline: none; }
 
 .hub-transcript {
   margin: 0;
@@ -456,17 +501,87 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   #rail-left { grid-area: left; }
   #rail-right { grid-area: right; }
   .hub-rail {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
     overflow: visible;
   }
   .hub-reply { max-height: none; }
 }
 
-@media (max-height: 540px) and (min-width: 861px) {
-  .ptt { width: 104px; height: 104px; }
-  .ptt-icon { width: 24px; height: 24px; }
-  .ptt-label { font-size: 12px; }
-  .hub-reply { max-height: 26vh; }
-  .clock-time { font-size: 30px; }
+/* Compact landscape: phones on their side, short windows and a rotated portrait
+   screen keep the three columns with smaller controls instead of stacking. */
+html[data-hub-layout="compact"] body { overflow: hidden; }
+html[data-hub-layout="compact"] .hub-grid {
+  grid-template-columns: minmax(120px, 1fr) minmax(200px, 1.4fr) minmax(120px, 1fr);
+  grid-template-areas: "left center right";
+  gap: 10px;
+  padding: 4px 12px 12px;
 }
+html[data-hub-layout="compact"] #rail-left { grid-area: left; }
+html[data-hub-layout="compact"] .hub-center { grid-area: center; padding: 4px 0; }
+html[data-hub-layout="compact"] #rail-right { grid-area: right; }
+html[data-hub-layout="compact"] .hub-rail { overflow-y: auto; }
+html[data-hub-layout="compact"] .ptt { width: clamp(88px, 26vmin, 124px); height: clamp(88px, 26vmin, 124px); }
+html[data-hub-layout="compact"] .ptt-icon { width: 24px; height: 24px; }
+html[data-hub-layout="compact"] .hub-stop { padding: 6px 12px; font-size: 12px; }
+html[data-hub-layout="compact"] .ptt-label { font-size: 12px; }
+html[data-hub-layout="compact"] .hub-reply { max-height: 30vmin; }
+html[data-hub-layout="compact"] .clock-time { font-size: 30px; }
+
+/* Without JavaScript the page falls back to the device media queries below. */
+
+/* ==========================================================================
+   Hub flat — stessa superficie piena e stessa profondità zero dell'app.
+   Il colore distingue gli stati; niente gradienti, ombre o aloni.
+   ========================================================================== */
+
+.hub-dot { box-shadow: none; }
+
+.hub-icon-button,
+.hub-widget,
+.media-toggle,
+.hub-stop,
+.hub-reply .reply-attachment,
+.hub-settings-panel,
+.hub-widget-row,
+.hub-widget-row select,
+.hub-widget-row .row-move,
+.hub-settings-field input,
+.hub-settings-field select {
+  border-radius: 4px;
+}
+
+.hub-settings-panel { box-shadow: none; }
+.hub-settings-backdrop { backdrop-filter: none; }
+
+/* Pulsante push-to-talk: pieno, piatto, senza alone. */
+.ptt {
+  color: #fff;
+  background: var(--accent);
+  border-color: var(--accent);
+  box-shadow: none;
+  transition: background-color .18s ease, border-color .18s ease, color .18s ease;
+}
+.ptt:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+.ptt:active { transform: none; }
+.ptt:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+
+.ptt[data-state="recording"] {
+  background: var(--hub-record);
+  border-color: var(--hub-record);
+  color: #fff;
+  box-shadow: none;
+  animation: none;
+}
+.ptt[data-state="transcribing"],
+.ptt[data-state="thinking"] {
+  background: color-mix(in srgb, var(--accent) 58%, var(--panel));
+  border-color: var(--border);
+  filter: none;
+}
+
+/* I widget restano leggibili ma senza profondità. */
+.hub-widget { background: var(--panel); }
+.media-toggle { background: var(--panel-hover); }
+.hub-settings-backdrop { background: rgba(0, 0, 0, .55); }

@@ -62,6 +62,7 @@ from reminders import (
     parse_reminder as _parse_reminder,
 )
 from search import make_document, rank_documents, tokens as search_tokens
+from mcp_client import McpError, load_mcp_registry, normalize_mcp_servers
 from api_access import (
     MAX_API_KEYS,
     RateLimiter,
@@ -123,6 +124,8 @@ DEFAULT_SYSTEM_PROMPT = (
 MAX_SYSTEM_PROMPT_LENGTH = 10000
 MAX_WAKE_PHRASE_LENGTH = 40
 MAX_TRANSCRIBE_MODEL_LENGTH = 120
+MAX_HUB_STREAM_URL_LENGTH = 500
+MAX_HUB_STREAM_NAME_LENGTH = 60
 WAKE_WINDOW_MIN = 2
 WAKE_WINDOW_MAX = 15
 WAKE_WINDOW_DEFAULT = 5
@@ -132,7 +135,7 @@ MAX_WORKFLOW_PROMPT_LENGTH = 4000
 APP_DIR = Path(__file__).resolve().parent
 PROVIDERS = {
     "openai", "anthropic", "google", "openrouter",
-    "mistral", "groq", "deepseek", "xai", "custom",
+    "mistral", "ollama", "groq", "deepseek", "xai", "custom",
 }
 OPENAI_COMPATIBLE_ENDPOINTS = {
     "openai": "https://api.openai.com/v1/chat/completions",
@@ -140,11 +143,12 @@ OPENAI_COMPATIBLE_ENDPOINTS = {
     "groq": "https://api.groq.com/openai/v1/chat/completions",
     "deepseek": "https://api.deepseek.com/v1/chat/completions",
     "xai": "https://api.x.ai/v1/chat/completions",
+    "ollama": "http://localhost:11434/api/chat",
 }
 OPENAI_COMPATIBLE_PROVIDERS = set(OPENAI_COMPATIBLE_ENDPOINTS) | {
     "openrouter", "custom",
 }
-IMAGE_PROVIDERS = {"openai", "openrouter", "mistral", "xai", "custom"}
+IMAGE_PROVIDERS = {"openai", "openrouter", "mistral", "ollama", "xai", "custom"}
 MAX_BASE_URL_LENGTH = 300
 BASE_URL_PATTERN = re.compile(
     r"^https?://([A-Za-z0-9.-]+|\[[0-9a-fA-F:]+\])(:[0-9]{1,5})?"
@@ -156,7 +160,9 @@ LOOPBACK_BASE_URL_PATTERN = re.compile(
 OPENROUTER_FREE_MODEL = "openrouter/free"
 MODEL_PATTERN = re.compile(r"^[A-Za-z0-9._:/-]{1,120}$")
 MAX_TOOL_ROUNDS = 4
+MAX_CODE_TOOL_ROUNDS = 6
 MAX_TOOL_CALLS_PER_RESPONSE = 3
+RECENT_USER_MESSAGES_FOR_ROUTING = 6
 COMMAND_TIMEOUT_SECONDS = 30
 MAX_COMMAND_OUTPUT = 20000
 MAX_TELEGRAM_MESSAGE_LENGTH = 12000
@@ -312,6 +318,83 @@ def build_current_datetime_context(now=None):
     )
 
 
+def build_self_awareness_context(
+    active_config=None, mode=None, mcp_tools=None, active_jobs=None,
+):
+    """Describe NOKK's identity, runtime state and limits without overclaiming."""
+    config = active_config if isinstance(active_config, dict) else {}
+    provider = config.get("provider") or "non configurato"
+    model = config.get("model") or "non configurato"
+    mode_label = mode if mode in CHAT_MODES else "predefinita"
+    status = [
+        f"provider {provider}",
+        f"modello {model}",
+        f"modalità {mode_label}",
+    ]
+    if isinstance(active_jobs, int) and active_jobs >= 0:
+        status.append(f"{active_jobs} attività attive")
+    capabilities = ["conversazione e analisi del testo"]
+    capabilities.append(
+        "allegati testuali e immagini quando il provider li supporta"
+    )
+    if config.get("app_tools_enabled", True):
+        capabilities.append(
+            "strumenti NOKK per calendario, attività, procedure, ricerca web, "
+            "lettura di pagine ed esportazione di file"
+        )
+        capabilities.append(
+            "lettura del tuo codice sorgente e apertura di pull request"
+            if globals().get("GITHUB_TOKEN")
+            else "lettura del tuo codice sorgente"
+        )
+    approval_mode = config.get("approval_mode")
+    if config.get("terminal_enabled"):
+        approval_label = (
+            "automatica per i comandi di sola lettura"
+            if approval_mode == "auto_readonly"
+            else "manuale"
+        )
+        environment = (
+            "Il terminale è abilitato nella cartella "
+            f"{config.get('workspace') or 'configurata'}, con approvazione "
+            f"{approval_label}."
+        )
+        capabilities.append("esecuzione di comandi nel terminale")
+    elif config.get("local_terminal"):
+        environment = (
+            "Il terminale del server è disattivato. Il client NOKK è collegato "
+            "dal computer dell'utente e può eseguire i comandi locali proposti "
+            "in blocchi nokk-run."
+        )
+        capabilities.append(
+            "esecuzione di comandi sul computer locale tramite il client NOKK"
+        )
+    else:
+        environment = "Il terminale non è disponibile in questa sessione."
+    if mcp_tools:
+        mcp_count = len(mcp_tools)
+        mcp_label = f"{mcp_count} strument{'o' if mcp_count == 1 else 'i'} MCP"
+        capabilities.append(f"{mcp_label} configurati")
+        environment += f" Sono presenti {mcp_label}."
+    if not config.get("app_tools_enabled", True):
+        environment += " Gli strumenti NOKK sono disabilitati."
+    return (
+        "Consapevolezza operativa di NOKK. Sei NOKK, un assistente AI eseguito "
+        "come software: non sei una persona e non hai corpo, sensi, emozioni o "
+        "esperienze dirette. Il provider e il modello indicati sotto eseguono le "
+        "risposte, ma non sono la tua identità. Conosci solo ciò che ricevi nella "
+        "conversazione, nella configurazione e nei risultati degli strumenti.\n"
+        f"Stato corrente: {', '.join(status)}.\n"
+        f"Capacità disponibili in questa sessione: {', '.join(capabilities)}.\n"
+        f"Ambiente: {environment}\n"
+        "Limiti: non hai memoria persistente oltre ai messaggi forniti e ai "
+        "metadati delle attività; non percepire file, rete o dispositivi senza "
+        "uno strumento; non affermare di aver eseguito un'azione finché il "
+        "risultato dello strumento non lo conferma. Se ti chiedono chi sei o cosa "
+        "puoi fare, usa queste informazioni e non inventare capacità."
+    )
+
+
 def build_current_datetime_message(now=None):
     now = now or _local_now()
     date_label = (
@@ -379,11 +462,13 @@ APP_TOOLS = [
     {
         "name": "manage_planner_item",
         "description": (
-            "Crea, aggiorna o elimina un elemento di calendario o un'attività. "
-            "Compiti, verifiche e interrogazioni scolastiche sono attività: "
-            "creale in section=tasks con due_date, ricavando il giorno dalla "
-            "data corrente. Per l'aggiornamento includi id e i campi da "
-            "mantenere."
+            "Crea, aggiorna o elimina un elemento di calendario o un'attività "
+            "solo quando l'utente lo chiede esplicitamente. Non usarlo per "
+            "comandi, file, codice o altri compiti: non creare eventi come "
+            "effetto collaterale. Compiti, verifiche e interrogazioni "
+            "scolastiche sono attività: creale in section=tasks con due_date, "
+            "ricavando il giorno dalla data corrente. Per l'aggiornamento "
+            "includi id e i campi da mantenere."
         ),
         "parameters": {
             "type": "object",
@@ -542,8 +627,10 @@ APP_TOOLS = [
         "name": "google_calendar",
         "description": (
             "Legge, crea o elimina eventi nel Google Calendar collegato. "
-            "Usalo per appuntamenti e impegni dell'utente; se il calendario "
-            "non è collegato, chiedi di collegarlo dalle impostazioni."
+            "Modifica il calendario solo quando l'utente lo chiede "
+            "esplicitamente; non creare eventi come effetto collaterale di "
+            "comandi o altri compiti. Se il calendario non è collegato, chiedi "
+            "di collegarlo dalle impostazioni."
         ),
         "parameters": {
             "type": "object",
@@ -797,7 +884,7 @@ MAX_PULL_REQUEST_FILES = 20
 MAX_PULL_REQUEST_FILE_BYTES = 200_000
 PROTECTED_REPOSITORY_NAMES = frozenset({
     "config.json", "workflows.json", "planner.json", "telegram.json",
-    "chats.json", "memories.json",
+    "chats.json", "memories.json", "jobs.json",
 })
 EXCLUDED_REPOSITORY_PARTS = frozenset({
     ".git", ".venv", "__pycache__", "node_modules",
@@ -821,6 +908,7 @@ PLANNER_FILE = CONFIG_FILE.with_name("planner.json")
 TELEGRAM_FILE = CONFIG_FILE.with_name("telegram.json")
 GOOGLE_CALENDAR_FILE = CONFIG_FILE.with_name("google_calendar.json")
 API_FILE = CONFIG_FILE.with_name("api.json")
+HUB_FILE = CONFIG_FILE.with_name("hub.json")
 API_PREFIX = "/api/v1/"
 API_CORS_HEADERS = {
     "Access-Control-Allow-Origin": "*",
@@ -2337,6 +2425,7 @@ def validate_config(
     alerts_enabled=False,
     alerts_disk_percent=ALERT_DISK_PERCENT_DEFAULT,
     alerts_memory_percent=ALERT_MEMORY_PERCENT_DEFAULT,
+    mcp_servers=None,
 ):
     if not isinstance(provider, str) or provider not in PROVIDERS:
         raise ValueError("Provider non supportato nel file di configurazione.")
@@ -2427,6 +2516,7 @@ def validate_config(
                 f"La soglia {label} deve essere un numero tra "
                 f"{ALERT_PERCENT_MIN} e {ALERT_PERCENT_MAX}."
             )
+    saved_mcp_servers = normalize_mcp_servers(mcp_servers)
     workspace_path = Path(workspace).expanduser()
     if not workspace_path.is_absolute() or not workspace_path.is_dir():
         raise ValueError("La cartella di lavoro deve esistere ed essere assoluta.")
@@ -2451,6 +2541,7 @@ def validate_config(
         "alerts_enabled": alerts_enabled,
         "alerts_disk_percent": alerts_disk_percent,
         "alerts_memory_percent": alerts_memory_percent,
+        "mcp_servers": saved_mcp_servers,
     }
 
 
@@ -2476,6 +2567,7 @@ def default_config():
         "alerts_enabled": False,
         "alerts_disk_percent": ALERT_DISK_PERCENT_DEFAULT,
         "alerts_memory_percent": ALERT_MEMORY_PERCENT_DEFAULT,
+        "mcp_servers": [],
     }
 
 
@@ -2519,6 +2611,7 @@ def load_config_file():
             alerts_memory_percent=saved.get(
                 "alerts_memory_percent", ALERT_MEMORY_PERCENT_DEFAULT
             ),
+            mcp_servers=saved.get("mcp_servers", []),
         )
     except ValueError as error:
         raise RuntimeError(f"File di configurazione non valido: {error}") from error
@@ -3329,7 +3422,74 @@ def save_config_file(new_config):
     save_json_file(CONFIG_FILE, new_config)
 
 
+def validate_hub_stream_url(value):
+    """Normalize the hub audio stream address shared by every device."""
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ValueError("Indirizzo del flusso audio non valido.")
+    raw = value.strip()
+    if not raw:
+        return ""
+    if len(raw) > MAX_HUB_STREAM_URL_LENGTH:
+        raise ValueError("L'indirizzo del flusso audio e troppo lungo.")
+    parts = urlsplit(raw)
+    if parts.scheme not in {"http", "https"} or not parts.netloc:
+        raise ValueError(
+            "L'indirizzo del flusso audio deve iniziare con http:// o https://."
+        )
+    return raw
+
+
+def validate_hub_stream_name(value):
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ValueError("Nome del flusso audio non valido.")
+    name = " ".join(value.split())
+    if len(name) > MAX_HUB_STREAM_NAME_LENGTH:
+        raise ValueError("Il nome del flusso audio e troppo lungo.")
+    return name
+
+
+def default_hub_settings():
+    return {"stream_url": "", "stream_name": ""}
+
+
+def validate_hub_settings(data):
+    if not isinstance(data, dict):
+        raise ValueError("Impostazioni del flusso audio non valide.")
+    return {
+        "stream_url": validate_hub_stream_url(data.get("stream_url")),
+        "stream_name": validate_hub_stream_name(data.get("stream_name")),
+    }
+
+
+def load_hub_file():
+    try:
+        with HUB_FILE.open("r", encoding="utf-8") as hub_file:
+            saved = json.load(hub_file)
+    except FileNotFoundError:
+        return default_hub_settings()
+    except (OSError, json.JSONDecodeError) as error:
+        raise RuntimeError(
+            f"Impossibile leggere le impostazioni del flusso {HUB_FILE}: {error}"
+        ) from error
+    try:
+        return validate_hub_settings(saved)
+    except ValueError as error:
+        raise RuntimeError(
+            f"Impostazioni del flusso audio non valide in {HUB_FILE}: {error}"
+        ) from error
+
+
+def save_hub_file(data):
+    save_json_file(HUB_FILE, data)
+
+
 config = load_config_file()
+hub_settings = load_hub_file()
+hub_lock = threading.Lock()
 workflows = load_workflows_file()
 planner = load_planner_file()
 telegram_config = load_telegram_file()
@@ -3342,6 +3502,15 @@ google_oauth_states = {}
 google_access_token_cache = {"token": None, "expires_at": 0.0}
 chat_jobs = {}
 chat_jobs_lock = threading.Lock()
+_chat_jobs_loaded = False
+MAX_ACTIVE_CHAT_JOBS = 20
+MAX_STORED_CHAT_JOBS = 200
+CHAT_JOB_RETENTION_SECONDS = 3600
+TERMINAL_JOB_STATUSES = {"complete", "failed", "cancelled"}
+PROVIDER_RETRY_ATTEMPTS = 3
+PROVIDER_RETRY_BASE_SECONDS = 1.0
+PROVIDER_RETRY_MAX_SECONDS = 8.0
+TRANSIENT_HTTP_CODES = {408, 425, 429, 500, 502, 503, 504}
 
 
 TOOL_LIMIT_REPLY = (
@@ -3483,23 +3652,13 @@ def _multipart_audio_body(fields, filename, mime_type, audio):
     return b"".join(parts), f"multipart/form-data; boundary={boundary}"
 
 
-def transcribe_audio(active_config, audio, mime_type):
-    provider = active_config.get("provider")
-    api_key = active_config.get("api_key")
-    endpoint = transcription_endpoint(provider, active_config.get("base_url") or "")
+def _transcription_request(provider, api_key, model, audio, mime_type, base_url):
+    endpoint = transcription_endpoint(provider, base_url)
     if not endpoint:
         raise ValueError(
             "La trascrizione audio richiede OpenAI, Groq, Mistral, OpenRouter "
             "o un endpoint personalizzato compatibile."
         )
-    if not isinstance(api_key, str) or not api_key:
-        raise ValueError("Configura una chiave API per trascrivere la voce.")
-    configured_model = active_config.get("transcribe_model")
-    model = (
-        configured_model.strip()
-        if isinstance(configured_model, str) and configured_model.strip()
-        else TRANSCRIBE_MODELS.get(provider, "whisper-1")
-    )
     audio_format = AUDIO_FORMATS.get(mime_type, "webm")
     if provider == "openrouter":
         # OpenRouter's speech-to-text endpoint is JSON with base64 audio, not
@@ -3520,7 +3679,7 @@ def transcribe_audio(active_config, audio, mime_type):
             mime_type,
             audio,
         )
-    request = Request(
+    return Request(
         endpoint,
         data=body,
         headers={
@@ -3528,39 +3687,99 @@ def transcribe_audio(active_config, audio, mime_type):
             "Authorization": f"Bearer {api_key}",
         },
         method="POST",
+    ), endpoint
+
+
+def transcribe_audio(active_config, audio, mime_type):
+    provider = active_config.get("provider")
+    base_url = active_config.get("base_url") or ""
+    api_key = active_config.get("api_key")
+    configured_model = active_config.get("transcribe_model")
+    model = (
+        configured_model.strip()
+        if isinstance(configured_model, str) and configured_model.strip()
+        else TRANSCRIBE_MODELS.get(provider, "whisper-1")
     )
-    try:
-        with urlopen(request, timeout=60) as response:
-            payload = json.loads(response.read().decode("utf-8"))
-    except HTTPError as error:
-        details = _read_http_body(error)
+    stored_keys = active_config.get("api_keys")
+    stored_keys = stored_keys if isinstance(stored_keys, dict) else {}
+    candidates = []
+    seen = set()
+    if (
+        (provider in TRANSCRIBE_ENDPOINTS or provider == "custom")
+        and isinstance(api_key, str)
+        and api_key
+        and transcription_endpoint(provider, base_url)
+    ):
+        candidates.append((provider, api_key, model, base_url))
+        seen.add(provider)
+    for name in TRANSCRIBE_MODELS:
+        if name in seen or name == "custom":
+            continue
+        key = stored_keys.get(name)
+        if isinstance(key, str) and key:
+            candidates.append((name, key, TRANSCRIBE_MODELS[name], ""))
+            seen.add(name)
+    if not candidates:
+        if provider not in TRANSCRIBE_ENDPOINTS and provider != "custom":
+            raise ValueError(
+                "La trascrizione audio richiede OpenAI, Groq, Mistral, "
+                "OpenRouter o un endpoint personalizzato compatibile."
+            )
+        raise ValueError("Configura una chiave API per trascrivere la voce.")
+    for index, (name, key, candidate_model, candidate_base) in enumerate(candidates):
+        request, endpoint = _transcription_request(
+            name, key, candidate_model, audio, mime_type, candidate_base,
+        )
         try:
-            error.close()
-        except Exception:  # noqa: BLE001 - closing must never hide the error
-            pass
-        suffix = f" (HTTP {error.code})" if getattr(error, "code", None) else ""
-        if details:
-            suffix = f"{suffix} {details[:200]}"
-        raise ValueError(f"Il provider ha rifiutato la trascrizione{suffix}.") from None
-    except (TimeoutError, OSError):
-        raise ValueError(
-            "Il servizio di trascrizione non ha risposto in tempo. Riprova."
-        ) from None
-    text = payload.get("text") if isinstance(payload, dict) else None
-    if not isinstance(text, str) or not text.strip():
-        raise ValueError("Il provider non ha restituito una trascrizione.")
-    return text.strip()
+            with urlopen(request, timeout=60) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+        except HTTPError as error:
+            details = _read_http_body(error)
+            try:
+                error.close()
+            except Exception:  # noqa: BLE001 - closing must never hide the error
+                pass
+            # A missing audio route means the endpoint cannot transcribe at
+            # all, so another saved provider is tried before giving up.
+            if error.code in {404, 405} and index + 1 < len(candidates):
+                continue
+            location = urlsplit(endpoint)
+            suffix = (
+                f" (HTTP {error.code} su {location.netloc}{location.path})"
+                if getattr(error, "code", None)
+                else ""
+            )
+            if details:
+                suffix = f"{suffix} {details[:200]}"
+            raise ValueError(
+                f"Il provider ha rifiutato la trascrizione{suffix}."
+            ) from None
+        except (TimeoutError, OSError):
+            raise ValueError(
+                "Il servizio di trascrizione non ha risposto in tempo. Riprova."
+            ) from None
+        text = payload.get("text") if isinstance(payload, dict) else None
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("Il provider non ha restituito una trascrizione.")
+        return text.strip()
+    raise ValueError("Il provider ha rifiutato la trascrizione.")
 
 
 def build_provider_request(
     provider, model, api_key, messages, system_prompt=None, enable_tools=False,
     enable_app_tools=False, base_url=None, merge_system_prompt=False,
+    stream=False, extra_tools=None, exclude_tools=None,
 ):
     tool_definitions = []
+    excluded = set(exclude_tools or ())
     if enable_tools:
         tool_definitions.append(TERMINAL_TOOL)
     if enable_app_tools:
-        tool_definitions.extend(ALL_APP_TOOLS)
+        tool_definitions.extend(
+            tool for tool in ALL_APP_TOOLS if tool["name"] not in excluded
+        )
+    if extra_tools:
+        tool_definitions.extend(extra_tools)
     headers = {"Content-Type": "application/json"}
     tool_messages = []
     for message in messages:
@@ -3661,6 +3880,8 @@ def build_provider_request(
                     0, {"role": "system", "content": system_prompt}
                 )
         payload = {"model": model, "messages": openai_messages}
+        if stream:
+            payload["stream"] = True
         if tool_definitions:
             payload["tools"] = [
                 {"type": "function", "function": tool}
@@ -3749,6 +3970,8 @@ def build_provider_request(
             "model": OPENROUTER_FREE_MODEL,
             "messages": openrouter_messages,
         }
+        if stream:
+            payload["stream"] = True
         if tool_definitions:
             payload["tools"] = [
                 {"type": "function", "function": tool}
@@ -3774,6 +3997,8 @@ def build_provider_request(
                     0, {"role": "system", "content": system_prompt}
                 )
         payload = {"model": model, "messages": compatible_messages}
+        if stream:
+            payload["stream"] = True
         if tool_definitions:
             payload["tools"] = [
                 {"type": "function", "function": tool}
@@ -3789,6 +4014,147 @@ def build_provider_request(
         headers=headers,
         method="POST",
     )
+
+
+def _provider_error_message(payload):
+    if not isinstance(payload, dict):
+        return "Risposta del provider non valida."
+    if "error" not in payload:
+        return None
+    message = payload["error"]
+    if isinstance(message, dict):
+        message = message.get("message") or str(message)
+    return str(message)
+
+
+def parse_stream_response(provider, response, job_id):
+    """Read an OpenAI-compatible SSE stream and expose partial text.
+
+    Some compatible gateways ignore ``stream`` and answer with a normal JSON
+    object. In that case the response is handed to ``parse_tool_response`` so
+    the request still completes with the full reply.
+
+    Returns the same ``(assistant_message, tool_calls)`` pair as
+    ``parse_tool_response``, or ``None`` when the job was cancelled.
+    """
+    if provider not in OPENAI_COMPATIBLE_PROVIDERS:
+        raise ValueError("Streaming non supportato per questo provider.")
+    if _job_cancelled(job_id):
+        return None
+
+    def json_result(payload):
+        error = _provider_error_message(payload)
+        if error:
+            raise ValueError(error)
+        return parse_tool_response(provider, payload)
+
+    if not hasattr(response, "__iter__"):
+        body = response.read()
+        if isinstance(body, bytes):
+            body = body.decode("utf-8", errors="replace")
+        try:
+            return json_result(json.loads(body))
+        except json.JSONDecodeError:
+            raise ValueError("Risposta del provider non valida.") from None
+
+    content_parts = []
+    pending_calls = {}
+    json_lines = []
+    json_mode = None
+    for raw_line in response:
+        if _job_cancelled(job_id):
+            return None
+        if isinstance(raw_line, bytes):
+            line = raw_line.decode("utf-8", errors="replace")
+        else:
+            line = str(raw_line)
+        line = line.strip()
+        if json_mode is None:
+            if not line:
+                continue
+            json_mode = line.startswith("{")
+        if json_mode:
+            json_lines.append(line)
+            continue
+        if not line or line.startswith(":") or line.startswith("event:"):
+            continue
+        if line.startswith("data:"):
+            data = line[len("data:"):].strip()
+        else:
+            data = line
+        if not data or data == "[DONE]":
+            continue
+        try:
+            event = json.loads(data)
+        except json.JSONDecodeError:
+            continue
+        error = _provider_error_message(event)
+        if error:
+            raise ValueError(error)
+        choices = event.get("choices") or []
+        if not choices:
+            continue
+        choice = choices[0] if isinstance(choices[0], dict) else {}
+        delta = choice.get("delta") or {}
+        text = delta.get("content")
+        if isinstance(text, str) and text:
+            content_parts.append(text)
+            _set_job_partial(job_id, "".join(content_parts))
+        for call in delta.get("tool_calls") or []:
+            if not isinstance(call, dict):
+                continue
+            index = call.get("index")
+            if not isinstance(index, int):
+                index = 0
+            entry = pending_calls.setdefault(
+                index,
+                {"id": "", "name": "", "arguments": ""},
+            )
+            if call.get("id"):
+                entry["id"] = str(call["id"])
+            function = call.get("function") or {}
+            if function.get("name"):
+                entry["name"] = str(function["name"])
+            if function.get("arguments"):
+                entry["arguments"] += str(function["arguments"])
+    if json_mode:
+        try:
+            return json_result(json.loads("\n".join(json_lines)))
+        except json.JSONDecodeError:
+            raise ValueError("Risposta del provider non valida.") from None
+    normalized_calls = []
+    raw_calls = []
+    for index in sorted(pending_calls):
+        entry = pending_calls[index]
+        if not entry["name"]:
+            continue
+        try:
+            arguments = json.loads(entry["arguments"] or "{}")
+        except json.JSONDecodeError:
+            raise ValueError("Argomenti dello strumento non validi.") from None
+        if not isinstance(arguments, dict):
+            raise ValueError("Argomenti dello strumento non validi.")
+        call_id = entry["id"] or uuid.uuid4().hex
+        normalized_calls.append({
+            "id": call_id,
+            "name": entry["name"],
+            "arguments": arguments,
+        })
+        raw_calls.append({
+            "id": call_id,
+            "type": "function",
+            "function": {
+                "name": entry["name"],
+                "arguments": json.dumps(arguments),
+            },
+        })
+    assistant_message = {
+        "role": "assistant",
+        "content": "".join(content_parts),
+    }
+    if raw_calls:
+        assistant_message["tool_calls"] = raw_calls
+    return assistant_message, normalized_calls
 
 
 def extract_reply(provider, response):
@@ -4070,11 +4436,281 @@ def execute_terminal_command(command, workspace, automatic=False):
     return {"exit_code": result.returncode, "output": output}
 
 
+def _prune_chat_jobs_locked(now=None):
+    """Rimuove le attività concluse e segna quelle rimaste bloccate."""
+    now = time.time() if now is None else now
+    dirty = False
+    for job in chat_jobs.values():
+        if (
+            job.get("status") not in TERMINAL_JOB_STATUSES
+            and now - job.get("updated_at", now) > CHAT_JOB_STALE_SECONDS
+        ):
+            job["status"] = "failed"
+            job["error"] = "Attività interrotta senza risposta. Riprova."
+            job["last_error"] = job["error"]
+            job["finished_at"] = now
+            started = job.get("started_at") or job.get("created_at")
+            if isinstance(started, (int, float)):
+                job["duration_seconds"] = round(max(0.0, now - started), 1)
+            job["updated_at"] = now
+            dirty = True
+    expired = [
+        key for key, job in chat_jobs.items()
+        if job.get("status") in TERMINAL_JOB_STATUSES
+        and now - job.get("updated_at", now) > CHAT_JOB_RETENTION_SECONDS
+    ]
+    for key in expired:
+        del chat_jobs[key]
+        dirty = True
+    if len(chat_jobs) > MAX_STORED_CHAT_JOBS:
+        finished = sorted(
+            (
+                (job.get("updated_at", 0), key)
+                for key, job in chat_jobs.items()
+                if job.get("status") in TERMINAL_JOB_STATUSES
+            )
+        )
+        for _, key in finished[: len(chat_jobs) - MAX_STORED_CHAT_JOBS]:
+            del chat_jobs[key]
+            dirty = True
+    if dirty:
+        _save_chat_jobs_locked()
+
+
+def _active_chat_job_count_locked(now=None):
+    now = time.time() if now is None else now
+    return sum(
+        1 for job in chat_jobs.values()
+        if job.get("status") not in TERMINAL_JOB_STATUSES
+        and now - job.get("updated_at", now) <= CHAT_JOB_STALE_SECONDS
+    )
+
+
+JOB_METADATA_FIELDS = (
+    "status", "created_at", "started_at", "finished_at", "updated_at",
+    "duration_seconds", "provider", "model", "attempts", "error",
+    "last_error", "hint", "cancelled",
+)
+
+
+def _chat_jobs_path():
+    return CONFIG_FILE.with_name("jobs.json")
+
+
+def load_chat_jobs():
+    """Legge i metadati delle attività salvati su disco."""
+    try:
+        raw = json.loads(_chat_jobs_path().read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError, UnicodeDecodeError):
+        return []
+    items = raw.get("jobs") if isinstance(raw, dict) else raw
+    if not isinstance(items, list):
+        return []
+    return items[:MAX_STORED_CHAT_JOBS]
+
+
+def save_chat_jobs(jobs):
+    """Salva i metadati delle attività; l'hosting sostituisce questa funzione."""
+    save_json_file(_chat_jobs_path(), {"version": 1, "jobs": list(jobs)})
+
+
+def _job_metadata(job_id, job):
+    metadata = {"id": job_id}
+    for key in JOB_METADATA_FIELDS:
+        if key in job:
+            metadata[key] = job[key]
+    return metadata
+
+
+def _save_chat_jobs_locked():
+    try:
+        save_chat_jobs([
+            _job_metadata(job_id, job) for job_id, job in chat_jobs.items()
+            if not job.get("ephemeral")
+        ])
+    except Exception as error:  # noqa: BLE001 - jobs must not break chat
+        print(f"Impossibile salvare le attività: {error}")
+
+
+def _ensure_chat_jobs_loaded_locked():
+    global _chat_jobs_loaded
+    if _chat_jobs_loaded:
+        return
+    _chat_jobs_loaded = True
+    restored = False
+    try:
+        stored_jobs = load_chat_jobs()
+    except Exception as error:  # noqa: BLE001 - jobs must not break chat
+        print(f"Impossibile leggere le attività: {error}")
+        stored_jobs = []
+    for item in stored_jobs:
+        if not isinstance(item, dict):
+            continue
+        job_id = item.get("id")
+        if not isinstance(job_id, str) or not re.fullmatch(r"[a-f0-9]{32}", job_id):
+            continue
+        job = {key: item[key] for key in JOB_METADATA_FIELDS if key in item}
+        if not isinstance(job.get("created_at"), (int, float)):
+            continue
+        job.setdefault("updated_at", job["created_at"])
+        if job.get("status") not in TERMINAL_JOB_STATUSES:
+            now = time.time()
+            started = job.get("started_at") or job.get("created_at")
+            job.update(
+                status="failed",
+                finished_at=now,
+                updated_at=now,
+                error=(
+                    "Il server è stato riavviato mentre l'attività era in "
+                    "corso. Riprova."
+                ),
+                last_error=(
+                    "Il server è stato riavviato mentre l'attività era in "
+                    "corso. Riprova."
+                ),
+            )
+            if isinstance(started, (int, float)):
+                job["duration_seconds"] = round(max(0.0, now - started), 1)
+        job["cancelled"] = bool(job.get("cancelled"))
+        chat_jobs[job_id] = job
+        restored = True
+    if restored:
+        _save_chat_jobs_locked()
+
+
+def _job_summary(job_id, job):
+    started = job.get("started_at") or job.get("created_at")
+    finished = job.get("finished_at")
+    now = time.time()
+    end = finished if isinstance(finished, (int, float)) else now
+    duration = None
+    if isinstance(started, (int, float)):
+        duration = round(max(0.0, end - started), 1)
+    return {
+        "id": job_id,
+        "status": job.get("status"),
+        "provider": job.get("provider"),
+        "model": job.get("model"),
+        "created_at": job.get("created_at"),
+        "started_at": started,
+        "finished_at": finished,
+        "duration_seconds": duration,
+        "attempts": job.get("attempts", 0),
+        "error": job.get("error"),
+        "last_error": job.get("last_error"),
+        "hint": job.get("hint"),
+        "cancelled": bool(job.get("cancelled")),
+    }
+
+
+def list_chat_jobs(limit=50):
+    with chat_jobs_lock:
+        _ensure_chat_jobs_loaded_locked()
+        _prune_chat_jobs_locked()
+        jobs = [
+            _job_summary(job_id, job) for job_id, job in chat_jobs.items()
+            if not job.get("ephemeral")
+        ]
+    jobs.sort(
+        key=lambda item: item.get("created_at") or 0,
+        reverse=True,
+    )
+    return jobs[: max(1, min(int(limit), MAX_STORED_CHAT_JOBS))]
+
+
+def _wait_for_provider_retry(job_id, attempt, reason):
+    delay = min(
+        PROVIDER_RETRY_MAX_SECONDS,
+        PROVIDER_RETRY_BASE_SECONDS * (2 ** max(0, attempt - 1)),
+    )
+    now = time.time()
+    with chat_jobs_lock:
+        job = chat_jobs.get(job_id)
+        if job is None or job.get("cancelled"):
+            return False
+        job.update(
+            status="retrying",
+            attempts=attempt,
+            last_error=reason,
+            retry_at=now + delay,
+            updated_at=now,
+        )
+        _save_chat_jobs_locked()
+    deadline = time.monotonic() + delay
+    while time.monotonic() < deadline:
+        if _job_cancelled(job_id):
+            return False
+        time.sleep(min(0.2, max(0.0, deadline - time.monotonic())))
+    with chat_jobs_lock:
+        job = chat_jobs.get(job_id)
+        if job is None or job.get("cancelled"):
+            return False
+        job.update(status="running", retry_at=None, updated_at=time.time())
+        _save_chat_jobs_locked()
+    return True
+
+
+def _open_provider_response(request, job_id):
+    attempt = 1
+    while True:
+        if _job_cancelled(job_id):
+            return None
+        with chat_jobs_lock:
+            job = chat_jobs.get(job_id)
+            if job is not None:
+                job["attempts"] = attempt
+        try:
+            return urlopen(request, timeout=60)
+        except HTTPError as error:
+            if error.code not in TRANSIENT_HTTP_CODES or attempt >= PROVIDER_RETRY_ATTEMPTS:
+                raise
+            reason = f"HTTP {error.code} dal provider."
+            error.close()
+            if not _wait_for_provider_retry(job_id, attempt, reason):
+                return None
+            attempt += 1
+        except (URLError, TimeoutError) as error:
+            if attempt >= PROVIDER_RETRY_ATTEMPTS:
+                raise
+            reason = f"Provider non raggiungibile: {error}"
+            if not _wait_for_provider_retry(job_id, attempt, reason):
+                return None
+            attempt += 1
+
+
 def _finish_job(job_id, status, **updates):
     with chat_jobs_lock:
         job = chat_jobs.get(job_id)
         if job:
-            job.update(status=status, updated_at=time.time(), **updates)
+            if job.get("cancelled") and status != "cancelled":
+                return
+            now = time.time()
+            job.update(status=status, updated_at=now, **updates)
+            if status in TERMINAL_JOB_STATUSES:
+                job.setdefault("finished_at", now)
+                started = job.get("started_at") or job.get("created_at")
+                if isinstance(started, (int, float)):
+                    job["duration_seconds"] = round(
+                        max(0.0, job["finished_at"] - started), 1,
+                    )
+                if status == "failed" and job.get("error"):
+                    job["last_error"] = job["error"]
+            _save_chat_jobs_locked()
+
+
+def _job_cancelled(job_id):
+    with chat_jobs_lock:
+        return bool(chat_jobs.get(job_id, {}).get("cancelled"))
+
+
+def _set_job_partial(job_id, text):
+    with chat_jobs_lock:
+        job = chat_jobs.get(job_id)
+        if job and not job.get("cancelled"):
+            job["partial_reply"] = text[-100_000:]
+            job["updated_at"] = time.time()
 
 
 def _wait_for_approval(job_id, command):
@@ -4093,6 +4729,7 @@ def _wait_for_approval(job_id, command):
             approved=None,
             updated_at=time.time(),
         )
+        _save_chat_jobs_locked()
     if not event.wait(120):
         approved = False
     else:
@@ -4104,6 +4741,7 @@ def _wait_for_approval(job_id, command):
         job["approval_event"] = None
         job["status"] = "running"
         job["updated_at"] = time.time()
+        _save_chat_jobs_locked()
     if not approved:
         return {
             "exit_code": 125,
@@ -4117,6 +4755,40 @@ def _wait_for_approval(job_id, command):
 
 def run_chat_job(job_id, messages, active_config, mode=None):
     tool_events = []
+    mcp_registry = None
+    mcp_tools = []
+    user_texts = [
+        message.get("content", "")
+        for message in messages
+        if isinstance(message, dict)
+        and message.get("role") == "user"
+        and isinstance(message.get("content"), str)
+    ]
+    user_text = user_texts[-1] if user_texts else ""
+    recent_user_text = "\n".join(
+        user_texts[-RECENT_USER_MESSAGES_FOR_ROUTING:]
+    )
+    planner_requested = has_explicit_planner_intent(user_text)
+    app_code_request = (
+        has_app_code_intent(recent_user_text) and not planner_requested
+    )
+    ambiguous_topic_request = (
+        has_ambiguous_topic_intent(recent_user_text)
+        and not planner_requested
+        and not app_code_request
+    )
+    excluded_app_tools = (
+        PLANNER_TOPIC_TOOL_NAMES
+        if app_code_request or ambiguous_topic_request
+        else ()
+    )
+    if active_config.get("mcp_servers"):
+        try:
+            mcp_registry = load_mcp_registry(active_config["mcp_servers"])
+        except (McpError, ValueError) as error:
+            print(f"MCP non disponibile: {error}")
+        if mcp_registry:
+            mcp_tools = mcp_registry.definitions()
     system_prompt = "\n\n".join(
         prompt for prompt in (
             DEFAULT_SYSTEM_PROMPT,
@@ -4153,6 +4825,14 @@ def run_chat_job(job_id, messages, active_config, mode=None):
             " When you use manage_planner_item, always write starts_at as "
             "YYYY-MM-DDTHH:MM in 24-hour local time and due_date as YYYY-MM-DD "
             "or null. Never use DD/MM/YYYY, seconds or timezone suffixes."
+        )
+        app_prompt += (
+            " Never create, update or delete calendar events, tasks or planner "
+            "items unless the user explicitly asks for that change in the "
+            "current request. Terminal commands, file operations, code changes "
+            "and general questions must never modify the planner. If the user "
+            "only mentions an activity or a deadline without asking to save it, "
+            "ask before calling manage_planner_item."
         )
         app_prompt += (
             " When the user mentions a school assignment, test or oral exam "
@@ -4199,16 +4879,53 @@ def run_chat_job(job_id, messages, active_config, mode=None):
                 "requests is unavailable until the server owner configures "
                 "GITHUB_TOKEN."
             )
+        if app_code_request:
+            app_prompt += (
+                " La conversazione riguarda il software NOKK stesso (TUI, CLI, "
+                "interfaccia, codice o comportamento), non il planner. Non usare "
+                "calendario, attività, procedure o Google Calendar. Individua i "
+                "file con list_repository_files e leggili con "
+                "read_repository_file prima di rispondere; usa il terminale solo "
+                "per eseguire test o comandi necessari. Se l'utente non ha chiesto "
+                "una modifica, rispondi senza cambiare file. Non dire di non avere "
+                "accesso al codice prima di aver provato questi strumenti."
+            )
+        elif ambiguous_topic_request:
+            app_prompt += (
+                " La richiesta su temi o argomenti è ambigua: non salvarla nel "
+                "planner e non usare calendario, attività o Google Calendar. "
+                "Chiedi se l'utente intende argomenti di studio, una modalità di "
+                "risposta o una modifica al software NOKK."
+            )
         system_prompt = "\n\n".join(
             part for part in (system_prompt, app_prompt) if part
         )
+    if mcp_tools:
+        system_prompt = "\n\n".join((
+            system_prompt,
+            "Puoi usare i tool MCP configurati dall'utente quando sono utili. "
+            "Sono server esterni fidati: non inventare risultati e riporta gli "
+            "errori restituiti dal tool.",
+        ))
+    with chat_jobs_lock:
+        active_jobs = _active_chat_job_count_locked()
+    self_awareness = build_self_awareness_context(
+        active_config, mode, mcp_tools, active_jobs,
+    )
     system_prompt = "\n\n".join(
-        part for part in (system_prompt, build_current_datetime_context()) if part
+        part for part in (
+            system_prompt, build_current_datetime_context(), self_awareness,
+        ) if part
     )
     try:
         round_index = 0
         merge_system_prompt = False
-        while round_index <= MAX_TOOL_ROUNDS:
+        tool_round_limit = (
+            MAX_CODE_TOOL_ROUNDS if app_code_request else MAX_TOOL_ROUNDS
+        )
+        while round_index <= tool_round_limit:
+            if _job_cancelled(job_id):
+                return
             request = build_provider_request(
                 active_config["provider"],
                 active_config["model"],
@@ -4219,10 +4936,27 @@ def run_chat_job(job_id, messages, active_config, mode=None):
                 enable_app_tools=active_config.get("app_tools_enabled", True),
                 base_url=active_config.get("base_url", ""),
                 merge_system_prompt=merge_system_prompt,
+                stream=bool(active_config.get("stream")),
+                extra_tools=mcp_tools,
+                exclude_tools=excluded_app_tools,
             )
             try:
-                with urlopen(request, timeout=60) as response:
-                    result = json.loads(response.read().decode("utf-8"))
+                response = _open_provider_response(request, job_id)
+                if response is None:
+                    return
+                with response:
+                    if active_config.get("stream"):
+                        parsed = parse_stream_response(
+                            active_config["provider"], response, job_id,
+                        )
+                        if parsed is None:
+                            return
+                        assistant_message, tool_calls = parsed
+                    else:
+                        result = json.loads(response.read().decode("utf-8"))
+                        assistant_message, tool_calls = parse_tool_response(
+                            active_config["provider"], result
+                        )
             except HTTPError as error:
                 body = _read_http_body(error)
                 if (
@@ -4238,9 +4972,6 @@ def run_chat_job(job_id, messages, active_config, mode=None):
                     merge_system_prompt = True
                     continue
                 raise _replayed_http_error(error, body)
-            assistant_message, tool_calls = parse_tool_response(
-                active_config["provider"], result
-            )
             if not tool_calls:
                 reply = assistant_message["content"]
                 if not isinstance(reply, str) or not reply.strip():
@@ -4306,12 +5037,42 @@ def run_chat_job(job_id, messages, active_config, mode=None):
                         f"Exit code: {tool_result['exit_code']}\n"
                         f"{tool_result['output']}"
                     )
+                elif mcp_registry is not None and mcp_registry.has(call["name"]):
+                    try:
+                        app_result = mcp_registry.call(
+                            call["name"], arguments,
+                        )
+                        tool_result = {
+                            "exit_code": 0,
+                            "output": app_result,
+                            "executed": True,
+                        }
+                    except McpError as error:
+                        tool_result = {
+                            "exit_code": 1,
+                            "output": str(error),
+                            "executed": False,
+                        }
+                    command = (
+                        f'{call["name"]}({json.dumps(arguments, ensure_ascii=False)})'
+                    )
+                    tool_event = {
+                        "tool": call["name"],
+                        "command": command,
+                        "exit_code": tool_result["exit_code"],
+                        "output": tool_result["output"],
+                        "executed": tool_result["executed"],
+                        "automatic": False,
+                    }
+                    tool_content = tool_result["output"]
                 elif (
                     active_config.get("app_tools_enabled", True)
                     and call["name"] in {tool["name"] for tool in ALL_APP_TOOLS}
                 ):
                     try:
-                        app_result = execute_app_tool(call["name"], arguments)
+                        app_result = execute_app_tool(
+                            call["name"], arguments, user_text,
+                        )
                         if (
                             isinstance(app_result, dict)
                             and isinstance(app_result.get("artifact"), dict)
@@ -4434,6 +5195,9 @@ def run_chat_job(job_id, messages, active_config, mode=None):
             "failed",
             error=f"Errore inatteso durante la richiesta: {error}",
         )
+    finally:
+        if mcp_registry is not None:
+            mcp_registry.close()
 
 
 CHAT_JOB_STALE_SECONDS = 300
@@ -4453,15 +5217,22 @@ def _run_chat_job_safely(job_id, messages, active_config, mode=None):
     finally:
         with chat_jobs_lock:
             job = chat_jobs.get(job_id)
-            if job is not None and job.get("status") == "running":
+            if job is not None and job.get("status") in {"running", "retrying"}:
+                now = time.time()
                 job.update(
                     status="failed",
-                    updated_at=time.time(),
+                    updated_at=now,
+                    finished_at=now,
                     error=(
                         "La richiesta non ha prodotto una risposta. "
                         "Controlla il provider e riprova."
                     ),
                 )
+                started = job.get("started_at") or job.get("created_at")
+                if isinstance(started, (int, float)):
+                    job["duration_seconds"] = round(max(0.0, now - started), 1)
+                job["last_error"] = job["error"]
+                _save_chat_jobs_locked()
 
 
 def _send_telegram_message(token, chat_id, text):
@@ -6024,6 +6795,7 @@ def _handle_telegram_update(update):
             "tool_events": [],
             "workspace": active_config["workspace"],
             "approved": None,
+            "ephemeral": True,
         }
     run_chat_job(job_id, messages, active_config)
     with chat_jobs_lock:
@@ -6275,6 +7047,7 @@ def run_scheduled_workflow(workflow):
             "tool_events": [],
             "workspace": active_config["workspace"],
             "approved": None,
+            "ephemeral": True,
         }
     try:
         run_chat_job(
@@ -6447,9 +7220,119 @@ def save_timetable_from_tool(days):
     return {"ok": True, "days": len(facts), "facts": facts}
 
 
-def execute_app_tool(name, arguments):
+PLANNER_MUTATION_ACTIONS = {"create", "update", "delete"}
+PLANNER_MUTATION_WORDS = {
+    "aggiungi", "aggiungere", "crea", "creare", "salva", "salvare", "metti",
+    "mettere", "inserisci", "inserire", "segna", "segnare", "ricordami",
+    "sposta", "spostare", "modifica", "modificare", "aggiorna", "aggiornare",
+    "elimina", "eliminare", "cancella", "cancellare", "completa",
+    "completare", "add", "create", "save", "schedule", "remind", "remove",
+    "delete", "update", "mark",
+}
+PLANNER_INTENT_WORDS = {
+    "calendario", "evento", "eventi", "appuntamento", "appuntamenti",
+    "riunione", "riunioni", "impegno", "impegni", "compleanno", "promemoria",
+    "scadenza", "scadenze", "task", "attività", "attivita", "compito",
+    "compiti", "verifica", "verifiche", "interrogazione", "interrogazioni",
+    "calendar", "event", "events", "appointment", "meeting", "deadline",
+    "assignment", "homework", "exam", "reminder",
+}
+STRONG_PLANNER_WORDS = {
+    "calendario", "evento", "eventi", "appuntamento", "appuntamenti",
+    "riunione", "riunioni", "promemoria", "scadenza", "scadenze", "task",
+    "attività", "attivita", "verifica", "verifiche", "interrogazione",
+    "interrogazioni", "calendar", "event", "events", "appointment", "meeting",
+    "deadline", "reminder",
+}
+TERMINAL_CONTEXT_WORDS = {
+    "terminale", "comando", "comandi", "esegui", "eseguire", "script", "shell",
+    "bash", "npm", "git", "python", "pytest", "docker", "build", "file",
+    "cartella", "directory", "codice", "progetto", "funzione", "bug", "test",
+}
+APP_CODE_REFERENCES = {
+    "nokk", "tui", "cli", "codice", "sorgente", "sorgenti", "repo",
+    "repository", "interfaccia", "app", "applicazione", "programma",
+    "versione", "funzionalità", "funzionalita", "feature", "pulsante",
+    "menu", "progetto", "script",
+}
+APP_CODE_ACTIONS = {
+    "aggiungi", "aggiungere", "crea", "creare", "modifica", "modificare",
+    "cambia", "cambiare", "togli", "togliere", "elimina", "eliminare",
+    "sistema", "sistemare", "correggi", "correggere", "implementa",
+    "implementare", "aggiorna", "aggiornare", "migliora", "migliorare",
+    "controlla", "controllare", "guarda", "guardare", "leggi", "leggere",
+    "cerca", "cercare", "trova", "trovare", "rendi", "rendere", "fixa",
+    "fixare", "dove", "come", "perché", "perche", "cosa", "quale",
+}
+AMBIGUOUS_TOPIC_WORDS = {"tema", "temi", "argomento", "argomenti"}
+PLANNER_TOPIC_TOOL_NAMES = frozenset({
+    "get_app_data", "manage_planner_item", "google_calendar",
+    "save_timetable", "manage_workflow",
+})
+
+
+def has_app_code_intent(text):
+    """Return True when the user is talking about NOKK's own software."""
+    if not isinstance(text, str) or not text.strip():
+        return False
+    words = set(re.findall(r"[a-zà-ÿ0-9'-]+", text.casefold()))
+    references = words & APP_CODE_REFERENCES
+    return len(references) >= 2 or bool(
+        references and words & APP_CODE_ACTIONS
+    )
+
+
+def has_ambiguous_topic_intent(text):
+    """Return True for bare 'temi/argomenti', which may be code or study."""
+    if not isinstance(text, str) or not text.strip():
+        return False
+    words = set(re.findall(r"[a-zà-ÿ0-9'-]+", text.casefold()))
+    return bool(
+        words & AMBIGUOUS_TOPIC_WORDS
+        and not words & STRONG_PLANNER_WORDS
+        and not has_app_code_intent(text)
+    )
+
+
+def has_explicit_planner_intent(text):
+    """Return True only for an explicit request to change calendar or tasks."""
+    if not isinstance(text, str) or not text.strip():
+        return False
+    words = set(re.findall(r"[a-zà-ÿ0-9'-]+", text.casefold()))
+    if "ricordami" in words or "remind" in words:
+        return True
+    if not (words & PLANNER_MUTATION_WORDS and words & PLANNER_INTENT_WORDS):
+        return False
+    if words & TERMINAL_CONTEXT_WORDS and not (words & STRONG_PLANNER_WORDS):
+        return False
+    return True
+
+
+def _is_planner_mutation(name, arguments):
+    if not isinstance(arguments, dict):
+        return False
+    if name == "manage_planner_item":
+        return arguments.get("action") in PLANNER_MUTATION_ACTIONS
+    if name == "google_calendar":
+        return arguments.get("action") in {"create", "delete"}
+    return False
+
+
+def execute_app_tool(name, arguments, user_text=None):
     if not isinstance(arguments, dict):
         raise ValueError("Argomenti dello strumento non validi.")
+    if (
+        user_text is not None
+        and _is_planner_mutation(name, arguments)
+        and not has_explicit_planner_intent(user_text)
+    ):
+        raise ValueError(
+            "Calendario e attività non modificati: manca una richiesta "
+            "esplicita dell'utente per il planner. Non riprovare questo "
+            "strumento e non chiedere conferma per la stessa azione: rispondi "
+            "con gli strumenti adatti (codice, repository o terminale) oppure "
+            "chiedi cosa intende."
+        )
     if name == "world_view":
         return world_view(arguments)
     if name == "godseye":
@@ -6797,6 +7680,11 @@ class AppHandler(BaseHTTPRequestHandler):
                 }
             self._send_json(200, public_config)
             return
+        if self.path == "/api/hub":
+            with hub_lock:
+                public_hub = dict(hub_settings)
+            self._send_json(200, public_hub)
+            return
         if self.path == "/api/workflows":
             with config_lock:
                 public_workflows = [item.copy() for item in workflows]
@@ -6888,6 +7776,9 @@ class AppHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(artifact["content"])
             return
+        if self.path.split("?", 1)[0] == "/api/jobs":
+            self._send_json(200, {"jobs": list_chat_jobs()})
+            return
         job_match = re.fullmatch(r"/api/jobs/([a-f0-9]{32})", self.path)
         if job_match:
             with chat_jobs_lock:
@@ -6910,8 +7801,9 @@ class AppHandler(BaseHTTPRequestHandler):
                 public_job = {
                     key: job[key]
                     for key in (
-                        "status", "action", "reply", "tool_events", "error",
-                        "details", "hint", "artifacts", "view",
+                        "status", "action", "reply", "partial_reply",
+                        "tool_events", "error", "details", "hint", "artifacts",
+                        "view",
                     )
                     if key in job
                 }
@@ -6944,7 +7836,8 @@ class AppHandler(BaseHTTPRequestHandler):
         self.send_header(
             "Content-Security-Policy",
             "default-src 'self'; style-src 'self'; script-src 'self'; "
-            "connect-src 'self'; img-src 'self' data: https:; "
+            "connect-src 'self'; media-src 'self' https: http: blob:; "
+            "img-src 'self' data: https:; "
             f"frame-src https://embed.windy.com {GODS_EYE_FRAME_ORIGIN}; "
             "base-uri 'none'; frame-ancestors 'none'",
         )
@@ -6958,12 +7851,15 @@ class AppHandler(BaseHTTPRequestHandler):
         approval_match = re.fullmatch(
             r"/api/jobs/([a-f0-9]{32})/approval", self.path
         )
+        cancel_match = re.fullmatch(
+            r"/api/jobs/([a-f0-9]{32})/cancel", self.path
+        )
         if self.path not in {
             "/api/config", "/api/chat", "/api/workflows", "/api/extract",
             "/api/planner", "/api/reminders", "/api/telegram",
             "/api/google-calendar", "/api/api-keys", "/api/transcribe",
-            "/api/world", "/api/godseye",
-        } and not approval_match:
+            "/api/world", "/api/godseye", "/api/hub",
+        } and not approval_match and not cancel_match:
             self._send_json(404, {"error": "Endpoint non trovato."})
             return
         try:
@@ -6978,6 +7874,8 @@ class AppHandler(BaseHTTPRequestHandler):
                 self._send_world(data)
             elif self.path == "/api/godseye":
                 self._send_godseye(data)
+            elif self.path == "/api/hub":
+                self._save_hub(data)
             elif self.path == "/api/telegram":
                 self._save_telegram(data)
             elif self.path == "/api/chat":
@@ -6994,6 +7892,8 @@ class AppHandler(BaseHTTPRequestHandler):
                 self._save_google_calendar(data)
             elif self.path == "/api/api-keys":
                 self._save_api_keys(data)
+            elif cancel_match:
+                self._cancel_job(cancel_match.group(1))
             else:
                 self._approve_action(approval_match.group(1), data)
         except ValueError as error:
@@ -7169,6 +8069,9 @@ class AppHandler(BaseHTTPRequestHandler):
                     "alerts_memory_percent", ALERT_MEMORY_PERCENT_DEFAULT
                 ),
             ),
+            mcp_servers=data.get(
+                "mcp_servers", current_config.get("mcp_servers", [])
+            ),
         )
         with config_lock:
             try:
@@ -7184,6 +8087,34 @@ class AppHandler(BaseHTTPRequestHandler):
                 return
             config.update(new_config)
         self._send_json(200, {"ok": True})
+
+    def _save_hub(self, data):
+        with hub_lock:
+            current = dict(hub_settings)
+        payload = {
+            "stream_url": data.get("stream_url", current["stream_url"]),
+            "stream_name": data.get("stream_name", current["stream_name"]),
+        }
+        try:
+            clean = validate_hub_settings(payload)
+        except ValueError as error:
+            self._send_json(400, {"error": str(error)})
+            return
+        with hub_lock:
+            try:
+                save_hub_file(clean)
+            except OSError as error:
+                self.log_error("Flusso audio non salvato: %s", error)
+                self._send_json(500, {
+                    "error": (
+                        "Impossibile salvare l'indirizzo del flusso. "
+                        "Controlla il percorso e i permessi."
+                    ),
+                })
+                return
+            hub_settings.clear()
+            hub_settings.update(clean)
+        self._send_json(200, {"ok": True, **clean})
 
     def _save_telegram(self, data):
         global telegram_pairing
@@ -7459,6 +8390,9 @@ class AppHandler(BaseHTTPRequestHandler):
                 }
             self._send_json(200, payload)
             return
+        if path == "/api/v1/jobs":
+            self._send_json(200, {"jobs": list_chat_jobs()})
+            return
         job_match = re.fullmatch(r"/api/v1/jobs/([a-f0-9]{32})", path)
         if job_match:
             with chat_jobs_lock:
@@ -7481,8 +8415,9 @@ class AppHandler(BaseHTTPRequestHandler):
                 public_job = {
                     key: job[key]
                     for key in (
-                        "status", "action", "reply", "tool_events", "error",
-                        "details", "hint", "artifacts", "view",
+                        "status", "action", "reply", "partial_reply",
+                        "tool_events", "error", "details", "hint", "artifacts",
+                        "view",
                     )
                     if key in job
                 }
@@ -7499,10 +8434,25 @@ class AppHandler(BaseHTTPRequestHandler):
             data = self._read_json()
             if not isinstance(data, dict):
                 raise ValueError("Il corpo della richiesta deve essere un oggetto JSON.")
+            approval_job = None
+            approval_job = None
+            cancel_job = None
+            if path.startswith("/api/v1/jobs/") and path.endswith("/approval"):
+                candidate = path[len("/api/v1/jobs/"):-len("/approval")]
+                if re.fullmatch(r"[a-f0-9]{32}", candidate):
+                    approval_job = candidate
+            if path.startswith("/api/v1/jobs/") and path.endswith("/cancel"):
+                candidate = path[len("/api/v1/jobs/"):-len("/cancel")]
+                if re.fullmatch(r"[a-f0-9]{32}", candidate):
+                    cancel_job = candidate
             if path == "/api/v1/chat":
                 self._start_chat(data)
             elif path == "/api/v1/reminders":
                 self._save_reminder(data)
+            elif approval_job:
+                self._approve_action(approval_job, data)
+            elif cancel_job:
+                self._cancel_job(cancel_job)
             else:
                 self._send_json(404, {"error": "Endpoint non trovato."})
         except ValueError as error:
@@ -7568,6 +8518,50 @@ class AppHandler(BaseHTTPRequestHandler):
             raise ValueError("Modalità di risposta non supportata.")
         with config_lock:
             active_config = config.copy()
+        requested_provider = data.get("provider")
+        requested_model = data.get("model")
+        if requested_provider is not None or requested_model is not None:
+            if (
+                not isinstance(requested_provider, str)
+                or not isinstance(requested_model, str)
+                or not requested_provider.strip()
+                or not requested_model.strip()
+            ):
+                raise ValueError("Provider e modello devono essere indicati insieme.")
+            requested_provider = requested_provider.strip()
+            requested_model = requested_model.strip()
+            if requested_provider not in PROVIDERS:
+                raise ValueError("Provider non supportato.")
+            if not MODEL_PATTERN.fullmatch(requested_model):
+                raise ValueError("Nome modello non valido.")
+            if (
+                requested_provider == "openrouter"
+                and requested_model != OPENROUTER_FREE_MODEL
+            ):
+                raise ValueError(
+                    "OpenRouter usa il router gratuito automatico; "
+                    "il modello deve essere openrouter/free."
+                )
+            api_keys = active_config.get("api_keys") or {}
+            requested_key = api_keys.get(requested_provider)
+            if not requested_key:
+                raise ValueError("Nessuna chiave salvata per il provider richiesto.")
+            active_config = dict(active_config)
+            if requested_provider != active_config["provider"]:
+                active_config["base_url"] = ""
+            active_config["provider"] = requested_provider
+            active_config["model"] = requested_model
+            active_config["api_key"] = requested_key
+        active_config = dict(active_config)
+        active_config["stream"] = (
+            data.get("stream") is True
+            and active_config["provider"] in OPENAI_COMPATIBLE_PROVIDERS
+        )
+        if data.get("terminal_enabled") is False:
+            active_config["terminal_enabled"] = False
+        if data.get("local_terminal") is True:
+            active_config["terminal_enabled"] = False
+            active_config["local_terminal"] = True
         if not active_config["api_key"]:
             self._send_json(409, {"error": "Configura prima provider e chiave API."})
             return
@@ -7651,23 +8645,26 @@ class AppHandler(BaseHTTPRequestHandler):
             )
         job_id = uuid.uuid4().hex
         with chat_jobs_lock:
-            expired = [
-                key for key, job in chat_jobs.items()
-                if time.time() - job["updated_at"] > 3600
-                and job["status"] in {"complete", "failed"}
-            ]
-            for key in expired:
-                del chat_jobs[key]
-            if len(chat_jobs) >= 20:
+            _prune_chat_jobs_locked()
+            _ensure_chat_jobs_loaded_locked()
+            if _active_chat_job_count_locked() >= MAX_ACTIVE_CHAT_JOBS:
                 self._send_json(503, {
                     "error": "Troppe attività in corso. Riprova tra poco.",
                 })
                 return
+            now = time.time()
             chat_jobs[job_id] = {
                 "status": "running",
-                "updated_at": time.time(),
+                "created_at": now,
+                "started_at": now,
+                "updated_at": now,
                 "workspace": active_config["workspace"],
+                "provider": active_config.get("provider"),
+                "model": active_config.get("model"),
+                "attempts": 0,
+                "cancelled": False,
             }
+            _save_chat_jobs_locked()
         worker = threading.Thread(
             target=_run_chat_job_safely,
             args=(job_id, messages, active_config, mode),
@@ -7700,6 +8697,30 @@ class AppHandler(BaseHTTPRequestHandler):
             active_config = dict(config)
         text = transcribe_audio(active_config, audio, base_type)
         self._send_json(200, {"text": text})
+
+    def _cancel_job(self, job_id):
+        with chat_jobs_lock:
+            job = chat_jobs.get(job_id)
+            if job is None:
+                self._send_json(404, {"error": "Attività non trovata o scaduta."})
+                return
+            if job.get("status") in {"complete", "failed", "cancelled"}:
+                self._send_json(409, {"error": "Attività già conclusa."})
+                return
+            now = time.time()
+            job["cancelled"] = True
+            job["status"] = "cancelled"
+            job["updated_at"] = now
+            job["finished_at"] = now
+            started = job.get("started_at") or job.get("created_at")
+            if isinstance(started, (int, float)):
+                job["duration_seconds"] = round(max(0.0, now - started), 1)
+            job["approved"] = False
+            event = job.get("approval_event")
+            if event is not None:
+                event.set()
+            _save_chat_jobs_locked()
+        self._send_json(200, {"ok": True, "status": "cancelled"})
 
     def _approve_action(self, job_id, data):
         action_id = data.get("action_id")

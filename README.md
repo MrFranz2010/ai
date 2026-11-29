@@ -164,6 +164,88 @@ un'istanza hosted il globo non è raggiungibile e restano le viste senza chiave
 «God's Eye View» rispondono con l'istruzione per avviarlo invece di fallire in
 silenzio.
 
+## Server MCP esterni
+
+NOKK può avviare server MCP locali via stdio e usarne i tool durante una chat.
+I server si configurano nel file di configurazione, nella chiave `mcp_servers`:
+
+```json
+{
+  "mcp_servers": [
+    {
+      "name": "filesystem",
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-filesystem",
+        "/home/tuo-utente/progetti"
+      ],
+      "enabled": true
+    }
+  ]
+}
+```
+
+I tool vengono esposti al modello come `mcp_<server>_<tool>`; NOKK scopre la
+lista all'avvio di ogni richiesta e inoltra le chiamate allo stesso processo.
+`env` può aggiungere variabili d'ambiente, mentre quelle del server non
+necessarie non vengono ereditate. Un server che non parte viene saltato senza
+bloccare la chat.
+
+Il comando del server esegue codice sulla macchina di NOKK: configura solo
+server fidati e limita gli argomenti alla cartella che vuoi rendere accessibile.
+Le chiamate MCP non passano dalla conferma dei comandi del terminale, quindi il
+contenuto a cui il server può accedere dipende dai suoi permessi.
+
+Il terminale della pagina web agisce sulla macchina che ospita NOKK. Un client
+che esegue i comandi sul proprio computer può inviare `terminal_enabled: false`
+e `local_terminal: true` nella richiesta di chat: il server toglie il tool
+terminale e lascia che sia il client a proporre ed eseguire i comandi locali.
+La configurazione salvata del server non viene modificata.
+
+## Consapevolezza operativa
+
+NOKK riceve nel system prompt una descrizione del proprio stato: identità di
+assistente software, provider e modello in uso, modalità, numero di attività
+attive, terminale e strumenti disponibili. La descrizione include anche i limiti:
+NOKK non ha sensi, non percepisce file o rete senza uno strumento e non deve
+dichiarare azioni non confermate. Non vengono esposte chiavi API o altri segreti.
+
+NOKK non modifica calendario o attività come effetto collaterale: i comandi da
+terminale, le operazioni sui file e le richieste di codice non possono creare
+eventi. La modifica richiede una richiesta esplicita dell'utente nell'ultimo
+messaggio; in caso contrario il tool viene rifiutato senza salvare nulla. NOKK
+non riprova lo stesso tool: chiede cosa intende oppure passa agli strumenti del
+codice. Le richieste sul software NOKK, sul codice o sul repository non
+espongono al modello calendario, attività o planner, anche dopo un semplice
+“continua”.
+
+## Aggiornamenti automatici
+
+`linux_start.py` controlla all'avvio il branch Git corrente e confronta `HEAD`
+con `origin`. Se ci sono nuovi commit applica solo un **fast-forward**, senza
+merge e senza perdere lavoro locale.
+
+L'aggiornamento viene saltato quando ci sono modifiche non committate, commit
+locali non pubblicati, un branch senza remote, Git o rete non disponibili, o
+quando cambiano `requirements.txt`/`requirements-tui.txt`. In quel caso reinstalla
+le dipendenze e riavvia. Si disattiva con `NOKK_AUTO_UPDATE=0`. L'hosting non si
+aggiorna da solo: usa il deploy del repository.
+
+## Attività persistenti
+
+I metadati delle richieste vengono salvati in `jobs.json` accanto alla
+configurazione, così lo stato resta disponibile dopo un riavvio. Al riavvio le
+attività rimaste in corso vengono chiuse come fallite, perché il processo che
+le eseguiva non esiste più.
+
+Gli errori transitori del provider (`408`, `425`, `429`, `5xx`, timeout e
+connessione interrotta) vengono ritentati fino a tre volte con attesa crescente.
+Gli errori di autenticazione, modello o richiesta non vengono ritentati.
+
+`GET /api/jobs` e `GET /api/v1/jobs` restituiscono attività recenti, provider,
+modello, durata, tentativi e ultimo errore.
+
 ## Note sulla cronologia chat
 
 Sono supportate fino a 100 chat, con fino a 500 messaggi testuali per chat. Gli

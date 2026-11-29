@@ -3,6 +3,7 @@ import base64
 import datetime
 import json
 import os
+import sys
 import tempfile
 import threading
 import time
@@ -37,6 +38,23 @@ class FakeResponse:
         return json.dumps(self.payload).encode("utf-8")
 
 
+class FakeStreamResponse:
+    def __init__(self, lines):
+        self.lines = lines
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return False
+
+    def __iter__(self):
+        return iter(self.lines)
+
+    def read(self):
+        return b"".join(self.lines)
+
+
 class FakeHtmlResponse:
     def __init__(self, html):
         self.html = html
@@ -69,6 +87,7 @@ class AppRouteTests(unittest.TestCase):
             Path(cls.config_directory.name) / "google_calendar.json"
         )
         app.API_FILE = Path(cls.config_directory.name) / "api.json"
+        app.HUB_FILE = Path(cls.config_directory.name) / "hub.json"
         cls.server = ThreadingHTTPServer(("127.0.0.1", 0), app.AppHandler)
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
@@ -88,6 +107,10 @@ class AppRouteTests(unittest.TestCase):
         app.TELEGRAM_FILE.unlink(missing_ok=True)
         app.GOOGLE_CALENDAR_FILE.unlink(missing_ok=True)
         app.API_FILE.unlink(missing_ok=True)
+        app.HUB_FILE.unlink(missing_ok=True)
+        with app.hub_lock:
+            app.hub_settings.clear()
+            app.hub_settings.update(app.default_hub_settings())
         with app.api_lock:
             app.api_config.clear()
             app.api_config.update(app.default_api_config())
@@ -211,6 +234,40 @@ class AppRouteTests(unittest.TestCase):
             self.request_json("/api/world", {"action": "boh"})
         self.assertEqual(raised.exception.code, 400)
         self.assertIn("immagini", json.loads(raised.exception.read())["error"])
+
+    def test_hub_stream_settings_are_shared_between_devices(self):
+        with urlopen(f"{self.base_url}/api/hub") as response:
+            initial = json.loads(response.read())
+        self.assertEqual(initial["stream_url"], "")
+        self.assertEqual(initial["stream_name"], "")
+        saved = self.request_json(
+            "/api/hub",
+            {
+                "stream_url": "https://ice.example/radio.mp3",
+                "stream_name": "Radio di casa",
+            },
+        )
+        self.assertTrue(saved["ok"])
+        with urlopen(f"{self.base_url}/api/hub") as response:
+            public_hub = json.loads(response.read())
+        self.assertEqual(public_hub["stream_url"], "https://ice.example/radio.mp3")
+        self.assertEqual(public_hub["stream_name"], "Radio di casa")
+        stored = json.loads(app.HUB_FILE.read_text(encoding="utf-8"))
+        self.assertEqual(stored["stream_url"], "https://ice.example/radio.mp3")
+
+    def test_hub_stream_settings_do_not_touch_the_provider_config(self):
+        self.assertFalse(app.CONFIG_FILE.exists())
+        self.request_json("/api/hub", {"stream_url": "https://ice.example/radio.mp3"})
+        self.assertFalse(app.CONFIG_FILE.exists())
+        with app.config_lock:
+            self.assertIsNone(app.config["provider"])
+
+    def test_hub_stream_settings_reject_a_foreign_scheme(self):
+        with self.assertRaises(HTTPError) as raised:
+            self.request_json("/api/hub", {"stream_url": "ftp://ice.example/radio"})
+        self.assertEqual(raised.exception.code, 400)
+        payload = json.loads(raised.exception.read())
+        self.assertIn("http", payload["error"])
 
     def test_reminder_endpoint_saves_the_deadline(self):
         payload = self.request_json(
@@ -392,8 +449,16 @@ class AppRouteTests(unittest.TestCase):
         self.assertEqual(weather["city"], "Roma")
         self.assertEqual(weather["temperature"], 18)
 
-    def run_chat(self, messages, approve=True, expect_failure=False):
-        response = self.request_json("/api/chat", {"messages": messages})
+    def run_chat(
+        self, messages, approve=True, expect_failure=False, stream=False,
+        extra_payload=None,
+    ):
+        payload = {"messages": messages}
+        if stream:
+            payload["stream"] = True
+        if extra_payload:
+            payload.update(extra_payload)
+        response = self.request_json("/api/chat", payload)
         job_id = response["job_id"]
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
@@ -435,10 +500,15 @@ class AppRouteTests(unittest.TestCase):
                 self.assertTrue(assets[path])
                 if path == "/hub":
                     policy = response.headers.get("Content-Security-Policy", "")
+                    self.assertIn("media-src 'self' https: http: blob:", policy)
                     self.assertIn("img-src 'self' data: https:", policy)
                     self.assertIn("frame-src https://embed.windy.com", policy)
                     self.assertIn(app.GODS_EYE_FRAME_ORIGIN, policy)
         self.assertIn('id="ptt"', assets["/hub"])
+        self.assertIn('id="stop-button"', assets["/hub"])
+        self.assertIn("function interrupt", assets["/hub.js"])
+        self.assertIn("AbortController", assets["/hub.js"])
+        self.assertIn(".hub-stop", assets["/hub.css"])
         self.assertIn('id="rail-left"', assets["/hub"])
         self.assertIn('id="rail-right"', assets["/hub"])
         self.assertIn('id="widget-list"', assets["/hub"])
@@ -474,6 +544,19 @@ class AppRouteTests(unittest.TestCase):
         self.assertIn("function applyTheme", assets["/hub.js"])
         self.assertIn("nokk-theme", assets["/hub.js"])
         self.assertIn("var(--accent)", assets["/hub.css"])
+        self.assertIn('id="rotate-button"', assets["/hub"])
+        self.assertIn("function applyRotation", assets["/hub.js"])
+        self.assertIn("nokk-hub-rotation", assets["/hub.js"])
+        self.assertIn("function storedRotation", assets["/hub.js"])
+        self.assertIn("function effectiveViewport", assets["/hub.js"])
+        self.assertIn("function updateHubLayout", assets["/hub.js"])
+        self.assertIn("LAYOUT_COMPACT_MAX_HEIGHT", assets["/hub.js"])
+        self.assertIn("dataset.hubLayout", assets["/hub.js"])
+        self.assertIn('html[data-hub-layout="compact"] .hub-grid', assets["/hub.css"])
+        self.assertIn('html[data-hub-layout="compact"] .ptt', assets["/hub.css"])
+        self.assertIn('html[data-rotation="90"] body', assets["/hub.css"])
+        self.assertIn("rotate(180deg)", assets["/hub.css"])
+        self.assertIn("rotate(-90deg)", assets["/hub.css"])
         self.assertIn(":root[data-theme=\"dark\"]", assets["/hub.css"])
         self.assertNotIn("--page:", assets["/hub.css"])
 
@@ -508,6 +591,11 @@ class AppRouteTests(unittest.TestCase):
         self.assertIn("function activateSettingsTab", assets["/app.js"])
         self.assertIn('id="wake-toggle"', assets["/"])
         self.assertIn('id="mic-toggle"', assets["/"])
+        self.assertIn('id="mute-toggle"', assets["/"])
+        self.assertIn("function setAiMuted", assets["/app.js"])
+        self.assertIn("nokk-ai-muted", assets["/app.js"])
+        self.assertIn("aiMuted", assets["/app.js"])
+        self.assertIn(".voice-button.voice-muted", assets["/style.css"])
         self.assertIn("function renderWorkflows", assets["/app.js"])
         self.assertIn('id="workflow-panel"', assets["/"])
         self.assertIn('id="launcher-open"', assets["/"])
@@ -650,6 +738,162 @@ class AppRouteTests(unittest.TestCase):
         settings = app.execute_app_tool("get_app_data", {"section": "settings"})
         self.assertNotIn("api_key", settings)
         self.assertNotIn("system_prompt", settings)
+
+    def test_planner_mutations_require_an_explicit_request(self):
+        self.assertFalse(app.has_explicit_planner_intent("Esegui npm test"))
+        self.assertFalse(
+            app.has_explicit_planner_intent("Crea un file con i compiti")
+        )
+        self.assertFalse(app.has_explicit_planner_intent("Che compiti ho?"))
+        self.assertTrue(app.has_explicit_planner_intent("Crea una task"))
+        self.assertTrue(
+            app.has_explicit_planner_intent("Aggiungi una verifica domani")
+        )
+        self.assertTrue(
+            app.has_explicit_planner_intent("Ricordami di comprare il pane")
+        )
+        self.assertTrue(app.has_app_code_intent(
+            "non al calendario, intendo la versione di nokk tui"
+        ))
+        self.assertTrue(app.has_app_code_intent("controlla tutta la app, ci sono"))
+        self.assertFalse(app.has_app_code_intent("Aggiungi una verifica domani"))
+        self.assertFalse(app.has_app_code_intent("Esegui npm test nel terminale"))
+        self.assertTrue(app.has_ambiguous_topic_intent("autoaggiungiti nuovi temi"))
+        self.assertFalse(app.has_ambiguous_topic_intent("Aggiungi una verifica domani"))
+        with self.assertRaises(ValueError):
+            app.execute_app_tool(
+                "manage_planner_item",
+                {
+                    "section": "calendar",
+                    "action": "create",
+                    "title": "Evento casuale",
+                    "starts_at": "2026-11-20T10:00",
+                },
+                user_text="Esegui npm test nel terminale",
+            )
+        with self.assertRaises(ValueError):
+            app.execute_app_tool(
+                "google_calendar",
+                {"action": "delete", "event_id": "evento"},
+                user_text="Sistema il bug nel progetto",
+            )
+        self.assertEqual(app.planner["events"], [])
+
+    def test_chat_does_not_add_calendar_events_during_terminal_tasks(self):
+        with app.config_lock:
+            app.config.update({
+                "provider": "openai",
+                "model": "gpt-4o-mini",
+                "api_key": "test-key-not-sent",
+                "terminal_enabled": False,
+                "approval_mode": "manual",
+                "workspace": str(Path(app.__file__).resolve().parent),
+                "system_prompt": "",
+            })
+        tool_response = {
+            "choices": [{
+                "message": {
+                    "content": None,
+                    "tool_calls": [{
+                        "id": "call-random-event",
+                        "type": "function",
+                        "function": {
+                            "name": "manage_planner_item",
+                            "arguments": json.dumps({
+                                "section": "calendar",
+                                "action": "create",
+                                "title": "Evento casuale",
+                                "starts_at": "2026-11-20T10:00",
+                            }),
+                        },
+                    }],
+                },
+            }],
+        }
+        responses = iter([
+            FakeResponse(tool_response),
+            FakeResponse({
+                "choices": [{"message": {"content": "Comando eseguito."}}],
+            }),
+        ])
+        with patch("app.urlopen", side_effect=lambda *_args, **_kwargs: next(responses)):
+            job = self.run_chat([
+                {"role": "user", "content": "Esegui npm test nel terminale"},
+            ])
+        self.assertEqual(app.planner["events"], [])
+        self.assertEqual(job["tool_events"][0]["executed"], False)
+        self.assertIn("manca una richiesta esplicita", job["tool_events"][0]["output"])
+
+    def test_app_code_chat_hides_planner_tools_even_after_continua(self):
+        with app.config_lock:
+            app.config.update({
+                "provider": "openai",
+                "model": "gpt-4o-mini",
+                "api_key": "test-key-not-sent",
+                "terminal_enabled": False,
+                "approval_mode": "manual",
+                "workspace": str(Path(app.__file__).resolve().parent),
+                "system_prompt": "",
+                "app_tools_enabled": True,
+            })
+        captured = {}
+
+        def fake_urlopen(request, *_args, **_kwargs):
+            captured["payload"] = json.loads(request.data.decode("utf-8"))
+            return FakeResponse()
+
+        messages = [
+            {"role": "user", "content": "nella versione TUI aggiungi nuovi temi"},
+            {"role": "assistant", "content": "Quali temi vuoi?"},
+            {"role": "user", "content": "continua"},
+        ]
+        with patch("app.urlopen", side_effect=fake_urlopen):
+            job = self.run_chat(messages)
+        self.assertEqual(job["status"], "complete")
+        payload = captured["payload"]
+        names = {
+            tool["function"]["name"] for tool in payload.get("tools", [])
+        }
+        self.assertNotIn("manage_planner_item", names)
+        self.assertNotIn("google_calendar", names)
+        self.assertNotIn("get_app_data", names)
+        self.assertIn("list_repository_files", names)
+        self.assertIn("read_repository_file", names)
+        system = payload["messages"][0]["content"]
+        self.assertIn("software NOKK", system)
+        self.assertIn("continua", messages[-1]["content"])
+
+    def test_ambiguous_topics_do_not_expose_planner_tools(self):
+        with app.config_lock:
+            app.config.update({
+                "provider": "openai",
+                "model": "gpt-4o-mini",
+                "api_key": "test-key-not-sent",
+                "terminal_enabled": False,
+                "approval_mode": "manual",
+                "workspace": str(Path(app.__file__).resolve().parent),
+                "system_prompt": "",
+                "app_tools_enabled": True,
+            })
+        captured = {}
+
+        def fake_urlopen(request, *_args, **_kwargs):
+            captured["payload"] = json.loads(request.data.decode("utf-8"))
+            return FakeResponse()
+
+        with patch("app.urlopen", side_effect=fake_urlopen):
+            job = self.run_chat([
+                {"role": "user", "content": "autoaggiungiti nuovi temi"},
+            ])
+        self.assertEqual(job["status"], "complete")
+        names = {
+            tool["function"]["name"]
+            for tool in captured["payload"].get("tools", [])
+        }
+        self.assertNotIn("manage_planner_item", names)
+        self.assertNotIn("google_calendar", names)
+        self.assertIn("list_repository_files", names)
+        self.assertIn("ambigua", captured["payload"]["messages"][0]["content"])
 
     def test_chat_can_use_app_tools_without_calling_a_real_provider(self):
         with app.config_lock:
@@ -964,7 +1208,11 @@ class AppRouteTests(unittest.TestCase):
             "Verbale della riunione\nConsegna venerdì.",
         )
         self.assertEqual(
-            {path.name for path in Path(self.config_directory.name).iterdir()},
+            {
+                path.name
+                for path in Path(self.config_directory.name).iterdir()
+                if path.name != "jobs.json"
+            },
             set(),
         )
 
@@ -1146,6 +1394,7 @@ class AppRouteTests(unittest.TestCase):
             "alerts_enabled": False,
             "alerts_disk_percent": 90,
             "alerts_memory_percent": 92,
+            "mcp_servers": [],
         })
         if os.name != "nt":
             self.assertEqual(app.CONFIG_FILE.stat().st_mode & 0o777, 0o600)
@@ -1163,6 +1412,14 @@ class AppRouteTests(unittest.TestCase):
         ))
         self.assertIn(
             "NOKK section tools",
+            provider_payload["messages"][0]["content"],
+        )
+        self.assertIn(
+            "Consapevolezza operativa di NOKK",
+            provider_payload["messages"][0]["content"],
+        )
+        self.assertIn(
+            "provider openai",
             provider_payload["messages"][0]["content"],
         )
 
@@ -1403,6 +1660,223 @@ class AppRouteTests(unittest.TestCase):
             "https://openrouter.ai/api/v1/chat/completions",
         )
         self.assertEqual(json.loads(request.data)["model"], "openrouter/free")
+
+    def test_api_v1_can_approve_a_terminal_command(self):
+        record, secret = app._make_api_key_record("CLI test")
+        with app.api_lock:
+            app.api_config["enabled"] = True
+            app.api_config["keys"].append(record)
+        self.request_json("/api/config", {
+            "provider": "openai",
+            "model": "gpt-4o-mini",
+            "api_key": "test-secret",
+            "terminal_enabled": True,
+            "approval_mode": "manual",
+            "workspace": str(Path(app.APP_DIR).resolve()),
+        })
+        tool_response = FakeResponse({
+            "choices": [{
+                "message": {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [{
+                        "id": "call-api-1",
+                        "type": "function",
+                        "function": {
+                            "name": "run_terminal_command",
+                            "arguments": '{"command":"pwd"}',
+                        },
+                    }],
+                },
+            }],
+        })
+        final_response = FakeResponse({
+            "choices": [{
+                "message": {"role": "assistant", "content": "Fatto."},
+            }],
+        })
+
+        def api(path, payload=None):
+            data = None if payload is None else json.dumps(payload).encode("utf-8")
+            request = Request(
+                f"{self.base_url}{path}",
+                data=data,
+                headers={
+                    "Content-Type": "application/json",
+                    "X-API-Key": secret,
+                },
+                method="GET" if payload is None else "POST",
+            )
+            with urlopen(request) as response:
+                return json.loads(response.read())
+
+        with (
+            patch("app.urlopen", side_effect=[tool_response, final_response]),
+            patch(
+                "app.execute_terminal_command",
+                return_value={"exit_code": 0, "output": "cartella progetto"},
+            ),
+        ):
+            start = api("/api/v1/chat", {
+                "messages": [{"role": "user", "content": "dove sono?"}],
+            })
+            job_id = start["job_id"]
+            deadline = time.monotonic() + 5
+            approved = False
+            while time.monotonic() < deadline:
+                job = api(f"/api/v1/jobs/{job_id}")
+                if job["status"] == "awaiting_approval":
+                    api(f"/api/v1/jobs/{job_id}/approval", {
+                        "action_id": job["action"]["id"],
+                        "approved": True,
+                    })
+                    approved = True
+                elif job["status"] == "complete":
+                    break
+                elif job["status"] == "failed":
+                    self.fail(job.get("error", "Attività fallita"))
+                time.sleep(0.01)
+            else:
+                self.fail("Timeout in attesa del completamento via API v1")
+        self.assertTrue(approved)
+        self.assertEqual(job["reply"], "Fatto.")
+        self.assertEqual(job["tool_events"][0]["command"], "pwd")
+
+    def test_local_client_disables_the_server_terminal(self):
+        self.request_json("/api/config", {
+            "provider": "openai",
+            "model": "gpt-4o-mini",
+            "api_key": "test-secret",
+            "terminal_enabled": True,
+            "approval_mode": "manual",
+            "workspace": str(Path(app.APP_DIR).resolve()),
+        })
+        with patch("app.urlopen", return_value=FakeResponse()) as provider_call:
+            job = self.run_chat(
+                [{"role": "user", "content": "sistema il test"}],
+                extra_payload={"terminal_enabled": False, "local_terminal": True},
+            )
+        self.assertEqual(job["reply"], "Ciao dal modello.")
+        payload = json.loads(provider_call.call_args.args[0].data)
+        self.assertIn("computer locale", payload["messages"][0]["content"])
+        tool_names = {
+            tool["function"]["name"] for tool in payload.get("tools", [])
+        }
+        self.assertNotIn("run_terminal_command", tool_names)
+
+    def test_chat_uses_a_configured_mcp_tool(self):
+        script = (
+            Path(tempfile.gettempdir())
+            / f"nokk_fake_mcp_{os.getpid()}_{time.time_ns()}.py"
+        )
+        self.addCleanup(lambda: script.unlink(missing_ok=True))
+        script.write_text(
+            "import json, sys\n"
+            "for line in sys.stdin:\n"
+            "    line = line.strip()\n"
+            "    if not line: continue\n"
+            "    message = json.loads(line)\n"
+            "    method = message.get('method')\n"
+            "    if method == 'initialize':\n"
+            "        result = {'protocolVersion': '2024-11-05', 'capabilities': {'tools': {}}}\n"
+            "    elif method == 'notifications/initialized': continue\n"
+            "    elif method == 'tools/list':\n"
+            "        result = {'tools': [{'name': 'echo', 'description': 'Echo',"
+            " 'inputSchema': {'type': 'object', 'properties': {'text': {'type': 'string'}}}}]}\n"
+            "    elif method == 'tools/call':\n"
+            "        result = {'content': [{'type': 'text', 'text':"
+            " message.get('params', {}).get('arguments', {}).get('text', '')}]}\n"
+            "    else: result = {}\n"
+            "    if message.get('id') is not None:\n"
+            "        print(json.dumps({'jsonrpc': '2.0', 'id': message['id'], 'result': result}))\n"
+            "        sys.stdout.flush()\n",
+            encoding="utf-8",
+        )
+        self.request_json("/api/config", {
+            "provider": "openai",
+            "model": "gpt-4o-mini",
+            "api_key": "test-secret",
+            "terminal_enabled": False,
+            "approval_mode": "manual",
+            "workspace": str(Path(app.APP_DIR).resolve()),
+            "mcp_servers": [{
+                "name": "fake",
+                "command": sys.executable,
+                "args": [str(script)],
+            }],
+        })
+        tool_response = FakeResponse({"choices": [{
+            "message": {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [{
+                    "id": "call-mcp",
+                    "type": "function",
+                    "function": {
+                        "name": "mcp_fake_echo",
+                        "arguments": '{"text":"ciao"}',
+                    },
+                }],
+            },
+        }]})
+        final_response = FakeResponse({"choices": [{
+            "message": {"role": "assistant", "content": "Fatto."},
+        }]})
+        with patch("app.urlopen", side_effect=[tool_response, final_response]) as provider_call:
+            job = self.run_chat([
+                {"role": "user", "content": "Usa il tool MCP"},
+            ])
+        self.assertEqual(job["reply"], "Fatto.")
+        self.assertEqual(job["tool_events"][0]["output"], "ciao")
+        tools = json.loads(provider_call.call_args_list[0].args[0].data)["tools"]
+        self.assertIn("mcp_fake_echo", {tool["function"]["name"] for tool in tools})
+
+    def test_chat_stream_falls_back_to_json(self):
+        self.request_json("/api/config", {
+            "provider": "openai",
+            "model": "gpt-4o-mini",
+            "api_key": "test-secret",
+            "terminal_enabled": False,
+            "approval_mode": "manual",
+            "workspace": str(Path(app.APP_DIR).resolve()),
+        })
+        payload = {
+            "choices": [{
+                "message": {"role": "assistant", "content": "Risposta JSON."},
+            }],
+        }
+        responses = [
+            FakeResponse(payload),
+            FakeStreamResponse([json.dumps(payload).encode("utf-8")]),
+        ]
+        for response in responses:
+            with self.subTest(response=type(response).__name__):
+                with patch("app.urlopen", return_value=response):
+                    job = self.run_chat(
+                        [{"role": "user", "content": "Saluta"}], stream=True,
+                    )
+                self.assertEqual(job["reply"], "Risposta JSON.")
+
+    def test_chat_streams_partial_text(self):
+        self.request_json("/api/config", {
+            "provider": "openai",
+            "model": "gpt-4o-mini",
+            "api_key": "test-secret",
+            "terminal_enabled": False,
+            "approval_mode": "manual",
+            "workspace": str(Path(app.APP_DIR).resolve()),
+        })
+        lines = [
+            b'data: {"choices":[{"delta":{"content":"Ciao "}}]}\n',
+            b'data: {"choices":[{"delta":{"content":"mondo"}}]}\n',
+            b'data: [DONE]\n',
+        ]
+        with patch("app.urlopen", return_value=FakeStreamResponse(lines)):
+            job = self.run_chat(
+                [{"role": "user", "content": "Saluta"}], stream=True,
+            )
+        self.assertEqual(job["reply"], "Ciao mondo")
+        self.assertEqual(job["partial_reply"], "Ciao mondo")
 
     def test_terminal_command_waits_for_explicit_approval(self):
         self.request_json("/api/config", {

@@ -32,6 +32,7 @@
     <symbol id="i-restore" viewBox="0 0 24 24"><path d="M9 9h10v10H9z"/><path d="M5 15V5h10"/></symbol>
     <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/></symbol>
     <symbol id="i-volume" viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></symbol>
+    <symbol id="i-volume-off" viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4z"/><path d="M22 9l-6 6M16 9l6 6"/></symbol>
     <symbol id="i-terminal" viewBox="0 0 24 24"><path d="M4 17l6-5-6-5M12 19h8"/></symbol>
     <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></symbol>
     <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></symbol>
@@ -141,7 +142,7 @@
           <div class="welcome-capabilities" aria-label="Funzioni disponibili">
             <span>CONVERSAZIONE</span><span>VOCE</span><span>FILE</span>
           </div>
-          <button class="welcome-setup" id="welcome-setup" type="button">Configura connessione <span><svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg></span></button>
+          <button class="welcome-setup" id="welcome-setup" type="button" hidden>Configura connessione <span><svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg></span></button>
         </div>
       </section>
 
@@ -210,6 +211,8 @@
             <button class="attach-button" id="attach-button" type="button" aria-label="Allega file" title="Allega file" disabled>
               <span aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg></span><span>Allega</span>
             </button>
+            <button class="voice-button" id="mute-toggle" type="button" aria-pressed="false"
+              aria-label="Zittisci l'AI" title="Zittisci l'AI"><svg class="icon" aria-hidden="true"><use href="#i-volume"></use></svg></button>
             <button class="voice-button" id="mic-toggle" type="button" disabled
               aria-label="Detta un messaggio" title="Detta un messaggio"><svg class="icon" aria-hidden="true"><use href="#i-mic"></use></svg></button>
             <button class="voice-button" id="wake-toggle" type="button"
@@ -255,6 +258,9 @@
                 </button>
                 <button class="settings-tab" id="settings-tab-api" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-api" data-settings-tab="api" tabindex="-1">
                   <span class="section-index">08</span><span>API<small>Chiavi per script ed estensione</small></span>
+                </button>
+                <button class="settings-tab" id="settings-tab-usage" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-usage" data-settings-tab="usage" tabindex="-1">
+                  <span class="section-index">09</span><span>Consumi<small>Token e costo stimati</small></span>
                 </button>
               </div>
               <div class="settings-panels">
@@ -318,9 +324,9 @@
                   <div class="terminal-settings">
                     <label class="toggle-label" for="terminal-enabled">
                       <input id="terminal-enabled" name="terminal_enabled" type="checkbox">
-                      <span>Consenti all’assistente di usare il terminale</span>
+                      <span>Consenti all’assistente di usare il terminale della macchina NOKK</span>
                     </label>
-                    <p class="field-help">I comandi modificano il computer con i tuoi permessi. La cartella indicata è quella di partenza, non una sandbox.</p>
+                    <p class="field-help">I comandi modificano la macchina su cui gira NOKK con i tuoi permessi. Se usi l’hosting, vengono eseguiti sul server: per il tuo PC usa il client da terminale. La cartella indicata è quella di partenza, non una sandbox.</p>
 
                     <label for="workspace">Cartella di lavoro</label>
                     <input id="workspace" name="workspace" type="text" autocomplete="off" required>
@@ -414,6 +420,21 @@
                     </div>
                     <ul class="api-key-list" id="api-key-list"></ul>
                     <p class="field-help">Endpoint disponibili: <code>GET /api/v1/health</code>, <code>POST /api/v1/chat</code>, <code>GET /api/v1/jobs/&lt;id&gt;</code>, <code>POST /api/v1/reminders</code>, <code>GET /api/v1/planner</code>. Invia la chiave nell’intestazione <code>X-API-Key</code> oppure come <code>Authorization: Bearer</code>.</p>
+                  </div>
+                </section>
+                <section class="settings-panel" id="settings-panel-usage" role="tabpanel" aria-labelledby="settings-tab-usage" data-settings-panel="usage" hidden>
+                  <div class="usage-settings">
+                    <p class="telegram-status" id="usage-summary" role="status">Nessuna risposta registrata su questo dispositivo.</p>
+                    <div class="usage-table-wrap" id="usage-table-wrap" hidden>
+                      <table class="usage-table">
+                        <thead><tr><th>Modello</th><th>Provider</th><th>Risposte</th><th>Token</th><th>Costo</th></tr></thead>
+                        <tbody id="usage-table-body"></tbody>
+                      </table>
+                    </div>
+                    <p class="field-help">Stima locale: circa 4 caratteri per token e prezzi indicativi per milione di token. Non sostituisce la fattura del provider. I dati restano in questo browser.</p>
+                    <div class="telegram-actions">
+                      <button class="telegram-action" id="usage-reset" type="button">Azzera i consumi</button>
+                    </div>
                   </div>
                 </section>
                 <section class="settings-panel" id="settings-panel-google-calendar" role="tabpanel" aria-labelledby="settings-tab-google-calendar" data-settings-panel="google-calendar" hidden>
