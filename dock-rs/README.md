@@ -131,7 +131,8 @@ subito e finisce in `dock.json`.
 | --- | --- |
 | Tema | `theme.preset`: `nokk`, `midnight`, `graphite`, `mint`, `sand` |
 | Accento | `theme.accent`: bianco, blu, ambra, menta, arancio o rosa; «automatico» toglie la chiave e torna al colore del preset |
-| Angoli | `theme.radius`, da 8 a 34 |
+| Dimensioni | `theme.radius` e `layout.*`: angoli, larghezza e altezza della pillola e del pannello |
+| Posizione | `layout.anchor`: sinistra, centro o destra |
 | Schede | l'elenco `widgets`: una scheda spenta sparisce dal rail e dalla pillola, l'ultima non si può spegnere |
 | Città del meteo | `weather.city`; latitudine e longitudine vengono azzerate e ricalcolate |
 
@@ -191,6 +192,13 @@ configurazione del dock.
   "theme": {
     "preset": "nokk"
   },
+  "layout": {
+    "compact_width": 376,
+    "compact_height": 46,
+    "panel_width": 560,
+    "panel_height": 306,
+    "anchor": "center"
+  },
   "widgets": ["music", "weather", "clock", "clipboard", "nokk"]
 }
 ```
@@ -208,6 +216,9 @@ configurazione del dock.
 | `theme.preset` | `nokk` | `nokk` (nero), `midnight`, `graphite`, `mint`, `sand` (chiaro) |
 | `theme.radius` | `23` | raggio degli angoli della barra e del pannello (8–34) |
 | `theme.background` / `panel` / `border` / `text` / `muted` / `accent` | dal preset | colori `#rrggbb` che sovrascrivono il preset |
+| `layout.compact_width` / `compact_height` | `376` / `46` | misura della pillola chiusa (280–620 × 34–72) |
+| `layout.panel_width` / `panel_height` | `560` / `306` | misura del pannello aperto (420–960 × 240–640; mai più piccolo della pillola) |
+| `layout.anchor` | `center` | dove sta la barra in cima: `left`, `center` o `right` |
 
 L'accento viene corretto da solo se non si legge: se è quasi dello stesso
 colore del pannello (per esempio nero su pannello nero) viene schiarito verso il

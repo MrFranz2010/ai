@@ -15,10 +15,10 @@ use serde_json::Value;
 
 use crate::data::{self, Snapshot, WeatherSettings};
 
-/// Misure della barra chiusa e aperta (punti logici).
-const COMPACT: Vec2 = Vec2::new(376.0, 46.0);
-const EXPANDED: Vec2 = Vec2::new(560.0, 306.0);
 const PANEL_RADIUS: u8 = 23;
+/// Misure di partenza, poi sovrascritte da `layout` in `dock.json`.
+const DEFAULT_COMPACT: Vec2 = Vec2::new(376.0, 46.0);
+const DEFAULT_EXPANDED: Vec2 = Vec2::new(560.0, 306.0);
 /// Margine trasparente attorno alla pillola: serve agli angoli arrotondati,
 /// così il bordo della finestra non taglia il disegno.
 const MARGIN: f32 = 6.0;
@@ -27,7 +27,90 @@ const COLLAPSE_AFTER: Duration = Duration::from_millis(450);
 /// Durata dell'apertura e della chiusura.
 const OPEN_TIME: f32 = 0.22;
 /// Quanto cresce il pannello quando mostra le impostazioni.
-const SETTINGS_EXTRA: f32 = 78.0;
+const SETTINGS_EXTRA: f32 = 210.0;
+
+/// Dove sta la barra in cima allo schermo.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Anchor {
+    Left,
+    Center,
+    Right,
+}
+
+impl Anchor {
+    fn key(self) -> &'static str {
+        match self {
+            Anchor::Left => "left",
+            Anchor::Center => "center",
+            Anchor::Right => "right",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Anchor::Left => "Sinistra",
+            Anchor::Center => "Centro",
+            Anchor::Right => "Destra",
+        }
+    }
+
+    fn from_key(key: &str) -> Self {
+        match key {
+            "left" => Anchor::Left,
+            "right" => Anchor::Right,
+            _ => Anchor::Center,
+        }
+    }
+}
+
+/// Misure della barra e dove si aggancia, da `layout` in `dock.json`.
+#[derive(Clone, Copy)]
+struct Layout {
+    compact: Vec2,
+    expanded: Vec2,
+    anchor: Anchor,
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Self {
+            compact: DEFAULT_COMPACT,
+            expanded: DEFAULT_EXPANDED,
+            anchor: Anchor::Center,
+        }
+    }
+}
+
+impl Layout {
+    fn from_config(root: &Value) -> Self {
+        let layout = root.get("layout");
+        let read = |key: &str, fallback: f32, min: f32, max: f32| -> f32 {
+            layout
+                .and_then(|section| section.get(key))
+                .and_then(Value::as_f64)
+                .map(|value| (value as f32).clamp(min, max))
+                .unwrap_or(fallback)
+        };
+        let compact = Vec2::new(
+            read("compact_width", DEFAULT_COMPACT.x, 280.0, 620.0),
+            read("compact_height", DEFAULT_COMPACT.y, 34.0, 72.0),
+        );
+        let expanded = Vec2::new(
+            read("panel_width", DEFAULT_EXPANDED.x, 420.0, 960.0).max(compact.x),
+            read("panel_height", DEFAULT_EXPANDED.y, 240.0, 640.0).max(compact.y + 90.0),
+        );
+        let anchor = layout
+            .and_then(|section| section.get("anchor"))
+            .and_then(Value::as_str)
+            .map(Anchor::from_key)
+            .unwrap_or(Anchor::Center);
+        Self {
+            compact,
+            expanded,
+            anchor,
+        }
+    }
+}
 
 // ---------------------------------------------------------------- schede
 
@@ -282,6 +365,8 @@ pub struct Dock {
     radius: u8,
     /// Copertina: indirizzo e texture già caricata.
     art: Option<(String, egui::TextureHandle)>,
+    /// Misure della barra e aggancio, da `layout` in `dock.json`.
+    layout: Layout,
     /// Configurazione così com'è su disco: le impostazioni la modificano.
     root: Value,
     /// Per dire al thread del meteo che la città è cambiata.
@@ -307,6 +392,7 @@ impl Dock {
         let tabs = tabs_from(&root);
         let (inbox, weather_tx) = data::spawn(weather);
         let api_ready = !crate::api::ApiConfig::from_value(&root).api_key.is_empty();
+        let layout = Layout::from_config(&root);
         let radius = root
             .get("theme")
             .and_then(|theme| theme.get("radius"))
@@ -329,13 +415,14 @@ impl Dock {
             open: 0.0,
             target_open: false,
             settings_open: 0.0,
-            size: COMPACT,
+            size: layout.compact,
             left_at: None,
             config_path,
             api_ready,
             placed: false,
             radius,
             art: None,
+            layout,
             root,
             weather_tx,
             city,
@@ -359,16 +446,16 @@ impl Dock {
     /// Dimensione del pannello aperto: le impostazioni hanno una riga in più.
     fn open_size(&self) -> Vec2 {
         Vec2::new(
-            EXPANDED.x,
-            EXPANDED.y + SETTINGS_EXTRA * smooth(self.settings_open),
+            self.layout.expanded.x,
+            self.layout.expanded.y + SETTINGS_EXTRA * smooth(self.settings_open),
         )
     }
 
     /// Dimensione piena della scheda aperta, senza animazione.
     fn open_size_target(&self) -> Vec2 {
         Vec2::new(
-            EXPANDED.x,
-            EXPANDED.y
+            self.layout.expanded.x,
+            self.layout.expanded.y
                 + if self.tab == Tab::Settings {
                     SETTINGS_EXTRA
                 } else {
@@ -377,13 +464,24 @@ impl Dock {
         )
     }
 
+    /// Coordinata sinistra della finestra secondo l'aggancio scelto.
+    fn origin_x(&self, screen: f32, width: f32) -> f32 {
+        let free = (screen - width).max(0.0);
+        match self.layout.anchor {
+            Anchor::Left => 0.0,
+            Anchor::Right => free,
+            Anchor::Center => free * 0.5,
+        }
+    }
+
     /// Dimensione della finestra per il punto in cui sta l'animazione.
     fn frame_size(&self) -> Vec2 {
         let t = smooth(self.open);
         let opened = self.open_size();
+        let compact = self.layout.compact;
         Vec2::new(
-            COMPACT.x + (opened.x - COMPACT.x) * t,
-            COMPACT.y + (opened.y - COMPACT.y) * t,
+            compact.x + (opened.x - compact.x) * t,
+            compact.y + (opened.y - compact.y) * t,
         )
     }
 
@@ -433,14 +531,14 @@ impl Dock {
         } else if self.open > 0.0 {
             self.size
         } else {
-            COMPACT
+            self.layout.compact
         };
         if (target - self.size).length() > 0.5 {
             self.size = target;
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(target));
-            // La finestra resta agganciata al centro del bordo superiore.
+            // La finestra resta agganciata dove dice `layout.anchor`.
             if let Some(monitor) = ctx.input(|input| input.viewport().monitor_size) {
-                let x = ((monitor.x - target.x) * 0.5).max(0.0);
+                let x = self.origin_x(monitor.x, target.x);
                 ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(x, 0.0)));
             }
         }
@@ -1122,6 +1220,36 @@ impl Dock {
         self.save();
     }
 
+    /// Cursore di una misura: scrive nel file e applica subito.
+    fn size_slider(
+        &mut self,
+        ui: &mut egui::Ui,
+        label: &str,
+        section_key: &str,
+        key: &str,
+        value: f32,
+        range: std::ops::RangeInclusive<f32>,
+    ) {
+        let mut current = value;
+        let slider = ui.add(
+            egui::Slider::new(&mut current, range)
+                .text(label)
+                .show_value(true)
+                .fixed_decimals(0),
+        );
+        if slider.changed() {
+            section(&mut self.root, section_key)[key] = serde_json::json!(current.round() as u64);
+            if section_key == "theme" {
+                self.apply_palette(ui.ctx());
+            } else {
+                self.layout = Layout::from_config(&self.root);
+            }
+        }
+        if slider.drag_stopped() || (slider.changed() && !slider.dragged()) {
+            self.save();
+        }
+    }
+
     /// Città del meteo: si riscrive in config e il thread riparte da lì.
     fn apply_city(&mut self) {
         let city = self.city.trim().to_owned();
@@ -1137,7 +1265,7 @@ impl Dock {
 
     fn page_settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let palette = self.palette.clone();
-        ui.spacing_mut().item_spacing = Vec2::new(6.0, 8.0);
+        ui.spacing_mut().item_spacing = Vec2::new(6.0, 5.0);
         egui::ScrollArea::vertical()
             .id_salt("impostazioni")
             .auto_shrink([false, false])
@@ -1173,20 +1301,63 @@ impl Dock {
                     }
                 });
 
-                ui.label(
-                    RichText::new(format!("Angoli · {}", self.radius))
-                        .size(10.5)
-                        .color(palette.muted),
+                ui.label(RichText::new("Dimensioni").size(10.5).color(palette.muted));
+                self.size_slider(ui, "angoli", "theme", "radius", self.radius as f32, 8.0..=34.0);
+                let compact = self.layout.compact;
+                self.size_slider(
+                    ui,
+                    "larghezza pillola",
+                    "layout",
+                    "compact_width",
+                    compact.x,
+                    280.0..=620.0,
                 );
-                let mut radius = self.radius;
-                let slider = ui.add(egui::Slider::new(&mut radius, 8..=34).show_value(false));
-                if slider.changed() {
-                    self.radius = radius;
-                    section(&mut self.root, "theme")["radius"] = serde_json::json!(radius);
-                }
-                if slider.drag_stopped() || (slider.changed() && !slider.dragged()) {
-                    self.save();
-                }
+                self.size_slider(
+                    ui,
+                    "altezza pillola",
+                    "layout",
+                    "compact_height",
+                    compact.y,
+                    34.0..=72.0,
+                );
+                let expanded = self.layout.expanded;
+                self.size_slider(
+                    ui,
+                    "larghezza pannello",
+                    "layout",
+                    "panel_width",
+                    expanded.x,
+                    420.0..=960.0,
+                );
+                self.size_slider(
+                    ui,
+                    "altezza pannello",
+                    "layout",
+                    "panel_height",
+                    expanded.y,
+                    240.0..=640.0,
+                );
+
+                ui.label(RichText::new("Posizione").size(10.5).color(palette.muted));
+                ui.horizontal(|ui| {
+                    for anchor in [Anchor::Left, Anchor::Center, Anchor::Right] {
+                        let active = self.layout.anchor == anchor;
+                        if chip(ui, anchor.label(), active, &palette) {
+                            section(&mut self.root, "layout")["anchor"] =
+                                Value::String(anchor.key().to_owned());
+                            self.layout = Layout::from_config(&self.root);
+                            self.save();
+                            if let Some(monitor) =
+                                ui.ctx().input(|input| input.viewport().monitor_size)
+                            {
+                                let x = self.origin_x(monitor.x, self.size.x);
+                                ui.ctx().send_viewport_cmd(egui::ViewportCommand::OuterPosition(
+                                    egui::pos2(x, 0.0),
+                                ));
+                            }
+                        }
+                    }
+                });
 
                 ui.label(RichText::new("Schede").size(10.5).color(palette.muted));
                 ui.horizontal(|ui| {
@@ -1240,7 +1411,8 @@ impl Dock {
         let center = panel.center().x;
         let top = panel.top();
         if pill > 0.01 {
-            let rect = Rect::from_min_size(egui::pos2(center - COMPACT.x * 0.5, top), COMPACT);
+            let compact = self.layout.compact;
+            let rect = Rect::from_min_size(egui::pos2(center - compact.x * 0.5, top), compact);
             let mut layer = ui.new_child(egui::UiBuilder::new().max_rect(rect));
             layer.set_clip_rect(panel);
             layer.set_opacity(pill);
@@ -1270,8 +1442,11 @@ impl eframe::App for Dock {
         self.sync_art(&ctx);
         if !self.placed {
             self.placed = true;
+            let size = self.layout.compact;
+            self.size = size;
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
             if let Some(monitor) = ctx.input(|input| input.viewport().monitor_size) {
-                let x = ((monitor.x - COMPACT.x) * 0.5).max(0.0);
+                let x = self.origin_x(monitor.x, size.x);
                 ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(x, 0.0)));
             }
         }
@@ -1296,7 +1471,7 @@ impl eframe::App for Dock {
         let watch = if self.target_open {
             panel
         } else {
-            let compact = COMPACT - Vec2::splat(MARGIN * 2.0);
+            let compact = self.layout.compact - Vec2::splat(MARGIN * 2.0);
             Rect::from_center_size(
                 egui::pos2(panel.center().x, panel.top() + compact.y * 0.5),
                 compact,
@@ -1342,7 +1517,7 @@ pub fn run(opaque: bool) -> eframe::Result {
         .unwrap_or_else(crate::api::config_path);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size(COMPACT)
+            .with_inner_size(DEFAULT_COMPACT)
             .with_decorations(false)
             .with_transparent(!opaque)
             .with_resizable(false)
@@ -1642,5 +1817,50 @@ mod tests {
         let palette = Palette::from_config(&json!({ "theme": { "accent": "#0a0a0a" } }));
         assert!((luminance(palette.accent) - luminance(palette.panel)).abs() > 0.2);
         assert!((luminance(palette.accent) - luminance(palette.on_accent)).abs() > 0.3);
+    }
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn layout_defaults_match_the_dock() {
+        let layout = Layout::from_config(&json!({}));
+        assert_eq!(layout.compact, DEFAULT_COMPACT);
+        assert_eq!(layout.expanded, DEFAULT_EXPANDED);
+        assert_eq!(layout.anchor, Anchor::Center);
+    }
+
+    #[test]
+    fn layout_reads_sizes_and_anchor_and_clamps_them() {
+        let layout = Layout::from_config(&json!({
+            "layout": {
+                "compact_width": 100.0,
+                "compact_height": 60.0,
+                "panel_width": 700.0,
+                "panel_height": 400.0,
+                "anchor": "right"
+            }
+        }));
+        assert_eq!(layout.compact.x, 280.0);
+        assert_eq!(layout.compact.y, 60.0);
+        assert_eq!(layout.expanded, Vec2::new(700.0, 400.0));
+        assert_eq!(layout.anchor, Anchor::Right);
+    }
+
+    #[test]
+    fn the_panel_never_gets_smaller_than_the_pill() {
+        let layout = Layout::from_config(&json!({
+            "layout": {
+                "compact_width": 600.0,
+                "compact_height": 50.0,
+                "panel_width": 420.0,
+                "panel_height": 240.0
+            }
+        }));
+        assert!(layout.expanded.x >= layout.compact.x);
+        assert!(layout.expanded.y >= layout.compact.y + 90.0);
     }
 }
