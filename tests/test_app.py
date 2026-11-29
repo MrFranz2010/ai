@@ -217,6 +217,36 @@ class AppRouteTests(unittest.TestCase):
         self.assertEqual(raised.exception.code, 503)
         self.assertIn("non risponde", json.loads(raised.exception.read())["error"])
 
+    def test_the_globe_frame_uses_this_machine_address_from_another_device(self):
+        app.godseye_cache.update({"at": 0.0, "tools": None})
+        request = Request(
+            f"{self.base_url}/api/godseye", headers={"Host": "192.168.1.50:8000"}
+        )
+        with patch(
+            "app._godseye_rpc",
+            return_value={"tools": [{"name": "aircraft_in_area"}]},
+        ), urlopen(request) as response:
+            status = json.loads(response.read())
+        self.assertEqual(status["url"], app.GODS_EYE_DEFAULT_URL)
+        self.assertEqual(status["browser_url"], "http://192.168.1.50:4173")
+        self.assertEqual(status["embed"], "http://192.168.1.50:4173/?embed=1")
+
+    def test_the_hub_page_allows_the_globe_from_another_device(self):
+        request = Request(
+            f"{self.base_url}/hub", headers={"Host": "192.168.1.50:8000"}
+        )
+        with urlopen(request) as response:
+            policy = response.headers.get("Content-Security-Policy")
+        self.assertIn("frame-src https://embed.windy.com", policy)
+        self.assertIn("http://192.168.1.50:4173", policy)
+
+    def test_a_public_globe_address_is_left_alone(self):
+        with patch.object(
+            app, "gods_eye_url", return_value="https://globe.example.com"
+        ):
+            browser_url = app.gods_eye_browser_url("192.168.1.50:8000")
+        self.assertEqual(browser_url, "https://globe.example.com")
+
     def test_world_endpoint_draws_the_planes_over_a_city(self):
         payload = {"ac": [
             {"hex": "abc123", "flight": "TEST1", "lat": 45.47, "lon": 9.19,

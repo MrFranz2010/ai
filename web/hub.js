@@ -812,8 +812,8 @@ function mountGlobe(globe) {
   wrapper.append(element(
     "p",
     "world-hint",
-    "Se il globo resta vuoto, avvia God's Eye View con "
-      + "GEV_EMBED_FRAME_ANCESTORS uguale all'origine di questo hub.",
+    "Se il globo resta vuoto, avvia God's Eye View con --host 0.0.0.0 e "
+      + "GEV_EMBED_FRAME_ANCESTORS con l'origine di questo hub.",
   ));
   let origin = window.location.origin;
   try {
@@ -983,8 +983,11 @@ async function refreshGodseyeStatus() {
       els.godseyeUrl.value = data.address || "";
       els.godseyeUrl.placeholder = data.url || "http://localhost:4173";
     }
-    if (els.godseyeOpen && typeof data.url === "string" && data.url) {
-      els.godseyeOpen.href = data.url;
+    const openUrl = typeof data.browser_url === "string" && data.browser_url
+      ? data.browser_url
+      : data.url;
+    if (els.godseyeOpen && typeof openUrl === "string" && openUrl) {
+      els.godseyeOpen.href = openUrl;
     }
     if (data.reachable) {
       els.godseyeStatus.textContent =
