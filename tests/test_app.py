@@ -3074,6 +3074,10 @@ class GodsEyeTests(unittest.TestCase):
         self.assertEqual(calls[-1][0], "tools/call")
         self.assertEqual(calls[-1][1]["arguments"], {"area": {"place": "Milano"}})
         self.assertEqual(result["view"]["kind"], "godseye")
+        self.assertTrue(
+            result["view"]["globe"]["embed"].endswith("/?embed=1")
+        )
+        self.assertEqual(result["view"]["globe"]["view"], {})
 
     def test_the_globe_is_handed_over_in_embed_mode(self):
         place = {"name": "Milano", "country": "IT", "latitude": 45.46,
@@ -3140,6 +3144,7 @@ class HubPageTests(unittest.TestCase):
             with urlopen(f"{self.base_url}/api/godseye") as response:
                 payload = json.loads(response.read())
         self.assertEqual(payload["url"], app.GODS_EYE_URL)
+        self.assertTrue(payload["embed"].endswith("/?embed=1"))
         self.assertFalse(payload["reachable"])
         self.assertIn("assente", payload["error"])
 

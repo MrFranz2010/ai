@@ -6035,6 +6035,7 @@ GODS_EYE_FRAME_ORIGIN = (
     if urlsplit(GODS_EYE_URL).netloc
     else GODS_EYE_URL
 )
+GODS_EYE_EMBED_URL = f"{GODS_EYE_URL}/?embed=1"
 GODS_EYE_TIMEOUT = 30
 GODS_EYE_ACTIONS = {
     "planes": "aircraft_in_area",
@@ -6121,11 +6122,11 @@ def godseye_status():
     except RuntimeError as error:
         return {
             "configured": True, "url": GODS_EYE_URL, "reachable": False,
-            "tools": 0, "error": str(error),
+            "embed": GODS_EYE_EMBED_URL, "tools": 0, "error": str(error),
         }
     return {
         "configured": True, "url": GODS_EYE_URL, "reachable": True,
-        "tools": len(tools), "error": "",
+        "embed": GODS_EYE_EMBED_URL, "tools": len(tools), "error": "",
     }
 
 
@@ -6193,11 +6194,10 @@ def godseye_request(arguments):
         "url": outcome["url"],
     }
     globe = outcome["data"].get("view")
-    if isinstance(globe, dict) and globe:
-        view["globe"] = {
-            "embed": f"{GODS_EYE_URL}/?embed=1",
-            "view": globe,
-        }
+    view["globe"] = {
+        "embed": GODS_EYE_EMBED_URL,
+        "view": globe if isinstance(globe, dict) else {},
+    }
     reply = summary or (
         f"God's Eye View ha preparato {GODS_EYE_TITLES.get(tool, 'la vista')}."
     )

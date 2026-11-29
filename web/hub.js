@@ -813,6 +813,7 @@ function mountGlobe(globe) {
     /* keep the page origin */
   }
   const send = () => {
+    if (!globe.view || !Object.keys(globe.view).length) return;
     const target = frame.contentWindow;
     if (!target) return;
     try {
@@ -858,7 +859,7 @@ function renderWorldView(view, container) {
     card.append(list);
   } else if (view.kind === "godseye") {
     const globe = view.globe;
-    if (globe && typeof globe.embed === "string" && globe.view) {
+    if (globe && typeof globe.embed === "string") {
       card.append(mountGlobe(globe));
     }
     if (typeof view.url === "string" && view.url.startsWith("http")) {
@@ -947,6 +948,13 @@ async function refreshGodseyeStatus() {
     if (data.reachable) {
       els.godseyeStatus.textContent =
         `God's Eye View: ${data.url} · ${data.tools} strumenti`;
+      if (
+        els.worldResult
+        && !els.worldResult.childElementCount
+        && typeof data.embed === "string"
+      ) {
+        els.worldResult.append(mountGlobe({ embed: data.embed, view: null }));
+      }
     } else {
       els.godseyeStatus.textContent = data.error || "God's Eye View non raggiungibile";
     }
