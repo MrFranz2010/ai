@@ -790,6 +790,9 @@ function imageGrid(items) {
 /* The embedded globe talks the app's own embed protocol: it posts gev:ready
    once it can take a view, and the hub answers with the view to show. */
 const globeFrames = new WeakMap();
+/* The globe can announce gev:ready before the iframe fires load, when the
+   WeakMap has no entry yet: keep the mounted frames to match by window. */
+const mountedGlobes = new Set();
 
 function mountGlobe(globe) {
   const wrapper = element("div", "world-globe");
@@ -797,7 +800,9 @@ function mountGlobe(globe) {
   frame.className = "world-globe-frame";
   frame.src = globe.embed;
   frame.title = "God's Eye View";
-  frame.loading = "lazy";
+  /* Eager on purpose: the panel scrolls, and a lazy frame never loads while
+     it sits off-screen, so it would never announce gev:ready. */
+  frame.loading = "eager";
   frame.allow = "fullscreen";
   wrapper.append(frame);
   wrapper.append(element(
@@ -825,14 +830,38 @@ function mountGlobe(globe) {
       /* the frame is not ready yet */
     }
   };
-  globeFrames.set(frame.contentWindow, send);
-  frame.addEventListener("load", () => window.setTimeout(send, 1200));
+  /* The frame has no contentWindow until it is in the document, and a WeakMap
+     refuses a null key: register on load, and only if the window exists. */
+  const entry = { frame, send };
+  mountedGlobes.add(entry);
+  const track = () => {
+    const target = frame.contentWindow;
+    if (target) globeFrames.set(target, send);
+  };
+  track();
+  frame.addEventListener("load", () => {
+    track();
+    window.setTimeout(send, 1200);
+  });
   return wrapper;
 }
 
 window.addEventListener("message", (event) => {
   if (!event.data || event.data.type !== "gev:ready") return;
-  const send = globeFrames.get(event.source);
+  let send = globeFrames.get(event.source);
+  if (!send) {
+    for (const entry of mountedGlobes) {
+      if (!entry.frame.isConnected) {
+        mountedGlobes.delete(entry);
+        continue;
+      }
+      if (entry.frame.contentWindow === event.source) {
+        send = entry.send;
+        globeFrames.set(event.source, send);
+        break;
+      }
+    }
+  }
   if (send) send();
 });
 

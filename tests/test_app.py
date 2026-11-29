@@ -3072,7 +3072,16 @@ class GodsEyeTests(unittest.TestCase):
             result = app.godseye_request({"action": "planes", "city": "Milano"})
         self.assertEqual(result["tool"], "aircraft_in_area")
         self.assertEqual(calls[-1][0], "tools/call")
-        self.assertEqual(calls[-1][1]["arguments"], {"area": {"place": "Milano"}})
+        self.assertEqual(
+            calls[-1][1]["arguments"],
+            {
+                "area": {
+                    "lat": 45.46,
+                    "lon": 9.19,
+                    "radius_km": app.WORLD_PLANE_RADIUS_KM,
+                },
+            },
+        )
         self.assertEqual(result["view"]["kind"], "godseye")
         self.assertTrue(
             result["view"]["globe"]["embed"].endswith("/?embed=1")
@@ -3093,6 +3102,24 @@ class GodsEyeTests(unittest.TestCase):
         self.assertEqual(result["view"]["globe"]["view"], globe_view)
         self.assertTrue(
             result["view"]["globe"]["embed"].endswith("/?embed=1")
+        )
+
+    def test_point_actions_send_a_location_instead_of_an_area(self):
+        place = {"name": "Milano", "country": "IT", "latitude": 45.46,
+                 "longitude": 9.19}
+        calls = []
+
+        def fake_rpc(method, params, timeout=30):
+            calls.append((method, params))
+            return {"structuredContent": {"summary": "12 satelliti"}}
+
+        with patch("app.world_city", return_value=place), patch(
+            "app._godseye_rpc", side_effect=fake_rpc
+        ):
+            result = app.godseye_request({"action": "satellites", "city": "Milano"})
+        self.assertEqual(result["tool"], "satellites_overhead")
+        self.assertEqual(
+            calls[-1][1]["arguments"], {"location": {"lat": 45.46, "lon": 9.19}}
         )
 
     def test_earthquakes_need_no_city(self):
