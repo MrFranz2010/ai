@@ -93,6 +93,8 @@ batteria e l'ora.
   il sistema disegna attorno a ogni finestra, come una seconda cornice attorno
   al notch; all'avvio il dock lo spegne (`DWMWA_BORDER_COLOR`, `src/native.rs`).
 
+L'**ingranaggio** in fondo al rail apre le impostazioni (sotto).
+
 Schede (l'ordine segue `widgets` in `dock.json`):
 
 | Scheda | Cosa mostra |
@@ -106,6 +108,26 @@ Schede (l'ordine segue `widgets` in `dock.json`):
 Le icone (nota, sole, luna, nuvola, pioggia, neve, lampo, nebbia, batteria,
 appunti, NOKK) sono disegnate con le forme di `egui`: niente file, niente font
 di icone, quindi non c'è rischio di glifi mancanti sui sistemi senza font giusti.
+
+## Impostazioni
+
+L'ingranaggio in fondo al rail apre il pannello delle impostazioni: è un po'
+più alto degli altri, cresce con la stessa animazione e ogni modifica si vede
+subito e finisce in `dock.json`.
+
+![Impostazioni](screenshot-settings.png)
+
+| Voce | Cosa scrive in `dock.json` |
+| --- | --- |
+| Tema | `theme.preset`: `nokk`, `midnight`, `graphite`, `mint`, `sand` |
+| Accento | `theme.accent`: bianco, blu, ambra, menta, arancio o rosa; «automatico» toglie la chiave e torna al colore del preset |
+| Angoli | `theme.radius`, da 8 a 34 |
+| Schede | l'elenco `widgets`: una scheda spenta sparisce dal rail e dalla pillola, l'ultima non si può spegnere |
+| Città del meteo | `weather.city`; latitudine e longitudine vengono azzerate e ricalcolate |
+
+Il file viene riscritto in JSON leggibile e con tutte le altre chiavi intatte
+(API, timeout, tema: niente va perso). La città cambiata arriva al thread del
+meteo, che riparte dal geocodice senza riavviare il dock.
 
 ## Cattura dello schermo
 

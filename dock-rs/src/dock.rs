@@ -26,6 +26,8 @@ const MARGIN: f32 = 6.0;
 const COLLAPSE_AFTER: Duration = Duration::from_millis(450);
 /// Durata dell'apertura e della chiusura.
 const OPEN_TIME: f32 = 0.22;
+/// Quanto cresce il pannello quando mostra le impostazioni.
+const SETTINGS_EXTRA: f32 = 78.0;
 
 // ---------------------------------------------------------------- schede
 
@@ -36,9 +38,20 @@ pub enum Tab {
     Clock,
     Clipboard,
     Nokk,
+    /// Non sta nell'elenco `widgets`: si apre dall'ingranaggio in fondo al rail.
+    Settings,
 }
 
 impl Tab {
+    /// Le schede che si possono accendere e spegnere dalle impostazioni.
+    const WIDGETS: [Tab; 5] = [
+        Tab::Music,
+        Tab::Weather,
+        Tab::Clock,
+        Tab::Clipboard,
+        Tab::Nokk,
+    ];
+
     fn key(self) -> &'static str {
         match self {
             Tab::Music => "music",
@@ -46,6 +59,7 @@ impl Tab {
             Tab::Clock => "clock",
             Tab::Clipboard => "clipboard",
             Tab::Nokk => "nokk",
+            Tab::Settings => "settings",
         }
     }
 
@@ -56,6 +70,7 @@ impl Tab {
             Tab::Clock => "Ora",
             Tab::Clipboard => "Appunti",
             Tab::Nokk => "NOKK",
+            Tab::Settings => "Impostazioni",
         }
     }
 
@@ -66,6 +81,7 @@ impl Tab {
             Tab::Clock => "clock",
             Tab::Clipboard => "clipboard",
             Tab::Nokk => "spark",
+            Tab::Settings => "gear",
         }
     }
 
@@ -78,6 +94,61 @@ impl Tab {
             "nokk" => Some(Tab::Nokk),
             _ => None,
         }
+    }
+}
+
+/// Preset del tema, nell'ordine mostrato nelle impostazioni.
+const THEMES: [(&str, &str); 5] = [
+    ("nokk", "Nokk"),
+    ("midnight", "Midnight"),
+    ("graphite", "Graphite"),
+    ("mint", "Mint"),
+    ("sand", "Sand"),
+];
+
+/// Colori d'accento proposti; `None` lascia quello del preset.
+const ACCENTS: [(Option<&str>, Color32, &str); 7] = [
+    (None, Color32::from_rgb(0x8a, 0x8a, 0x90), "automatico"),
+    (Some("#ffffff"), Color32::from_rgb(0xff, 0xff, 0xff), "bianco"),
+    (Some("#4f9dff"), Color32::from_rgb(0x4f, 0x9d, 0xff), "blu"),
+    (Some("#f0b429"), Color32::from_rgb(0xf0, 0xb4, 0x29), "ambra"),
+    (Some("#4fd1a5"), Color32::from_rgb(0x4f, 0xd1, 0xa5), "menta"),
+    (Some("#e8714a"), Color32::from_rgb(0xe8, 0x71, 0x4a), "arancio"),
+    (Some("#e26a9a"), Color32::from_rgb(0xe2, 0x6a, 0x9a), "rosa"),
+];
+
+/// Crea (o sistema) la sezione `key` di un oggetto JSON.
+fn section<'a>(root: &'a mut Value, key: &str) -> &'a mut Value {
+    if !root.is_object() {
+        *root = Value::Object(serde_json::Map::new());
+    }
+    let object = root.as_object_mut().expect("config è un oggetto");
+    let entry = object
+        .entry(key.to_owned())
+        .or_insert_with(|| Value::Object(serde_json::Map::new()));
+    if !entry.is_object() {
+        *entry = Value::Object(serde_json::Map::new());
+    }
+    entry
+}
+
+/// Schede del pannello, nell'ordine dato da `widgets` (tutte se manca).
+fn tabs_from(root: &Value) -> Vec<Tab> {
+    let tabs: Vec<Tab> = root
+        .get("widgets")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .filter_map(Tab::from_key)
+                .collect()
+        })
+        .unwrap_or_default();
+    if tabs.is_empty() {
+        Tab::WIDGETS.to_vec()
+    } else {
+        tabs
     }
 }
 
@@ -199,6 +270,8 @@ pub struct Dock {
     open: f32,
     /// Dove sta andando l'animazione.
     target_open: bool,
+    /// 0 = altezza normale, 1 = altezza delle impostazioni.
+    settings_open: f32,
     /// Ultima dimensione chiesta alla finestra.
     size: Vec2,
     left_at: Option<Instant>,
@@ -209,38 +282,30 @@ pub struct Dock {
     radius: u8,
     /// Copertina: indirizzo e texture già caricata.
     art: Option<(String, egui::TextureHandle)>,
+    /// Configurazione così com'è su disco: le impostazioni la modificano.
+    root: Value,
+    /// Per dire al thread del meteo che la città è cambiata.
+    weather_tx: std::sync::mpsc::Sender<WeatherSettings>,
+    /// Testo in modifica nel campo della città.
+    city: String,
+    /// Quando è stato scritto `dock.json` l'ultima volta.
+    saved: Option<Instant>,
 }
 
 impl Dock {
     fn new(cc: &eframe::CreationContext<'_>, config_path: PathBuf) -> Self {
-        let root: Value = std::fs::read_to_string(&config_path)
+        let mut root: Value = std::fs::read_to_string(&config_path)
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or(Value::Null);
+        if !root.is_object() {
+            root = serde_json::json!({});
+        }
         let palette = Palette::from_config(&root);
         let weather = WeatherSettings::from_value(&root);
-
-        // Ordine delle schede da `widgets`, saltando quelle che non esistono qui.
-        let mut tabs: Vec<Tab> = root
-            .get("widgets")
-            .and_then(Value::as_array)
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .filter_map(Tab::from_key)
-                    .collect()
-            })
-            .unwrap_or_default();
-        if tabs.is_empty() {
-            tabs = vec![
-                Tab::Music,
-                Tab::Weather,
-                Tab::Clock,
-                Tab::Clipboard,
-                Tab::Nokk,
-            ];
-        }
+        let city = weather.city.clone();
+        let tabs = tabs_from(&root);
+        let (inbox, weather_tx) = data::spawn(weather);
         let api_ready = !crate::api::ApiConfig::from_value(&root).api_key.is_empty();
         let radius = root
             .get("theme")
@@ -258,11 +323,12 @@ impl Dock {
         Self {
             palette,
             snapshot: Snapshot::default(),
-            inbox: data::spawn(weather),
+            inbox,
             tab: tabs[0],
             tabs,
             open: 0.0,
             target_open: false,
+            settings_open: 0.0,
             size: COMPACT,
             left_at: None,
             config_path,
@@ -270,6 +336,10 @@ impl Dock {
             placed: false,
             radius,
             art: None,
+            root,
+            weather_tx,
+            city,
+            saved: None,
         }
     }
 
@@ -279,15 +349,28 @@ impl Dock {
         self.target_open = open;
         if !open {
             self.left_at = None;
+            // La pillola riassume una scheda vera, non le impostazioni.
+            if self.tab == Tab::Settings {
+                self.tab = self.tabs[0];
+            }
         }
+    }
+
+    /// Dimensione del pannello aperto: le impostazioni hanno una riga in più.
+    fn open_size(&self) -> Vec2 {
+        Vec2::new(
+            EXPANDED.x,
+            EXPANDED.y + SETTINGS_EXTRA * smooth(self.settings_open),
+        )
     }
 
     /// Dimensione della finestra per il punto in cui sta l'animazione.
     fn frame_size(&self) -> Vec2 {
         let t = smooth(self.open);
+        let opened = self.open_size();
         Vec2::new(
-            COMPACT.x + (EXPANDED.x - COMPACT.x) * t,
-            COMPACT.y + (EXPANDED.y - COMPACT.y) * t,
+            COMPACT.x + (opened.x - COMPACT.x) * t,
+            COMPACT.y + (opened.y - COMPACT.y) * t,
         )
     }
 
@@ -304,17 +387,27 @@ impl Dock {
     /// Fa avanzare l'animazione e ridimensiona la finestra solo quando cambia
     /// davvero: un resize a ogni fotogramma sarebbe un lampo.
     fn animate(&mut self, ctx: &egui::Context) {
-        let goal = if self.target_open { 1.0 } else { 0.0 };
-        if self.open != goal {
-            // Passo costante nel tempo, poi la curva morbida la dà `smooth`:
-            // così l'animazione dura sempre gli stessi millisecondi.
-            let dt = ctx.input(|input| input.stable_dt).clamp(0.001, 0.05);
-            let step = dt / OPEN_TIME;
-            if self.open < goal {
-                self.open = (self.open + step).min(goal);
-            } else {
-                self.open = (self.open - step).max(goal);
+        // Passo costante nel tempo, poi la curva morbida la dà `smooth`: così
+        // l'animazione dura sempre gli stessi millisecondi.
+        let dt = ctx.input(|input| input.stable_dt).clamp(0.001, 0.05);
+        let step = dt / OPEN_TIME;
+        let open_goal = if self.target_open { 1.0 } else { 0.0 };
+        let height_goal = if self.tab == Tab::Settings { 1.0 } else { 0.0 };
+        let mut moving = false;
+        for (value, goal) in [
+            (&mut self.open, open_goal),
+            (&mut self.settings_open, height_goal),
+        ] {
+            if *value != goal {
+                *value = if *value < goal {
+                    (*value + step).min(goal)
+                } else {
+                    (*value - step).max(goal)
+                };
+                moving = true;
             }
+        }
+        if moving {
             ctx.request_repaint();
         }
 
@@ -385,6 +478,7 @@ impl Dock {
                 .cloned()
                 .unwrap_or_else(|| "Appunti vuoti".to_owned()),
             Tab::Nokk => "Chiedi a NOKK".to_owned(),
+            Tab::Settings => "Impostazioni del dock".to_owned(),
         }
     }
 
@@ -518,7 +612,9 @@ impl Dock {
         );
         let count = self.tabs.len().max(1) as f32;
         let gap = 6.0;
-        let chip_width = (rail.width() - gap * (count - 1.0)) / count;
+        // L'ingranaggio delle impostazioni sta in fondo al rail, sempre uguale.
+        let gear = 34.0;
+        let chip_width = (rail.width() - gear - gap - gap * (count - 1.0)) / count;
         for (index, tab) in self.tabs.clone().iter().enumerate() {
             let chip = Rect::from_min_size(
                 egui::pos2(rail.left() + index as f32 * (chip_width + gap), rail.top()),
@@ -563,6 +659,44 @@ impl Dock {
             }
         }
 
+        let gear_rect = Rect::from_min_size(
+            egui::pos2(rail.right() - gear, rail.top()),
+            Vec2::new(gear, rail.height()),
+        );
+        let gear_response = ui.interact(
+            gear_rect,
+            ui.scope_id().with(("tab", "settings")),
+            egui::Sense::click(),
+        );
+        let selected = self.tab == Tab::Settings;
+        let hover = ui.ctx().animate_bool_with_time(
+            ui.scope_id().with(("tab-hover", "settings")),
+            gear_response.hovered() && !selected,
+            0.12,
+        );
+        let background = if selected {
+            palette.accent
+        } else {
+            prune(palette.soft, palette.hover(), hover)
+        };
+        let foreground = if selected {
+            palette.on_accent
+        } else {
+            palette.muted
+        };
+        painter.rect_filled(gear_rect, CornerRadius::same(10), background);
+        draw_icon(
+            painter,
+            gear_rect.center(),
+            14.0,
+            "gear",
+            foreground,
+            background,
+        );
+        if gear_response.clicked() {
+            self.tab = Tab::Settings;
+        }
+
         // Contenuto della scheda scelta.
         let body = Rect::from_min_max(
             egui::pos2(rect.left() + 18.0, rail.bottom() + 12.0),
@@ -579,6 +713,7 @@ impl Dock {
             Tab::Clock => self.page_clock(&mut area),
             Tab::Clipboard => self.page_clipboard(&mut area),
             Tab::Nokk => self.page_nokk(&mut area, ctx),
+            Tab::Settings => self.page_settings(&mut area, ctx),
         }
     }
 
@@ -876,6 +1011,191 @@ impl Dock {
         );
     }
 
+    // ------------------------------------------------------- impostazioni
+
+    /// Preset scelto in `theme.preset`.
+    fn preset(&self) -> String {
+        self.root
+            .get("theme")
+            .and_then(|theme| theme.get("preset"))
+            .and_then(Value::as_str)
+            .unwrap_or("nokk")
+            .to_owned()
+    }
+
+    /// Colore forzato in `theme.accent`, se c'è.
+    fn accent_setting(&self) -> Option<String> {
+        self.root
+            .get("theme")
+            .and_then(|theme| theme.get("accent"))
+            .and_then(Value::as_str)
+            .map(|value| value.trim().to_lowercase())
+    }
+
+    /// Rilegge i colori e il raggio dopo una modifica del tema.
+    fn apply_palette(&mut self, ctx: &egui::Context) {
+        self.palette = Palette::from_config(&self.root);
+        self.radius = self
+            .root
+            .get("theme")
+            .and_then(|theme| theme.get("radius"))
+            .and_then(Value::as_u64)
+            .map(|value| value.clamp(8, 34) as u8)
+            .unwrap_or(PANEL_RADIUS);
+        let text = self.palette.text;
+        ctx.all_styles_mut(|style| style.visuals.override_text_color = Some(text));
+    }
+
+    /// Scrive `dock.json` com'è adesso nel pannello.
+    fn save(&mut self) {
+        if let Some(parent) = self.config_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(mut text) = serde_json::to_string_pretty(&self.root) {
+            text.push('\n');
+            if std::fs::write(&self.config_path, text).is_ok() {
+                self.saved = Some(Instant::now());
+            }
+        }
+    }
+
+    /// Cambia una chiave di `theme`; `None` la toglie (torna al preset).
+    fn set_theme(&mut self, ctx: &egui::Context, key: &str, value: Option<String>) {
+        let theme = section(&mut self.root, "theme");
+        match value {
+            Some(value) => theme[key] = Value::String(value),
+            None => {
+                if let Value::Object(map) = theme {
+                    map.remove(key);
+                }
+            }
+        }
+        self.apply_palette(ctx);
+        self.save();
+    }
+
+    /// Accende o spegne una scheda, riscrivendo `widgets`.
+    fn set_widget(&mut self, tab: Tab, on: bool) {
+        let mut keys: Vec<String> = tabs_from(&self.root)
+            .iter()
+            .map(|tab| tab.key().to_owned())
+            .collect();
+        if on {
+            if !keys.iter().any(|key| key == tab.key()) {
+                keys.push(tab.key().to_owned());
+            }
+        } else if keys.len() > 1 {
+            keys.retain(|key| key != tab.key());
+        }
+        self.root["widgets"] = serde_json::json!(keys);
+        self.tabs = tabs_from(&self.root);
+        // Se si spegne la scheda che si sta guardando si passa alla prima;
+        // dalle impostazioni invece si resta lì.
+        if self.tab != Tab::Settings && !self.tabs.contains(&self.tab) {
+            self.tab = self.tabs[0];
+        }
+        self.save();
+    }
+
+    /// Città del meteo: si riscrive in config e il thread riparte da lì.
+    fn apply_city(&mut self) {
+        let city = self.city.trim().to_owned();
+        self.city = city.clone();
+        let weather = section(&mut self.root, "weather");
+        weather["city"] = Value::String(city);
+        // Latitudine e longitudine vecchie non valgono più: si rigenerano.
+        weather["latitude"] = Value::Null;
+        weather["longitude"] = Value::Null;
+        self.save();
+        let _ = self.weather_tx.send(WeatherSettings::from_value(&self.root));
+    }
+
+    fn page_settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let palette = self.palette.clone();
+        ui.spacing_mut().item_spacing = Vec2::new(6.0, 8.0);
+        egui::ScrollArea::vertical()
+            .id_salt("impostazioni")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.label(RichText::new("Tema").size(10.5).color(palette.muted));
+                let preset = self.preset();
+                ui.horizontal(|ui| {
+                    for (key, label) in THEMES {
+                        if chip(ui, label, preset == key, &palette) {
+                            self.set_theme(ctx, "preset", Some(key.to_owned()));
+                            // L'accento scelto a mano non vale più.
+                            if self.accent_setting().is_some() {
+                                self.set_theme(ctx, "accent", None);
+                            }
+                        }
+                    }
+                });
+
+                ui.label(RichText::new("Accento").size(10.5).color(palette.muted));
+                let accent = self.accent_setting();
+                ui.horizontal(|ui| {
+                    for (value, color, name) in ACCENTS {
+                        let active = match value {
+                            None => accent.is_none(),
+                            Some(hex) => accent.as_deref() == Some(hex),
+                        };
+                                        if swatch(ui, color, active, &palette)
+                            .on_hover_text(name)
+                            .clicked()
+                        {
+                            self.set_theme(ctx, "accent", value.map(str::to_owned));
+                        }
+                    }
+                });
+
+                ui.label(
+                    RichText::new(format!("Angoli · {}", self.radius))
+                        .size(10.5)
+                        .color(palette.muted),
+                );
+                let mut radius = self.radius;
+                let slider = ui.add(egui::Slider::new(&mut radius, 8..=34).show_value(false));
+                if slider.changed() {
+                    self.radius = radius;
+                    section(&mut self.root, "theme")["radius"] = serde_json::json!(radius);
+                }
+                if slider.drag_stopped() || (slider.changed() && !slider.dragged()) {
+                    self.save();
+                }
+
+                ui.label(RichText::new("Schede").size(10.5).color(palette.muted));
+                ui.horizontal(|ui| {
+                    for tab in Tab::WIDGETS {
+                        let on = self.tabs.contains(&tab);
+                        if chip(ui, tab.label(), on, &palette) {
+                            self.set_widget(tab, !on);
+                        }
+                    }
+                });
+
+                ui.label(RichText::new("Città del meteo").size(10.5).color(palette.muted));
+                ui.horizontal(|ui| {
+                    let field = ui.add_sized(
+                        [150.0, 24.0],
+                        egui::TextEdit::singleline(&mut self.city).hint_text("Roma"),
+                    );
+                    let enter = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+                    if chip(ui, "Applica", false, &palette) || enter {
+                        self.apply_city();
+                    }
+                });
+
+                let status = match self.saved {
+                    Some(at) if at.elapsed() < Duration::from_secs(2) => {
+                        "Salvato in dock.json".to_owned()
+                    }
+                    _ => format!("config: {}", self.config_path.display()),
+                };
+                ui.add_space(2.0);
+                ui.label(RichText::new(status).size(9.5).color(palette.muted));
+            });
+    }
+
     /// Sfondo animato e, sopra, la pillola e il pannello che si scambiano:
     /// la pillola si spegne mentre il pannello prende il suo posto.
     fn draw(&mut self, ui: &mut egui::Ui, panel: Rect) {
@@ -902,7 +1222,8 @@ impl Dock {
             self.draw_compact(&mut layer, rect);
         }
         if sheet > 0.01 {
-            let rect = Rect::from_min_size(egui::pos2(center - EXPANDED.x * 0.5, top), EXPANDED);
+            let opened = self.open_size();
+            let rect = Rect::from_min_size(egui::pos2(center - opened.x * 0.5, top), opened);
             let mut layer = ui.new_child(egui::UiBuilder::new().max_rect(rect));
             layer.set_clip_rect(panel);
             layer.set_opacity(sheet);
@@ -1037,6 +1358,51 @@ fn control(ui: &mut egui::Ui, icon: &str, primary: bool, palette: &Palette) -> b
         .clicked()
 }
 
+/// Chip tonda di una scelta: `true` se è stata premuta.
+fn chip(ui: &mut egui::Ui, label: &str, active: bool, palette: &Palette) -> bool {
+    let font = FontId::proportional(11.5);
+    let width = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), palette.text)
+        .size()
+        .x
+        + 20.0;
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 24.0), egui::Sense::click());
+    let hover = ui.ctx().animate_bool_with_time(
+        response.id.with("hover"),
+        response.hovered() && !active,
+        0.12,
+    );
+    let background = if active {
+        palette.accent
+    } else {
+        prune(palette.soft, palette.hover(), hover)
+    };
+    let foreground = if active {
+        palette.on_accent
+    } else {
+        palette.muted
+    };
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(8), background);
+    ui.painter()
+        .text(rect.center(), Align2::CENTER_CENTER, label, font, foreground);
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+}
+
+/// Pallino di colore per l'accento.
+fn swatch(ui: &mut egui::Ui, color: Color32, active: bool, palette: &Palette) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(22.0), egui::Sense::click());
+    let painter = ui.painter();
+    if active {
+        painter.circle_stroke(rect.center(), 10.5, Stroke::new(1.6, palette.text));
+    }
+    painter.circle_filled(rect.center(), 7.5, color);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 /// Accorcia un testo con «…» finché non entra nella larghezza data.
 fn fit_text(painter: &egui::Painter, text: &str, font: &FontId, max_width: f32) -> String {
     let measure = |value: &str| {
@@ -1147,6 +1513,17 @@ fn draw_icon(
             painter.circle_stroke(center, r * 0.85, stroke);
             painter.line_segment([center, center + Vec2::new(0.0, -r * 0.5)], stroke);
             painter.line_segment([center, center + Vec2::new(r * 0.38, 0.0)], stroke);
+        }
+        "gear" => {
+            painter.circle_stroke(center, r * 0.42, stroke);
+            for step in 0..8 {
+                let angle = std::f32::consts::TAU * step as f32 / 8.0;
+                let direction = Vec2::new(angle.cos(), angle.sin());
+                painter.line_segment(
+                    [center + direction * r * 0.62, center + direction * r * 0.95],
+                    stroke,
+                );
+            }
         }
         "clipboard" => {
             let body = Rect::from_center_size(center, Vec2::new(r * 1.35, r * 1.7));

@@ -7,7 +7,7 @@
 
 use std::path::Path;
 use std::process::Command;
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -671,9 +671,13 @@ pub fn load_artwork(url: &str) -> Option<Arc<Artwork>> {
 ///
 /// Il primo snapshot arriva subito (ora e batteria), il meteo appena la rete
 /// risponde.
-pub fn spawn(settings: WeatherSettings) -> Receiver<Snapshot> {
+pub fn spawn(settings: WeatherSettings) -> (Receiver<Snapshot>, Sender<WeatherSettings>) {
     let (tx, rx) = mpsc::channel();
+    // Il pannello delle impostazioni può cambiare città: il thread la riceve
+    // qui e ricomincia dal geocodice.
+    let (weather_tx, weather_rx) = mpsc::channel();
     std::thread::spawn(move || {
+        let mut settings = settings;
         let mut snapshot = Snapshot::default();
         let mut clipboard: Vec<String> = Vec::new();
         let mut resolved: Option<(f64, f64, String)> = None;
@@ -684,6 +688,11 @@ pub fn spawn(settings: WeatherSettings) -> Receiver<Snapshot> {
         let mut art_key = String::new();
         let mut art: Option<Arc<Artwork>> = None;
         loop {
+            while let Ok(updated) = weather_rx.try_recv() {
+                settings = updated;
+                resolved = None;
+                next_weather = Instant::now();
+            }
             let now = Local::now();
             snapshot.time = format_time(now.hour(), now.minute());
             snapshot.date = format_date(now.weekday().num_days_from_monday(), now.day(), now.month());
@@ -721,7 +730,7 @@ pub fn spawn(settings: WeatherSettings) -> Receiver<Snapshot> {
             std::thread::sleep(Duration::from_millis(500));
         }
     });
-    rx
+    (rx, weather_tx)
 }
 
 #[cfg(test)]
