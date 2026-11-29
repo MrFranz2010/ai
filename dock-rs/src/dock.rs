@@ -378,6 +378,8 @@ pub struct Dock {
     placed: bool,
     /// Quando la finestra è stata ridimensionata l'ultima volta.
     last_size: Instant,
+    /// Ultima stampa delle misure di diagnostica (`NOKK_DOCK_DEBUG=1`).
+    debug_at: Instant,
     /// Raggio degli angoli da `theme.radius`.
     radius: u8,
     /// Copertina: indirizzo e texture già caricata.
@@ -438,6 +440,7 @@ impl Dock {
             api_ready,
             placed: false,
             last_size: Instant::now(),
+            debug_at: Instant::now(),
             radius,
             art: None,
             layout,
@@ -528,10 +531,18 @@ impl Dock {
         // In forma notch il disegno tocca il bordo superiore dello schermo:
         // nessun margine in alto, il resto del margine resta.
         let top_gap = if self.layout.notch { 0.0 } else { margin };
-        let size = Vec2::new(
+        let wanted = Vec2::new(
             (frame.x - margin * 2.0).max(40.0),
             (frame.y - top_gap - margin).max(20.0),
         );
+        // Mai più grande di quello che la finestra offre davvero: se il sistema
+        // non le ha ancora dato la misura chiesta, meglio un disegno un filo più
+        // piccolo che una barra tagliata dal bordo della finestra.
+        let room = Vec2::new(
+            (viewport.width() - margin * 2.0).max(40.0),
+            (viewport.height() - top_gap - margin).max(20.0),
+        );
+        let size = wanted.min(room);
         let x = match self.layout.anchor {
             Anchor::Left => viewport.left() + margin,
             Anchor::Right => viewport.right() - margin - size.x,
@@ -594,6 +605,38 @@ impl Dock {
                 ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(x, 0.0)));
             }
         }
+    }
+
+    /// Con `NOKK_DOCK_DEBUG=1` scrive una volta al secondo che misura ha chiesto
+    /// alla finestra, che misura ha davvero e quanto è grande lo schermo: è il
+    /// modo più veloce per capire chi non sta rispettando cosa.
+    fn debug_sizes(&mut self, ctx: &egui::Context) {
+        if std::env::var_os("NOKK_DOCK_DEBUG").is_none()
+            || self.debug_at.elapsed() < Duration::from_millis(1000)
+        {
+            return;
+        }
+        self.debug_at = Instant::now();
+        let show = |size: Option<Vec2>| match size {
+            Some(size) => format!("{:.0}x{:.0}", size.x, size.y),
+            None => "?".to_owned(),
+        };
+        let (actual, monitor) = ctx.input(|input| {
+            let viewport = input.viewport();
+            (
+                viewport.inner_rect.map(|rect| rect.size()),
+                viewport.monitor_size,
+            )
+        });
+        eprintln!(
+            "dock: chiesto {:.0}x{:.0}, reale {}, schermo {}, forma {}, margine {:.0}",
+            self.size.x,
+            self.size.y,
+            show(actual),
+            show(monitor),
+            if self.layout.notch { "notch" } else { "pillola" },
+            self.layout.margin,
+        );
     }
 
     fn drain(&mut self) {
@@ -1482,17 +1525,25 @@ impl Dock {
         let sheet = smooth(((self.open - 0.35) / 0.65).clamp(0.0, 1.0));
         let center = panel.center().x;
         let top = panel.top();
+        // Il contenuto si dispone dentro quello che si vede davvero (il pannello
+        // ritagliato sulla finestra), non nella misura teorica: così non esce mai.
         if pill > 0.01 {
-            let compact = self.layout.compact;
-            let rect = Rect::from_min_size(egui::pos2(center - compact.x * 0.5, top), compact);
+            let width = self.layout.compact.x.min(panel.width());
+            let rect = Rect::from_min_size(
+                egui::pos2(center - width * 0.5, top),
+                Vec2::new(width, panel.height()),
+            );
             let mut layer = ui.new_child(egui::UiBuilder::new().max_rect(rect));
             layer.set_clip_rect(panel);
             layer.set_opacity(pill);
             self.draw_compact(&mut layer, rect);
         }
         if sheet > 0.01 {
-            let opened = self.open_size();
-            let rect = Rect::from_min_size(egui::pos2(center - opened.x * 0.5, top), opened);
+            let width = self.open_size().x.min(panel.width());
+            let rect = Rect::from_min_size(
+                egui::pos2(center - width * 0.5, top),
+                Vec2::new(width, panel.height()),
+            );
             let mut layer = ui.new_child(egui::UiBuilder::new().max_rect(rect));
             layer.set_clip_rect(panel);
             layer.set_opacity(sheet);
@@ -1511,6 +1562,7 @@ impl eframe::App for Dock {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.drain();
+        self.debug_sizes(&ctx);
         self.sync_art(&ctx);
         // Al primo fotogramma si dà alla finestra la misura e il posto giusti.
         // Finché il sistema non dice su che schermo siamo si riprova, altrimenti
