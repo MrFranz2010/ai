@@ -95,6 +95,75 @@ né nella chat:
 In locale esporta le variabili prima di avviare `python linux_start.py`. Senza
 `GITHUB_TOKEN` restano disponibili solo la lettura del codice e l'elenco dei file.
 
+## Hub
+
+La pagina <http://127.0.0.1:8000/hub> è la modalità chiosco: push-to-talk,
+widget (orologio, meteo, promemoria, attività, in riproduzione), rotazione dello
+schermo e flusso audio condiviso. Si apre a schermo intero dal pulsante in alto
+a destra; le impostazioni restano sul dispositivo, il flusso audio anche in
+`hub.json` per condividerlo tra dispositivi.
+
+### Occhio di dio: immagini, aerei, webcam
+
+Il pulsante col globo apre il pannello «Occhio di dio», che sa mostrare:
+
+- **Immagini** da Wikimedia Commons (nessuna chiave).
+- **Aerei in volo** entro 60 km da una città, dal feed pubblico adsb.fi con
+  riserva adsb.lol e poi OpenSky (nessuna chiave).
+- **Webcam**: mappa live Windy incorporata e link alle webcam. Per l'elenco
+  delle singole cam imposta `WINDY_WEBCAMS_KEY` (chiave gratuita Windy) sul
+  server.
+
+Le stesse viste sono disponibili all'assistente con lo strumento `world_view`
+(`action`: `images`, `planes`, `webcams`) e alla rotta `POST /api/world` con il
+corpo `{"action": "planes", "city": "Milano"}`. Gli aerei arrivano con
+nominativo, quota in piedi, velocità e distanza; le immagini con miniatura e
+collegamento alla pagina del file.
+
+### God's Eye View
+
+[God's Eye View](https://github.com/bilawalsidhu/gods-eye-view) è il globo 3D
+open source con aerei, navi, satelliti e telecamere pubbliche. NOKK non lo
+reimplementa: se lo trova in esecuzione gli passa le richieste via MCP e mostra
+il globo dentro il hub.
+
+1. Avvia il globo sulla stessa macchina di NOKK (serve Node 24.14 o 26):
+
+   ```bash
+   git clone https://github.com/bilawalsidhu/gods-eye-view
+   cd gods-eye-view
+   npm ci
+   npm run build:panel
+   npm run dev
+   ```
+
+   Resta in ascolto su `http://localhost:4173`.
+2. Avvia NOKK. Se il globo gira su un altro indirizzo o una porta diversa,
+   esporta `GODS_EYE_URL` (predefinito `http://localhost:4173`) prima di
+   avviare il server.
+3. Per vedere il globo **incorporato** nel pannello serve il consenso dell'app:
+   imposta nel suo `.env` l'origine da cui apri il hub, per esempio
+   `GEV_EMBED_FRAME_ANCESTORS=http://127.0.0.1:8000`, e riavvia `npm run dev`.
+   Senza questa variabile God's Eye View rifiuta di essere incorniciato e resta
+   il solo link «Apri in God's Eye View».
+
+Nel pannello, le voci con «(God's Eye View)» chiedono al globo aerei, telecamere
+pubbliche, satelliti, situazione, traffico militare o terremoti; la scheda
+mostra il riepilogo, il globo sulla vista esatta e il link che la riapre
+nell'app completa. L'assistente usa lo stesso ponte con lo strumento `godseye`
+(`action`: `planes`, `cameras`, `satellites`, `globe`, `situation`, `military`,
+`earthquakes`) e la rotta `POST /api/godseye` con
+`{"action": "cameras", "city": "Roma"}`. `GET /api/godseye` dice se il globo
+risponde, a quale indirizzo e quanti strumenti espone.
+
+Limiti da conoscere: la rotta MCP di God's Eye View accetta solo richieste
+locali e rifiuta quelle passate da un proxy, quindi il ponte e il globo
+incorporato funzionano quando NOKK gira sulla stessa macchina del globo; su
+un'istanza hosted il globo non è raggiungibile e restano le viste senza chiave
+(immagini, aerei ADS-B, mappa webcam). Se il globo non è avviato, le voci
+«God's Eye View» rispondono con l'istruzione per avviarlo invece di fallire in
+silenzio.
+
 ## Note sulla cronologia chat
 
 Sono supportate fino a 100 chat, con fino a 500 messaggi testuali per chat. Gli
