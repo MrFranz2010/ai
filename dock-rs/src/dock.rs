@@ -106,6 +106,11 @@ fn hex(value: &str, fallback: Color32) -> Color32 {
     }
 }
 
+/// Quanto un colore è chiaro, da 0 (nero) a 1 (bianco).
+fn luminance(color: Color32) -> f32 {
+    (0.2126 * color.r() as f32 + 0.7152 * color.g() as f32 + 0.0722 * color.b() as f32) / 255.0
+}
+
 /// Curva morbida in entrata e in uscita: 0..1 verso 0..1.
 fn smooth(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
@@ -150,8 +155,22 @@ impl Palette {
         let border = hex(&read("border", base.2), hex(base.2, Color32::BLACK));
         let text = hex(&read("text", base.3), hex(base.3, Color32::WHITE));
         let muted = hex(&read("muted", base.4), hex(base.4, Color32::GRAY));
-        let accent = hex(&read("accent", base.5), hex(base.5, Color32::WHITE));
+        let mut accent = hex(&read("accent", base.5), hex(base.5, Color32::WHITE));
         let light = base.6;
+        // Un accento quasi dello stesso colore del pannello (per esempio nero
+        // su nero) farebbe sparire la scheda scelta e il pulsante play: viene
+        // schiarito verso il colore del testo.
+        if (luminance(accent) - luminance(panel)).abs() < 0.22 {
+            accent = prune(accent, text, 0.7);
+        }
+        // Testo dell'accento: quello, fra testo e sfondo, che si legge meglio.
+        let on_accent = if (luminance(accent) - luminance(background)).abs()
+            >= (luminance(accent) - luminance(text)).abs()
+        {
+            background
+        } else {
+            text
+        };
         Self {
             panel,
             soft: prune(panel, text, if light { 0.05 } else { 0.06 }),
@@ -159,7 +178,7 @@ impl Palette {
             text,
             muted,
             accent,
-            on_accent: if light { panel } else { background },
+            on_accent,
         }
     }
 
@@ -1199,5 +1218,25 @@ fn draw_icon(
         _ => {
             painter.circle_filled(center, r * 0.5, color);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn the_default_accent_is_white_with_dark_text() {
+        let palette = Palette::from_config(&json!({}));
+        assert!(luminance(palette.accent) > 0.9);
+        assert!(luminance(palette.on_accent) < 0.3);
+    }
+
+    #[test]
+    fn a_dark_accent_is_lifted_and_keeps_readable_text() {
+        let palette = Palette::from_config(&json!({ "theme": { "accent": "#0a0a0a" } }));
+        assert!((luminance(palette.accent) - luminance(palette.panel)).abs() > 0.2);
+        assert!((luminance(palette.accent) - luminance(palette.on_accent)).abs() > 0.3);
     }
 }

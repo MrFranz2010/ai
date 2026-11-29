@@ -168,6 +168,11 @@ configurazione del dock.
 | `theme.preset` | `nokk` | `nokk` (nero), `midnight`, `graphite`, `mint`, `sand` (chiaro) |
 | `theme.radius` | `23` | raggio degli angoli della barra e del pannello (8–34) |
 | `theme.background` / `panel` / `border` / `text` / `muted` / `accent` | dal preset | colori `#rrggbb` che sovrascrivono il preset |
+
+L'accento viene corretto da solo se non si legge: se è quasi dello stesso
+colore del pannello (per esempio nero su pannello nero) viene schiarito verso il
+colore del testo, e il testo sopra l'accento (la scheda scelta, il pulsante
+play) prende il colore — fra testo e sfondo — che contrasta di più.
 | `widgets` | schede tutte | quali schede mostrare e in che ordine (`music`, `weather`, `clock`, `clipboard`, `nokk`) |
 
 Se il file manca o è corrotto si usano i default e la finestra mostra «Chiave API
