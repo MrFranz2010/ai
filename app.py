@@ -126,6 +126,7 @@ MAX_WAKE_PHRASE_LENGTH = 40
 MAX_TRANSCRIBE_MODEL_LENGTH = 120
 MAX_HUB_STREAM_URL_LENGTH = 500
 MAX_HUB_STREAM_NAME_LENGTH = 60
+MAX_GODS_EYE_URL_LENGTH = 300
 WAKE_WINDOW_MIN = 2
 WAKE_WINDOW_MAX = 15
 WAKE_WINDOW_DEFAULT = 5
@@ -3094,8 +3095,27 @@ def validate_hub_stream_name(value):
     return name
 
 
+def validate_gods_eye_url(value):
+    """Address of the God's Eye View app, shared by the bridge and the frame."""
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ValueError("Indirizzo di God's Eye View non valido.")
+    raw = value.strip().rstrip("/")
+    if not raw:
+        return ""
+    if len(raw) > MAX_GODS_EYE_URL_LENGTH:
+        raise ValueError("L'indirizzo di God's Eye View e troppo lungo.")
+    parts = urlsplit(raw)
+    if parts.scheme not in {"http", "https"} or not parts.netloc:
+        raise ValueError(
+            "L'indirizzo di God's Eye View deve iniziare con http:// o https://."
+        )
+    return raw
+
+
 def default_hub_settings():
-    return {"stream_url": "", "stream_name": ""}
+    return {"stream_url": "", "stream_name": "", "gods_eye_url": ""}
 
 
 def validate_hub_settings(data):
@@ -3104,6 +3124,7 @@ def validate_hub_settings(data):
     return {
         "stream_url": validate_hub_stream_url(data.get("stream_url")),
         "stream_name": validate_hub_stream_name(data.get("stream_name")),
+        "gods_eye_url": validate_gods_eye_url(data.get("gods_eye_url")),
     }
 
 
@@ -6029,13 +6050,7 @@ def world_view(arguments):
 # machine and serves its tools over MCP at /mcp. NOKK asks it from the server,
 # so the browser needs no MCP client and the local transport stays local.
 
-GODS_EYE_URL = os.environ.get("GODS_EYE_URL", "http://localhost:4173").rstrip("/")
-GODS_EYE_FRAME_ORIGIN = (
-    f"{urlsplit(GODS_EYE_URL).scheme}://{urlsplit(GODS_EYE_URL).netloc}"
-    if urlsplit(GODS_EYE_URL).netloc
-    else GODS_EYE_URL
-)
-GODS_EYE_EMBED_URL = f"{GODS_EYE_URL}/?embed=1"
+GODS_EYE_DEFAULT_URL = os.environ.get("GODS_EYE_URL", "http://localhost:4173").rstrip("/")
 GODS_EYE_TIMEOUT = 30
 GODS_EYE_ACTIONS = {
     "planes": "aircraft_in_area",
@@ -6064,10 +6079,32 @@ godseye_cache = {"at": 0.0, "tools": None}
 godseye_cache_lock = threading.Lock()
 
 
+def gods_eye_url():
+    """Where God's Eye View runs: the hub setting wins over the env default.
+
+    One address serves both sides, the server bridge and the iframe, so a phone
+    on the same network can use the hub too (set the machine's LAN address).
+    """
+    with hub_lock:
+        configured = hub_settings.get("gods_eye_url") or ""
+    return configured or GODS_EYE_DEFAULT_URL
+
+
+def gods_eye_frame_origin():
+    parts = urlsplit(gods_eye_url())
+    if parts.netloc:
+        return f"{parts.scheme}://{parts.netloc}"
+    return gods_eye_url()
+
+
+def gods_eye_embed_url():
+    return f"{gods_eye_url()}/?embed=1"
+
+
 def _godseye_rpc(method, params, timeout=GODS_EYE_TIMEOUT):
     payload = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
     request = Request(
-        f"{GODS_EYE_URL}/mcp",
+        f"{gods_eye_url()}/mcp",
         data=json.dumps(payload).encode("utf-8"),
         headers={"Content-Type": "application/json", "Accept": "application/json"},
         method="POST",
@@ -6084,7 +6121,7 @@ def _godseye_rpc(method, params, timeout=GODS_EYE_TIMEOUT):
     except (URLError, OSError, TimeoutError):
         raise RuntimeError(
             "God's Eye View non risponde: avvialo con npm run dev su "
-            f"{GODS_EYE_URL} e riprova."
+            f"{gods_eye_url()} e riprova."
         ) from None
     try:
         answer = json.loads(body)
@@ -6119,16 +6156,22 @@ def godseye_tools(refresh=False):
 
 
 def godseye_status():
+    with hub_lock:
+        address = hub_settings.get("gods_eye_url") or ""
+    url = gods_eye_url()
+    embed = gods_eye_embed_url()
     try:
         tools = godseye_tools()
     except RuntimeError as error:
         return {
-            "configured": True, "url": GODS_EYE_URL, "reachable": False,
-            "embed": GODS_EYE_EMBED_URL, "tools": 0, "error": str(error),
+            "configured": True, "url": url, "address": address,
+            "default_url": GODS_EYE_DEFAULT_URL, "reachable": False,
+            "embed": embed, "tools": 0, "error": str(error),
         }
     return {
-        "configured": True, "url": GODS_EYE_URL, "reachable": True,
-        "embed": GODS_EYE_EMBED_URL, "tools": len(tools), "error": "",
+        "configured": True, "url": url, "address": address,
+        "default_url": GODS_EYE_DEFAULT_URL, "reachable": True,
+        "embed": embed, "tools": len(tools), "error": "",
     }
 
 
@@ -6198,12 +6241,12 @@ def godseye_request(arguments):
         "tool": tool,
         "place": place,
         "title": GODS_EYE_TITLES.get(tool, "God's Eye View"),
-        "subtitle": summary or f"Vista pronta su {GODS_EYE_URL}",
+        "subtitle": summary or f"Vista pronta su {gods_eye_url()}",
         "url": outcome["url"],
     }
     globe = outcome["data"].get("view")
     view["globe"] = {
-        "embed": GODS_EYE_EMBED_URL,
+        "embed": gods_eye_embed_url(),
         "view": globe if isinstance(globe, dict) else {},
     }
     reply = summary or (
@@ -7489,7 +7532,7 @@ class AppHandler(BaseHTTPRequestHandler):
             "default-src 'self'; style-src 'self'; script-src 'self'; "
             "connect-src 'self'; media-src 'self' https: http: blob:; "
             "img-src 'self' data: https:; "
-            f"frame-src https://embed.windy.com {GODS_EYE_FRAME_ORIGIN}; "
+            f"frame-src https://embed.windy.com {gods_eye_frame_origin()}; "
             "base-uri 'none'; frame-ancestors 'none'",
         )
         self.end_headers()
@@ -7745,6 +7788,7 @@ class AppHandler(BaseHTTPRequestHandler):
         payload = {
             "stream_url": data.get("stream_url", current["stream_url"]),
             "stream_name": data.get("stream_name", current["stream_name"]),
+            "gods_eye_url": data.get("gods_eye_url", current.get("gods_eye_url", "")),
         }
         try:
             clean = validate_hub_settings(payload)
@@ -7765,6 +7809,8 @@ class AppHandler(BaseHTTPRequestHandler):
                 return
             hub_settings.clear()
             hub_settings.update(clean)
+        with godseye_cache_lock:
+            godseye_cache.update({"at": 0.0, "tools": None})
         self._send_json(200, {"ok": True, **clean})
 
     def _save_telegram(self, data):
