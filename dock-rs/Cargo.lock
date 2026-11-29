@@ -373,6 +373,7 @@ dependencies = [
  "chrono",
  "eframe",
  "image",
+ "raw-window-handle",
  "serde_json",
  "ureq",
 ]

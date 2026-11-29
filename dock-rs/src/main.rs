@@ -11,6 +11,7 @@ mod ask;
 mod capture;
 mod data;
 mod dock;
+mod native;
 
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().skip(1).collect();

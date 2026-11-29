@@ -73,9 +73,17 @@ batteria e l'ora.
 - Quando il puntatore entra nella pillola la finestra si **espande** a 560×306 e
   mostra il pannello: intestazione con la scheda attiva, riga di chip per
   cambiare scheda, contenuto.
+- L'apertura e la chiusura sono **animate**: la finestra cresce (o si ritira)
+  in 220 ms con una curva morbida in entrata e in uscita, mentre il contenuto
+  della pillola si spegne e quello del pannello compare in dissolvenza. Anche
+  il passaggio del mouse su chip e pulsanti si accende in 120 ms.
 - Quando il puntatore esce la finestra si **richiude** dopo 450 ms, così il
   pannello non sparisce mentre lo si attraversa.
 - La finestra si sposta da sola tenendosi agganciata in alto al centro.
+- Attorno alla pillola resta un margine trasparente di 6 px: serve agli angoli
+  arrotondati. Su Windows 11 quel margine lasciava vedere il bordo chiaro che
+  il sistema disegna attorno a ogni finestra, come una seconda cornice attorno
+  al notch; all'avvio il dock lo spegne (`DWMWA_BORDER_COLOR`, `src/native.rs`).
 
 Schede (l'ordine segue `widgets` in `dock.json`):
 

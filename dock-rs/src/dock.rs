@@ -19,8 +19,13 @@ use crate::data::{self, Snapshot, WeatherSettings};
 const COMPACT: Vec2 = Vec2::new(376.0, 46.0);
 const EXPANDED: Vec2 = Vec2::new(560.0, 306.0);
 const PANEL_RADIUS: u8 = 23;
+/// Margine trasparente attorno alla pillola: serve agli angoli arrotondati,
+/// così il bordo della finestra non taglia il disegno.
+const MARGIN: f32 = 6.0;
 /// Quanto si aspetta prima di richiudersi quando il mouse esce.
 const COLLAPSE_AFTER: Duration = Duration::from_millis(450);
+/// Durata dell'apertura e della chiusura.
+const OPEN_TIME: f32 = 0.22;
 
 // ---------------------------------------------------------------- schede
 
@@ -101,6 +106,12 @@ fn hex(value: &str, fallback: Color32) -> Color32 {
     }
 }
 
+/// Curva morbida in entrata e in uscita: 0..1 verso 0..1.
+fn smooth(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 fn prune(color: Color32, toward: Color32, amount: f32) -> Color32 {
     let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * amount).round() as u8;
     Color32::from_rgb(
@@ -165,7 +176,12 @@ pub struct Dock {
     inbox: std::sync::mpsc::Receiver<Snapshot>,
     tab: Tab,
     tabs: Vec<Tab>,
-    expanded: bool,
+    /// 0 = pillola, 1 = pannello aperto: è il valore che si anima.
+    open: f32,
+    /// Dove sta andando l'animazione.
+    target_open: bool,
+    /// Ultima dimensione chiesta alla finestra.
+    size: Vec2,
     left_at: Option<Instant>,
     config_path: PathBuf,
     api_ready: bool,
@@ -226,7 +242,9 @@ impl Dock {
             inbox: data::spawn(weather),
             tab: tabs[0],
             tabs,
-            expanded: false,
+            open: 0.0,
+            target_open: false,
+            size: COMPACT,
             left_at: None,
             config_path,
             api_ready,
@@ -236,17 +254,60 @@ impl Dock {
         }
     }
 
-    fn resize(&mut self, ctx: &egui::Context, expanded: bool) {
-        if self.expanded == expanded {
-            return;
+    /// Cambia la destinazione dell'animazione: la finestra ci arriva da sola,
+    /// un fotogramma alla volta, senza scatti.
+    fn set_target(&mut self, open: bool) {
+        self.target_open = open;
+        if !open {
+            self.left_at = None;
         }
-        self.expanded = expanded;
-        let size = if expanded { EXPANDED } else { COMPACT };
-        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
-        // La pillola resta agganciata al centro del bordo superiore.
-        if let Some(monitor) = ctx.input(|input| input.viewport().monitor_size) {
-            let x = ((monitor.x - size.x) * 0.5).max(0.0);
-            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(x, 0.0)));
+    }
+
+    /// Dimensione della finestra per il punto in cui sta l'animazione.
+    fn frame_size(&self) -> Vec2 {
+        let t = smooth(self.open);
+        Vec2::new(
+            COMPACT.x + (EXPANDED.x - COMPACT.x) * t,
+            COMPACT.y + (EXPANDED.y - COMPACT.y) * t,
+        )
+    }
+
+    /// Rettangolo della pillola (o del pannello) dentro la finestra.
+    fn panel_rect(&self, viewport: Rect) -> Rect {
+        let frame = self.frame_size();
+        let size = Vec2::new(frame.x - MARGIN * 2.0, frame.y - MARGIN * 2.0);
+        Rect::from_min_size(
+            egui::pos2(viewport.center().x - size.x * 0.5, viewport.top() + MARGIN),
+            size,
+        )
+    }
+
+    /// Fa avanzare l'animazione e ridimensiona la finestra solo quando cambia
+    /// davvero: un resize a ogni fotogramma sarebbe un lampo.
+    fn animate(&mut self, ctx: &egui::Context) {
+        let goal = if self.target_open { 1.0 } else { 0.0 };
+        if self.open != goal {
+            // Passo costante nel tempo, poi la curva morbida la dà `smooth`:
+            // così l'animazione dura sempre gli stessi millisecondi.
+            let dt = ctx.input(|input| input.stable_dt).clamp(0.001, 0.05);
+            let step = dt / OPEN_TIME;
+            if self.open < goal {
+                self.open = (self.open + step).min(goal);
+            } else {
+                self.open = (self.open - step).max(goal);
+            }
+            ctx.request_repaint();
+        }
+
+        let size = self.frame_size();
+        if (size - self.size).length() > 0.5 {
+            self.size = size;
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+            // La finestra resta agganciata al centro del bordo superiore.
+            if let Some(monitor) = ctx.input(|input| input.viewport().monitor_size) {
+                let x = ((monitor.x - size.x) * 0.5).max(0.0);
+                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(x, 0.0)));
+            }
         }
     }
 
@@ -450,12 +511,16 @@ impl Dock {
                 egui::Sense::click(),
             );
             let selected = *tab == self.tab;
+            // Il passaggio del mouse si accende in un decimo di secondo.
+            let hover = ui.ctx().animate_bool_with_time(
+                ui.scope_id().with(("tab-hover", tab.key())),
+                response.hovered() && !selected,
+                0.12,
+            );
             let background = if selected {
                 palette.accent
-            } else if response.hovered() {
-                palette.hover()
             } else {
-                palette.soft
+                prune(palette.soft, palette.hover(), hover)
             };
             let foreground = if selected { palette.on_accent } else { palette.muted };
             painter.rect_filled(chip, CornerRadius::same(10), background);
@@ -721,11 +786,10 @@ impl Dock {
         ui.horizontal(|ui| {
             let (rect, response) =
                 ui.allocate_exact_size(Vec2::new(164.0, 34.0), egui::Sense::click());
-            let background = if response.hovered() {
-                prune(palette.accent, palette.panel, 0.10)
-            } else {
-                palette.accent
-            };
+            let hover = ui
+                .ctx()
+                .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
+            let background = prune(palette.accent, palette.panel, 0.10 * hover);
             ui.painter()
                 .rect_filled(rect, CornerRadius::same(10), background);
             ui.painter().text(
@@ -741,12 +805,11 @@ impl Dock {
 
             let (shot_rect, shot_response) =
                 ui.allocate_exact_size(Vec2::new(160.0, 34.0), egui::Sense::click());
+            let hover = ui
+                .ctx()
+                .animate_bool_with_time(shot_response.id.with("hover"), shot_response.hovered(), 0.12);
             // Un filo più chiaro del pannello, così si vede che è un pulsante.
-            let background = if shot_response.hovered() {
-                prune(palette.soft, palette.text, 0.16)
-            } else {
-                prune(palette.soft, palette.text, 0.07)
-            };
+            let background = prune(palette.soft, palette.text, 0.07 + 0.09 * hover);
             ui.painter()
                 .rect_filled(shot_rect, CornerRadius::same(10), background);
             ui.painter().text(
@@ -762,7 +825,7 @@ impl Dock {
         });
         if open || shoot {
             self.open_ask_window(shoot);
-            self.resize(ctx, false);
+            self.set_target(false);
             if shoot {
                 // Lo scatto non deve contenere la barra: si nasconde per un
                 // attimo e torna da sola, così non resta invisibile se la
@@ -793,6 +856,40 @@ impl Dock {
                 .color(palette.muted),
         );
     }
+
+    /// Sfondo animato e, sopra, la pillola e il pannello che si scambiano:
+    /// la pillola si spegne mentre il pannello prende il suo posto.
+    fn draw(&mut self, ui: &mut egui::Ui, panel: Rect) {
+        let palette = self.palette.clone();
+        let radius = CornerRadius::same(self.radius);
+        let painter = ui.painter();
+        painter.rect_filled(panel, radius, palette.panel);
+        painter.rect_stroke(
+            panel,
+            radius,
+            Stroke::new(1.0, palette.border),
+            egui::StrokeKind::Inside,
+        );
+
+        let pill = 1.0 - smooth((self.open / 0.45).min(1.0));
+        let sheet = smooth(((self.open - 0.35) / 0.65).clamp(0.0, 1.0));
+        let center = panel.center().x;
+        let top = panel.top();
+        if pill > 0.01 {
+            let rect = Rect::from_min_size(egui::pos2(center - COMPACT.x * 0.5, top), COMPACT);
+            let mut layer = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+            layer.set_clip_rect(panel);
+            layer.set_opacity(pill);
+            self.draw_compact(&mut layer, rect);
+        }
+        if sheet > 0.01 {
+            let rect = Rect::from_min_size(egui::pos2(center - EXPANDED.x * 0.5, top), EXPANDED);
+            let mut layer = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+            layer.set_clip_rect(panel);
+            layer.set_opacity(sheet);
+            self.draw_open(&mut layer, rect, ui.ctx());
+        }
+    }
 }
 
 // ---------------------------------------------------------------- egui app
@@ -802,7 +899,7 @@ impl eframe::App for Dock {
         egui::Rgba::TRANSPARENT.to_array()
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.drain();
         self.sync_art(&ctx);
@@ -812,37 +909,51 @@ impl eframe::App for Dock {
                 let x = ((monitor.x - COMPACT.x) * 0.5).max(0.0);
                 ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(x, 0.0)));
             }
+            // La cornice che il sistema disegna attorno alla finestra non
+            // c'entra con la pillola: si spegne appena la finestra esiste.
+            crate::native::quiet_frame(frame);
         }
         // L'orologio deve avanzare anche senza eventi.
         ctx.request_repaint_after(Duration::from_millis(1000));
 
         if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
-            if self.expanded {
-                self.resize(&ctx, false);
+            if self.target_open {
+                self.set_target(false);
             } else {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
 
-        let panel = ui.max_rect().shrink(6.0);
-        let hovered = ui.rect_contains_pointer(panel);
-
         // Apertura al passaggio del mouse, chiusura con un attimo di grazia.
-        if hovered {
+        // Mentre si richiude si guarda solo la pillola: così il puntatore che
+        // resta dov'era il pannello non lo riapre a metà animazione.
+        let panel = self.panel_rect(ui.max_rect());
+        let watch = if self.target_open {
+            panel
+        } else {
+            let compact = COMPACT - Vec2::splat(MARGIN * 2.0);
+            Rect::from_center_size(
+                egui::pos2(panel.center().x, panel.top() + compact.y * 0.5),
+                compact,
+            )
+        };
+        if ui.rect_contains_pointer(watch) {
             self.left_at = None;
-            if !self.expanded {
-                self.resize(&ctx, true);
-            }
-        } else if self.expanded {
+            self.set_target(true);
+        } else if self.target_open {
             match self.left_at {
-                Some(at) if at.elapsed() >= COLLAPSE_AFTER => {
-                    self.left_at = None;
-                    self.resize(&ctx, false);
+                Some(at) if at.elapsed() >= COLLAPSE_AFTER => self.set_target(false),
+                // Ci si risveglia appena scade l'attesa: senza eventi il
+                // pannello resterebbe aperto fino al ridisegno successivo.
+                Some(at) => ctx.request_repaint_after(COLLAPSE_AFTER.saturating_sub(at.elapsed())),
+                None => {
+                    self.left_at = Some(Instant::now());
+                    ctx.request_repaint_after(COLLAPSE_AFTER);
                 }
-                Some(_) => {}
-                None => self.left_at = Some(Instant::now()),
             }
         }
+        self.animate(&ctx);
+        let panel = self.panel_rect(ui.max_rect());
 
         // Il trascinamento va registrato prima dei widget: in egui chi arriva
         // dopo sta sopra, e preso per ultimo il pannello si mangerebbe i clic
@@ -852,11 +963,7 @@ impl eframe::App for Dock {
             ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
         }
 
-        if self.expanded {
-            self.draw_open(ui, panel, &ctx);
-        } else {
-            self.draw_compact(ui, panel);
-        }
+        self.draw(ui, panel);
     }
 }
 
@@ -888,16 +995,13 @@ pub fn run(opaque: bool) -> eframe::Result {
 fn control(ui: &mut egui::Ui, icon: &str, primary: bool, palette: &Palette) -> bool {
     let size = if primary { 40.0 } else { 34.0 };
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::click());
+    let hover = ui
+        .ctx()
+        .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
     let background = if primary {
-        if response.hovered() {
-            prune(palette.accent, palette.panel, 0.12)
-        } else {
-            palette.accent
-        }
-    } else if response.hovered() {
-        palette.hover()
+        prune(palette.accent, palette.panel, 0.12 * hover)
     } else {
-        palette.soft
+        prune(palette.soft, palette.hover(), hover)
     };
     ui.painter()
         .circle_filled(rect.center(), size * 0.5, background);
