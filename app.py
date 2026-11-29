@@ -6399,9 +6399,11 @@ GODS_EYE_TITLES = {
     "military_awareness": "Traffico militare · God's Eye View",
     "get_earthquakes": "Terremoti · God's Eye View",
 }
-GODS_EYE_AREA_ACTIONS = frozenset({
-    "planes", "cameras", "satellites", "globe", "situation", "military",
-})
+# The globe's own geocoder is not always reachable, so the bridge resolves the
+# city here and sends coordinates: `area` for the area tools, `location` for
+# the point tools (satellites_overhead, military_awareness).
+GODS_EYE_AREA_ACTIONS = frozenset({"planes", "cameras", "globe", "situation"})
+GODS_EYE_POINT_ACTIONS = frozenset({"satellites", "military"})
 godseye_cache = {"at": 0.0, "tools": None}
 godseye_cache_lock = threading.Lock()
 
@@ -6523,10 +6525,16 @@ def godseye_request(arguments):
         )
     call_arguments = {}
     place = ""
-    if action in GODS_EYE_AREA_ACTIONS:
+    if action in GODS_EYE_AREA_ACTIONS or action in GODS_EYE_POINT_ACTIONS:
         resolved = world_city(arguments.get("city"))
         place = resolved["name"]
-        call_arguments = {"area": {"place": place}}
+        point = {"lat": resolved["latitude"], "lon": resolved["longitude"]}
+        if action in GODS_EYE_POINT_ACTIONS:
+            call_arguments = {"location": point}
+        else:
+            call_arguments = {
+                "area": {**point, "radius_km": WORLD_PLANE_RADIUS_KM},
+            }
     outcome = godseye_call(tool, call_arguments)
     summary = outcome["summary"] or ""
     view = {
