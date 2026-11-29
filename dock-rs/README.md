@@ -3,10 +3,10 @@
 Prototipo della finestra «Chiedi a NOKK» scritto in Rust con `egui`/`eframe`,
 tenuto fuori dal dock Python e fuori dal ramo `nokk-dock`.
 
-**Stato:** è una finestra che si apre, si trascina e si disegna — ma non parla
-ancora con l'API. La risposta mostrata è quella passata da `--answer` o quella
-di esempio. Il collegamento vero con il dock è descritto in
-[Bridge con Python](#bridge-con-python) ed è la parte da implementare.
+**Stato:** la finestra parla con il dock Python tramite il ponte
+`nokk_dock/ask_bridge.py` (`--bridge`): domande, stati, testo parziale, risposte
+ed errori passano in JSON Lines su stdin/stdout. Senza ponte la finestra mostra
+il contenuto passato da `--answer`, utile solo per guardarne l'aspetto.
 
 ![Finestra «Chiedi a NOKK» in Rust](screenshot.png)
 
@@ -46,6 +46,7 @@ usare quando lo si vuole distribuire insieme al dock Python.
 | `--question` | testo | precompila il campo della barra |
 | `--answer` | testo | risposta da mostrare nella conversazione (vuoto = nessuno scambio, resta l'intro) |
 | `--status` | testo | riga di stato nel footer |
+| `--bridge` | — | attiva il dialogo JSON Lines con il dock Python (vedi [Bridge con Python](#bridge-con-python)) |
 | `--opaque` | — | disegna la finestra senza trasparenza: serve su server senza compositor (Xvfb, alcuni window manager) dove non esiste un visual ARGB |
 
 Esempio:
@@ -104,9 +105,9 @@ Così il binario resta senza segreti e senza rete.
 | `api_key`, `base_url`, tema, scorciatoie | Python — `dock.json` |
 | disegno della finestra, campo di testo, chip, scroll | Rust — questo crate |
 
-### Protocollo proposto
+### Protocollo (implementato)
 
-1. Il Python avvia il binario con gli argomenti iniziali
+1. Il Python avvia il binario con `--bridge` e gli argomenti iniziali
    (`--image`, `--question`, `--status`, eventuale `--opaque`) e tiene aperti
    `stdin` e `stdout`.
 2. Da lì in poi si scambiano **una riga JSON per messaggio** (JSON Lines), il
@@ -174,7 +175,7 @@ e, sul thread di lettura, tradurrebbe `ask` in `self.app.client.ask(...)`,
 mandando `status`/`partial` mentre aspetta e `reply`/`error` alla fine — la
 stessa logica che oggi sta in `AskPanel._worker` e `AskPanel._pump`.
 
-### Configurazione del bridge (da aggiungere a `dock.json`)
+### Configurazione del bridge (in `dock.json`)
 
 ```json
 "ask": {
@@ -190,8 +191,11 @@ stessa logica che oggi sta in `AskPanel._worker` e `AskPanel._pump`.
 - il resto della sezione `ask` resta com'è (`prompt` è già usato dal pannello
   Tk come domanda predefinita quando c'è uno screenshot).
 
-Queste due chiavi **non esistono ancora** in `nokk_dock/settings.py`: vanno
-aggiunte con la migrazione della configurazione quando si implementa il bridge.
+Le due chiavi sono validate in `nokk_dock/settings.py`: un `backend` diverso da
+`auto`/`rust`/`tk` fa fallire la configurazione con un messaggio chiaro, e
+`binary` accetta un percorso assoluto o relativo.
+
+Con `NOKK_DOCK_ASK_OPAQUE=1` il ponte passa `--opaque` alla finestra.
 
 ## Stato
 
@@ -199,9 +203,10 @@ aggiunte con la migrazione della configurazione quando si implementa il bridge.
 | --- | --- |
 | disegno della finestra, chip, card allegato, conversazione | fatto |
 | argomenti `--image`, `--question`, `--answer`, `--status`, `--opaque` | fatto |
+| protocollo JSON su stdin/stdout (`ready`, `ask`, `status`, `partial`, `reply`, `error`, `closed`) | fatto |
+| `nokk_dock/ask_bridge.py` + chiavi `ask.backend`/`ask.binary` | fatto |
+| ripiego automatico sul pannello Tk se il binario manca | fatto |
 | tema configurabile da fuori | da fare |
-| protocollo JSON su stdin/stdout | da fare |
-| `nokk_dock/ask_bridge.py` + chiavi `ask.backend`/`ask.binary` | da fare |
 | pacchetto Windows (`.exe`) | da fare, richiede `cargo build --release` su Windows |
 
 ## Test locale
@@ -213,5 +218,6 @@ cargo build --release
 xvfb-run -a ./target/release/dock-rs --opaque
 ```
 
-Non ci sono test automatici: la finestra si verifica guardandola. Le parti pure
-(lettura argomenti, formattazione del peso) sono poche righe e non hanno suite.
+La finestra si verifica guardandola. Il ponte invece ha una suite:
+`python -m unittest discover -s tests -p "test_dock*.py"` copre scelta del
+backend, ricerca del binario, allegato in cache e messaggi del protocollo.

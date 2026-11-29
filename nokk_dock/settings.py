@@ -94,6 +94,21 @@ def config_path(
     return Path(base).expanduser() / "nokk" / "dock.json"
 
 
+ASK_BACKENDS = ("auto", "rust", "tk")
+
+
+def _ask_backend(value):
+    """Quale finestra apre «Chiedi a NOKK»: rust, tk o auto (rust se c'è)."""
+    if value is None:
+        return "auto"
+    backend = str(value).strip().lower()
+    if backend not in ASK_BACKENDS:
+        raise ValueError(
+            f"ask.backend non valido: {value!r} (usa {', '.join(ASK_BACKENDS)})"
+        )
+    return backend
+
+
 def default_config() -> dict:
     return {
         "version": 2,
@@ -144,7 +159,11 @@ def default_config() -> dict:
             "scale": 1.0,
             "max_bytes": 3_800_000,
         },
-        "ask": {"prompt": DEFAULT_PROMPT},
+        "ask": {
+            "prompt": DEFAULT_PROMPT,
+            "backend": "auto",
+            "binary": "",
+        },
     }
 
 
@@ -348,6 +367,8 @@ def validate_config(saved) -> dict:
         },
         "ask": {
             "prompt": _text(ask.get("prompt"), "ask.prompt", 600, DEFAULT_PROMPT),
+            "backend": _ask_backend(ask.get("backend")),
+            "binary": _text(ask.get("binary"), "ask.binary", 400, ""),
         },
     }
     return clean

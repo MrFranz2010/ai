@@ -11,6 +11,9 @@
 //! Senza argomenti mostra un contenuto di esempio, così si può guardare
 //! l'aspetto senza dover parlare con l'API.
 
+use std::io::{self, BufRead, Write};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+
 use eframe::egui;
 use egui::{Align2, Color32, CornerRadius, FontId, Margin, Rect, RichText, Stroke, Vec2};
 
@@ -28,6 +31,7 @@ struct Palette {
     accent: Color32,
     accent_hover: Color32,
     on_accent: Color32,
+    danger: Color32,
 }
 
 impl Palette {
@@ -42,6 +46,7 @@ impl Palette {
             accent: Color32::from_rgb(0xff, 0xff, 0xff),
             accent_hover: Color32::from_rgb(0xe4, 0xe4, 0xe9),
             on_accent: Color32::from_rgb(0x08, 0x08, 0x0a),
+            danger: Color32::from_rgb(0xff, 0x6b, 0x81),
         }
     }
 }
@@ -56,6 +61,11 @@ struct AskApp {
     attachment: Option<Attachment>,
     conversation: Vec<Exchange>,
     copied: bool,
+    /// Collegamento con il dock Python: attivo solo con `--bridge`.
+    bridge: Option<Receiver<Incoming>>,
+    ready_sent: bool,
+    pending: Option<String>,
+    streaming: Option<String>,
 }
 
 struct Attachment {
@@ -67,6 +77,7 @@ struct Attachment {
 struct Exchange {
     question: String,
     answer: String,
+    error: bool,
 }
 
 struct Config {
@@ -113,6 +124,56 @@ impl Config {
     }
 }
 
+/// Messaggi che il dock Python manda alla finestra (JSON Lines su stdin).
+#[derive(serde::Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Incoming {
+    Ask { text: String },
+    Status { text: String },
+    Partial { text: String },
+    Reply { text: String },
+    Error { message: String },
+    Close,
+}
+
+/// Scrive una riga JSON su stdout e la rende subito visibile al Python.
+fn emit(line: &str) {
+    let stdout = io::stdout();
+    let mut handle = stdout.lock();
+    let _ = writeln!(handle, "{line}");
+    let _ = handle.flush();
+}
+
+/// Virgolette e barre per un valore JSON: basta per testo e percorsi.
+fn json_string(value: &str) -> String {
+    serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_owned())
+}
+
+/// Legge stdin riga per riga e consegna i messaggi all'interfaccia.
+fn spawn_reader(ctx: egui::Context) -> Receiver<Incoming> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let stdin = io::stdin();
+        for line in stdin.lock().lines() {
+            let Ok(line) = line else { break };
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            if let Ok(message) = serde_json::from_str::<Incoming>(line) {
+                if tx.send(message).is_err() {
+                    break;
+                }
+                ctx.request_repaint();
+            }
+        }
+        // EOF o errore: il Python è sparito, la finestra si chiude.
+        let _ = tx.send(Incoming::Close);
+        ctx.request_repaint();
+    });
+    rx
+}
+
 fn human_size(bytes: u64) -> String {
     match bytes {
         0..=1023 => format!("{bytes} B"),
@@ -135,7 +196,7 @@ fn load_texture(
 }
 
 impl AskApp {
-    fn new(cc: &eframe::CreationContext<'_>, config: Config) -> Self {
+    fn new(cc: &eframe::CreationContext<'_>, config: Config, bridge: bool) -> Self {
         // Testo un filo più grande e spazi più ariosi dei default di egui.
         cc.egui_ctx.all_styles_mut(|style| {
             style.spacing.item_spacing = Vec2::new(10.0, 10.0);
@@ -164,7 +225,14 @@ impl AskApp {
             vec![Exchange {
                 question: config.question.clone(),
                 answer: config.answer.clone(),
+                error: false,
             }]
+        };
+
+        let bridge = if bridge {
+            Some(spawn_reader(cc.egui_ctx.clone()))
+        } else {
+            None
         };
 
         Self {
@@ -175,6 +243,10 @@ impl AskApp {
             attachment,
             conversation,
             copied: false,
+            bridge,
+            ready_sent: false,
+            pending: None,
+            streaming: None,
         }
     }
 
@@ -187,18 +259,78 @@ impl AskApp {
     }
 
     fn submit(&mut self) {
-        if self.question.trim().is_empty() {
+        let text = self.question.trim().to_owned();
+        if text.is_empty() {
             self.status = "Scrivi una domanda prima di inviare.".to_owned();
             return;
         }
-        // Nel prototipo la risposta è finta: il collegamento all'API arriva
-        // quando questa finestra sostituisce quella Tk.
+        if self.bridge.is_some() {
+            // La risposta arriva dal dock Python: qui si mostra solo la domanda
+            // e si aspetta `status`/`partial`/`reply`.
+            emit(&format!(
+                "{{\"type\":\"ask\",\"text\":{}}}",
+                json_string(&text)
+            ));
+            self.pending = Some(text.clone());
+            self.streaming = None;
+            self.question.clear();
+            self.status = "NOKK sta pensando…".to_owned();
+            return;
+        }
+        // Senza bridge la risposta è quella passata da `--answer`: serve solo
+        // per guardare l'aspetto della finestra.
         let answer = self.answer.clone();
         self.conversation.push(Exchange {
-            question: self.question.clone(),
+            question: text,
             answer,
+            error: false,
         });
         self.status = "Risposta pronta · adesso".to_owned();
+    }
+
+    /// Svuota la coda dei messaggi arrivati dal dock Python.
+    fn pump(&mut self, ctx: &egui::Context) {
+        let Some(rx) = &self.bridge else { return };
+        loop {
+            match rx.try_recv() {
+                Ok(Incoming::Ask { text }) => {
+                    self.pending = Some(text);
+                    self.streaming = None;
+                    self.status = "NOKK sta pensando…".to_owned();
+                }
+                Ok(Incoming::Status { text }) => self.status = text,
+                Ok(Incoming::Partial { text }) => {
+                    self.status = format!("NOKK sta scrivendo… {} caratteri", text.chars().count());
+                    self.streaming = Some(text);
+                }
+                Ok(Incoming::Reply { text }) => {
+                    let question = self.pending.take().unwrap_or_default();
+                    self.conversation.push(Exchange {
+                        question,
+                        answer: text,
+                        error: false,
+                    });
+                    self.streaming = None;
+                    self.status = "Risposta pronta.".to_owned();
+                }
+                Ok(Incoming::Error { message }) => {
+                    let question = self.pending.take().unwrap_or_default();
+                    self.conversation.push(Exchange {
+                        question,
+                        answer: message,
+                        error: true,
+                    });
+                    self.streaming = None;
+                    self.status = "Richiesta non riuscita.".to_owned();
+                }
+                Ok(Incoming::Close) => {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    break;
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => break,
+            }
+        }
     }
 }
 
@@ -220,10 +352,11 @@ fn main() -> eframe::Result {
         centered: true,
         ..Default::default()
     };
+    let bridge = std::env::args().any(|arg| arg == "--bridge");
     eframe::run_native(
         "Chiedi a NOKK",
         options,
-        Box::new(move |cc| Ok(Box::new(AskApp::new(cc, config)))),
+        Box::new(move |cc| Ok(Box::new(AskApp::new(cc, config, bridge)))),
     )
 }
 
@@ -236,6 +369,11 @@ impl eframe::App for AskApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.pump(&ctx);
+        if self.bridge.is_some() && !self.ready_sent {
+            self.ready_sent = true;
+            emit("{\"type\":\"ready\"}");
+        }
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
@@ -438,12 +576,7 @@ impl AskApp {
                     return;
                 }
                 for exchange in &self.conversation {
-                    ui.label(
-                        RichText::new("Tu")
-                            .size(10.0)
-                            .color(self.palette.muted)
-                            .strong(),
-                    );
+                    label_muted(ui, "Tu", &self.palette);
                     ui.add_space(4.0);
                     egui::Frame::NONE
                         .fill(self.palette.soft)
@@ -457,18 +590,43 @@ impl AskApp {
                             );
                         });
                     ui.add_space(12.0);
-                    ui.label(
-                        RichText::new("NOKK")
-                            .size(10.0)
-                            .color(self.palette.muted)
-                            .strong(),
-                    );
+                    label_muted(ui, "NOKK", &self.palette);
                     ui.add_space(4.0);
-                    ui.label(
-                        RichText::new(&exchange.answer)
-                            .size(14.0)
-                            .color(self.palette.text),
-                    );
+                    let color = if exchange.error {
+                        self.palette.danger
+                    } else {
+                        self.palette.text
+                    };
+                    ui.label(RichText::new(&exchange.answer).size(14.0).color(color));
+                    ui.add_space(16.0);
+                }
+                // Domanda già inviata, risposta non ancora arrivata: il ricambio
+                // di stato avviene con i messaggi del dock Python.
+                if let Some(pending) = &self.pending {
+                    label_muted(ui, "Tu", &self.palette);
+                    ui.add_space(4.0);
+                    egui::Frame::NONE
+                        .fill(self.palette.soft)
+                        .corner_radius(CornerRadius::same(12))
+                        .inner_margin(Margin::symmetric(14, 10))
+                        .show(ui, |ui| {
+                            ui.label(RichText::new(pending).size(14.0).color(self.palette.text));
+                        });
+                    ui.add_space(12.0);
+                    label_muted(ui, "NOKK", &self.palette);
+                    ui.add_space(4.0);
+                    match &self.streaming {
+                        Some(text) => {
+                            ui.label(RichText::new(text).size(14.0).color(self.palette.text));
+                        }
+                        None => {
+                            ui.label(
+                                RichText::new("Sta pensando\u{2026}")
+                                    .size(13.5)
+                                    .color(self.palette.muted),
+                            );
+                        }
+                    }
                     ui.add_space(16.0);
                 }
             });
@@ -513,6 +671,19 @@ impl AskApp {
             }
         }
     }
+}
+
+impl Drop for AskApp {
+    fn drop(&mut self) {
+        if self.bridge.is_some() {
+            emit("{\"type\":\"closed\"}");
+        }
+    }
+}
+
+/// Etichetta «Tu»/«NOKK» sopra i blocchi della conversazione.
+fn label_muted(ui: &mut egui::Ui, text: &str, palette: &Palette) {
+    ui.label(RichText::new(text).size(10.0).color(palette.muted).strong());
 }
 
 fn ctx_close(ui: &mut egui::Ui) {

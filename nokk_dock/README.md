@@ -62,6 +62,11 @@ un'istanza su Render/Fly.
   risposte restano separate e leggibili anche quando il testo è lungo; in
   fondo stato, «Copia risposta» e «Chiudi». Si può anche chiedere senza
   screenshot e continuare la conversazione.
+- **Finestra opzionale in Rust**: se `dock-rs` è compilato (`cargo build
+  --release`), «Chiedi a NOKK» usa la finestra egui — angoli arrotondati veri,
+  antialiasing, stessa barra e stesse sezioni — e il dock le fa da spalla con
+  `ask_bridge.py` (rete, chiave, allegati e cronologia restano in Python).
+  Senza binario si apre il pannello Tk di sempre: niente è obbligatorio.
 - **Temi**: cinque preset. Il predefinito **NOKK** è monocromatico — nero pieno,
   testo bianco, un solo accento bianco — come le notch native di Nusa; Midnight,
   Graphite, Mint e Sand restano per chi vuole il colore. Accento, angoli e
@@ -204,6 +209,8 @@ può indicare un altro percorso con `--config FILE` o con la variabile
 | `capture.shortcut` | `ctrl+alt+n` | scorciatoia della cattura |
 | `capture.scale` | `1.0` | riduzione dello screenshot alla fonte |
 | `ask.prompt` | testo italiano | domanda proposta dopo lo screenshot |
+| `ask.backend` | `auto` | `auto`, `rust` o `tk`: quale finestra apre «Chiedi a NOKK» |
+| `ask.binary` | vuoto | percorso del binario `dock-rs`; vuoto = `dock-rs/target/{release,debug}`, poi `PATH` |
 
 I nomi dei widget sono `music`, `weather`, `clock`, `nokk`, `capture`,
 `settings`.

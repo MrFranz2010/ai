@@ -25,6 +25,7 @@ from . import artwork, icons
 from . import layout as dock_layout
 from .motion import settled, spring_step
 from .capture import CaptureError, capture_screen, cleanup, load_image
+from .ask_bridge import AskBridge
 from .client import NokkClient
 from .hotkey import backend_name, create_hotkey, shortcut_hint
 from .ipc import DockServer, send as ipc_send
@@ -704,6 +705,14 @@ class DockApp:
     # -------------------------------------------------------------- ask UI
     def open_ask(self, image=None, question=None):
         self.show_dock()
+        bridge = None
+        try:
+            bridge = AskBridge.try_open(self, image=image, question=question)
+        except Exception as error:  # noqa: BLE001 - si ripiega su Tk
+            self._log_ui_error("Ponte Rust non disponibile.", error)
+            bridge = None
+        if bridge is not None:
+            return bridge
         try:
             return AskPanel(self, image=image, question=question)
         except Exception as error:  # noqa: BLE001 - mostrato all'utente
