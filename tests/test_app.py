@@ -161,6 +161,7 @@ class AppRouteTests(unittest.TestCase):
         self.assertTrue(status["reachable"])
         self.assertEqual(status["tools"], 1)
         self.assertEqual(status["url"], app.GODS_EYE_URL)
+        self.assertTrue(status["embed"].endswith("/?embed=1"))
 
     def test_godseye_route_returns_the_globe_link(self):
         place = {"name": "Milano", "country": "IT", "latitude": 45.4642,
@@ -178,6 +179,9 @@ class AppRouteTests(unittest.TestCase):
         self.assertEqual(result["view"]["kind"], "godseye")
         self.assertEqual(result["url"], "http://localhost:4173/?view=milano")
         self.assertIn("3 aerei", result["reply"])
+        globe = result["view"]["globe"]
+        self.assertTrue(globe["embed"].endswith("/?embed=1"))
+        self.assertEqual(globe["view"], {})
 
     def test_godseye_route_embeds_the_globe(self):
         place = {"name": "Milano", "country": "IT", "latitude": 45.4642,
