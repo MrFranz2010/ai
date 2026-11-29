@@ -289,9 +289,15 @@ impl Dock {
         }
     }
 
-    fn open_ask_window(&self) {
+    fn open_ask_window(&self, capture: bool) {
         if let Ok(exe) = std::env::current_exe() {
-            let _ = Command::new(exe).arg("--ask-window").spawn();
+            let mut command = Command::new(exe);
+            command.arg("--ask-window");
+            if capture {
+                // La finestra si apre già con lo scatto allegato.
+                command.arg("--capture");
+            }
+            let _ = command.spawn();
         }
     }
 
@@ -632,24 +638,66 @@ impl Dock {
                 .color(palette.muted),
         );
         ui.add_space(10.0);
-        let (rect, response) = ui.allocate_exact_size(Vec2::new(170.0, 34.0), egui::Sense::click());
-        let background = if response.hovered() {
-            prune(palette.accent, palette.panel, 0.10)
-        } else {
-            palette.accent
-        };
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(10), background);
-        ui.painter().text(
-            rect.center(),
-            Align2::CENTER_CENTER,
-            "Apri la finestra",
-            FontId::proportional(12.5),
-            palette.on_accent,
-        );
-        if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-            self.open_ask_window();
+        let mut open = false;
+        let mut shoot = false;
+        ui.horizontal(|ui| {
+            let (rect, response) =
+                ui.allocate_exact_size(Vec2::new(164.0, 34.0), egui::Sense::click());
+            let background = if response.hovered() {
+                prune(palette.accent, palette.panel, 0.10)
+            } else {
+                palette.accent
+            };
+            ui.painter()
+                .rect_filled(rect, CornerRadius::same(10), background);
+            ui.painter().text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                "Apri la finestra",
+                FontId::proportional(12.5),
+                palette.on_accent,
+            );
+            open = response
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked();
+
+            let (shot_rect, shot_response) =
+                ui.allocate_exact_size(Vec2::new(160.0, 34.0), egui::Sense::click());
+            // Un filo più chiaro del pannello, così si vede che è un pulsante.
+            let background = if shot_response.hovered() {
+                prune(palette.soft, palette.text, 0.16)
+            } else {
+                prune(palette.soft, palette.text, 0.07)
+            };
+            ui.painter()
+                .rect_filled(shot_rect, CornerRadius::same(10), background);
+            ui.painter().text(
+                shot_rect.center(),
+                Align2::CENTER_CENTER,
+                "Cattura schermo",
+                FontId::proportional(12.5),
+                palette.text,
+            );
+            shoot = shot_response
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked();
+        });
+        if open || shoot {
+            self.open_ask_window(shoot);
             self.resize(ctx, false);
+            if shoot {
+                // Lo scatto non deve contenere la barra: si nasconde per un
+                // attimo e torna da sola, così non resta invisibile se la
+                // cattura fallisce.
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                let back = ctx.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(1600));
+                    back.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                    back.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    back.request_repaint();
+                });
+            }
         }
         ui.add_space(10.0);
         ui.label(

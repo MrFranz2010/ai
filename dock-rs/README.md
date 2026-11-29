@@ -7,10 +7,9 @@ disegnano tutto da sole.
 Su questo ramo c'è solo questa versione: il dock Python/Tk vive su `nokk-dock` e
 non viene mescolato qui.
 
-**Stato:** la barra funziona per intero (pillola compatta, pannello a schede,
-musica, meteo, ora, appunti, origine della scheda NOKK) e la finestra di
-richiesta è la stessa di prima, aperta dalla scheda NOKK. Manca la copertina
-dell'album e la cattura dello schermo.
+**Stato:** barra e finestra funzionano per intero: pillola compatta, pannello a
+schede (musica, meteo, ora, appunti, NOKK) e cattura dello schermo con lo scatto
+già allegato alla domanda. Manca la copertina dell'album.
 
 ![Barra compatta](screenshot-compact.png)
 
@@ -35,6 +34,8 @@ pannello con raggio 22.
 | `playerctl` | brano, artista, stato, durata, controlli | Musica |
 | `xclip` | testo negli appunti su X11 | Appunti |
 | `wl-paste` | testo negli appunti su Wayland | Appunti |
+| `grim` | scatto su Wayland | Cattura |
+| `scrot`, `gnome-screenshot`, `spectacle` o ImageMagick (`import`) | scatto su X11 | Cattura |
 
 Il meteo non usa comandi: parla direttamente con Open-Meteo (`ureq`), geocodifica
 della città e previsione oraria. La batteria si legge da `/sys/class/power_supply`.
@@ -56,6 +57,7 @@ Opzioni della riga di comando:
 | `--question` | testo | precompila il campo della barra (solo ask) |
 | `--image` | percorso di un'immagine | allega lo screenshot (solo ask) |
 | `--ask` | — | invia subito la domanda iniziale all'avvio (solo ask) |
+| `--capture` | — | apre la finestra con lo schermo già catturato e allegato |
 | `--config` | percorso | usa un `dock.json` diverso da quello di sistema |
 | `--opaque` | — | finestra senza trasparenza: serve su server senza compositor (Xvfb) |
 
@@ -83,11 +85,34 @@ Schede (l'ordine segue `widgets` in `dock.json`):
 | Meteo | icona disegnata a mano, temperatura, condizione, città, min/max e ora dell'aggiornamento |
 | Ora | orologio grande, data in italiano, batteria e stato di rete |
 | Appunti | anteprima del testo negli appunti (con `xclip`/`wl-paste`), lunghezza, righe |
-| NOKK | riepilogo della configurazione API e pulsante che lancia `dock-rs --ask-window` |
+| NOKK | riepilogo della configurazione API, «Apri la finestra» e «Cattura schermo» (lancia `dock-rs --ask-window --capture`) |
 
 Le icone (nota, sole, luna, nuvola, pioggia, neve, lampo, nebbia, batteria,
 appunti, NOKK) sono disegnate con le forme di `egui`: niente file, niente font
 di icone, quindi non c'è rischio di glifi mancanti sui sistemi senza font giusti.
+
+## Cattura dello schermo
+
+Nella finestra «Chiedi a NOKK», sotto la barra della domanda, c'è la scheda
+**Allegati** con il pulsante **Cattura schermo**: premuto, la finestra sparisce
+per un attimo (così lo scatto non la contiene), cattura tutti i monitor e torna
+con l'anteprima allegata al posto del pulsante, più **Riprendi** e **Rimuovi**.
+La scheda NOKK della barra fa lo stesso con «Cattura schermo», e anche lì la
+barra si nasconde durante lo scatto.
+
+La cattura usa gli strumenti del sistema, senza librerie Rust in più:
+
+| Sistema | Comando |
+| --- | --- |
+| Wayland | `grim` |
+| X11 | `gnome-screenshot`, `spectacle`, `scrot`, `import` (ImageMagick), in quest'ordine |
+| Windows | PowerShell con `System.Drawing` (tutti i monitor) |
+| macOS | `screencapture -x` |
+
+Lo scatto viaggia come PNG in base64 nel campo `attachments` della richiesta;
+se supera i 4 MB viene ridotto a passi del 25% e ricodificato, così resta sotto
+il tetto accettato da NOKK. Se nessuno strumento è disponibile la finestra dice
+quale installare invece di fallire in silenzio.
 
 ## Configurazione
 
@@ -166,7 +191,6 @@ che quindi non blocca mai il disegno:
 ## Cosa manca
 
 - la copertina dell'album: per ora al posto dell'artwork c'è l'icona della nota;
-- la cattura dello schermo: un allegato si passa con `--image`;
 - gli angoli hanno un raggio fisso (23): `theme.radius` non viene ancora letto;
 - il pacchetto `.exe`: richiede `cargo build --release` su Windows.
 
@@ -177,7 +201,8 @@ che quindi non blocca mai il disegno:
 | `src/main.rs` | scelta fra barra e finestra di richiesta (`--ask-window`) |
 | `src/dock.rs` | barra: pillola compatta, pannello a schede, icone, tema |
 | `src/data.rs` | snapshot periodico: musica, meteo, appunti, batteria, formati italiani |
-| `src/ask.rs` | finestra egui: barra della domanda, allegati, conversazione, footer |
+| `src/ask.rs` | finestra egui: barra della domanda, allegati, cattura, conversazione, footer |
+| `src/capture.rs` | cattura dello schermo con gli strumenti di sistema e riduzione dello scatto |
 | `src/api.rs` | lettura di `dock.json`, client HTTP, polling dei job, traduzione errori |
 
 ## Test
@@ -186,12 +211,13 @@ che quindi non blocca mai il disegno:
 cargo test
 ```
 
-Diciotto test coprono la parte senza interfaccia: lettura del file di
+Venti test coprono la parte senza interfaccia: lettura del file di
 configurazione, risposta diretta senza job, polling fino a `complete` con
 `X-API-Key` e cronologia, 401 tradotto, chiave mancante, allegato in base64,
 cronologia nell'ordine giusto, default quando il file non c'è, parse di
 `playerctl`, codici meteo con icona ed etichetta, formati di ora e data in
-italiano, metadati incompleti. Girano contro un server HTTP usa-e-getta su
+italiano, metadati incompleti, percorso temporaneo unico della cattura, ordine
+degli strumenti di scatto per la sessione grafica. Girano contro un server HTTP usa-e-getta su
 `127.0.0.1`, quindi non serve né rete né NOKK.
 
 Barra e finestra si verificano guardandole: `cargo run --release` con un

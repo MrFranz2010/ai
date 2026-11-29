@@ -8,6 +8,7 @@
 
 mod api;
 mod ask;
+mod capture;
 mod data;
 mod dock;
 

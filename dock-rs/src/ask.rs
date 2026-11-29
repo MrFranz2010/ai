@@ -7,6 +7,7 @@
 
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
+use base64::Engine as _;
 use eframe::egui;
 use egui::{Align2, Color32, CornerRadius, FontId, Margin, Rect, RichText, Stroke, Vec2};
 
@@ -63,6 +64,10 @@ struct AskApp {
     busy: bool,
     copied: bool,
     auto_ask: bool,
+    /// Cattura in corso: il thread manda indietro lo scatto.
+    capture: Option<Receiver<Result<crate::capture::Shot, String>>>,
+    capturing: bool,
+    capture_auto: bool,
 }
 
 struct Attachment {
@@ -85,6 +90,7 @@ struct Args {
     config: std::path::PathBuf,
     opaque: bool,
     ask_now: bool,
+    capture: bool,
 }
 
 impl Args {
@@ -95,6 +101,7 @@ impl Args {
             config: crate::api::config_path(),
             opaque: false,
             ask_now: false,
+            capture: false,
         };
         let mut items = std::env::args().skip(1);
         while let Some(flag) = items.next() {
@@ -107,6 +114,7 @@ impl Args {
                     }
                 }
                 "--ask" => args.ask_now = true,
+                "--capture" => args.capture = true,
                 "--opaque" => args.opaque = true,
                 _ => {}
             }
@@ -177,6 +185,7 @@ impl AskApp {
             "Indica l'indirizzo di NOKK in dock.json.".to_owned()
         };
 
+        let capture_auto = args.capture && attachment.is_none();
         Self {
             palette: Palette::nokk(),
             api,
@@ -192,6 +201,9 @@ impl AskApp {
             busy: false,
             copied: false,
             auto_ask: args.ask_now,
+            capture: None,
+            capturing: false,
+            capture_auto,
         }
     }
 
@@ -296,6 +308,87 @@ impl AskApp {
             }
         }
     }
+
+    /// Fa sparire la finestra, scatta lo schermo e riappare con l'allegato.
+    /// Il lavoro gira su un thread: l'interfaccia non si blocca mai.
+    fn start_capture(&mut self, ctx: &egui::Context) {
+        if self.capturing {
+            return;
+        }
+        self.capturing = true;
+        self.status = "Cattura dello schermo\u{2026}".to_owned();
+        // Senza questo lo scatto conterrebbe la finestra stessa.
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        let (tx, rx) = mpsc::channel();
+        self.capture = Some(rx);
+        let repaint = ctx.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(320));
+            let _ = tx.send(crate::capture::capture());
+            repaint.request_repaint();
+        });
+        ctx.request_repaint_after(std::time::Duration::from_millis(120));
+    }
+
+    /// Ritira lo scatto quando il thread della cattura ha finito.
+    fn pump_capture(&mut self, ctx: &egui::Context) {
+        let Some(rx) = &self.capture else {
+            return;
+        };
+        let outcome = match rx.try_recv() {
+            Ok(outcome) => Some(outcome),
+            Err(TryRecvError::Empty) => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(120));
+                None
+            }
+            Err(TryRecvError::Disconnected) => Some(Err("Cattura interrotta.".to_owned())),
+        };
+        let Some(outcome) = outcome else {
+            return;
+        };
+        self.capture = None;
+        self.capturing = false;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        match outcome {
+            Ok(shot) => self.attach_shot(ctx, shot),
+            Err(message) => self.status = message,
+        }
+    }
+
+    fn attach_shot(&mut self, ctx: &egui::Context, shot: crate::capture::Shot) {
+        let detail = format!(
+            "PNG \u{00b7} {} \u{00b7} {}\u{00d7}{}",
+            human_size(shot.bytes.len() as u64),
+            shot.width,
+            shot.height
+        );
+        let handle = texture_from_rgba(ctx, &shot.rgba, shot.width, shot.height);
+        self.image = Some(ImageData {
+            name: "screenshot.png".to_owned(),
+            mime_type: "image/png".to_owned(),
+            data: base64::engine::general_purpose::STANDARD.encode(&shot.bytes),
+        });
+        self.attachment = Some(Attachment {
+            title: "Screenshot dello schermo".to_owned(),
+            detail,
+            texture: handle,
+        });
+        self.status = "Screenshot allegato: scrivi la domanda e premi Invia.".to_owned();
+    }
+}
+
+/// Texture dell'anteprima a partire dai pixel dello scatto.
+fn texture_from_rgba(
+    ctx: &egui::Context,
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+) -> Option<egui::TextureHandle> {
+    if rgba.is_empty() || width == 0 || height == 0 {
+        return None;
+    }
+    let image = egui::ColorImage::from_rgba_unmultiplied([width as usize, height as usize], rgba);
+    Some(ctx.load_texture("allegato", image, egui::TextureOptions::LINEAR))
 }
 
 pub fn run() -> eframe::Result {
@@ -329,6 +422,11 @@ impl eframe::App for AskApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.pump();
+        self.pump_capture(&ctx);
+        if self.capture_auto {
+            self.capture_auto = false;
+            self.start_capture(&ctx);
+        }
         if self.auto_ask {
             self.auto_ask = false;
             if !self.question.trim().is_empty() {
@@ -373,7 +471,7 @@ impl AskApp {
     fn body(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         self.search_bar(ui, ctx);
         self.section(ui, "ALLEGATI");
-        self.attachment_card(ui);
+        self.attachment_card(ui, &ctx);
         self.section(ui, "CONVERSAZIONE");
         self.conversation(ui);
         self.footer(ui);
@@ -445,7 +543,7 @@ impl AskApp {
         }
     }
 
-    fn attachment_card(&mut self, ui: &mut egui::Ui) {
+    fn attachment_card(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let (rect, _) = ui.allocate_exact_size(
             Vec2::new(ui.available_width(), 84.0),
             egui::Sense::hover(),
@@ -496,26 +594,36 @@ impl AskApp {
             }
         }
 
-        // La cattura schermo non è ancora in Rust: senza allegato si spiega
-        // come passarne uno invece di mostrare un pulsante che non fa nulla.
+        // Il pulsante cattura vive nella sua area: prima si disegna il chip e
+        // solo dopo si guarda il clic, così non lo copre nessun altro widget.
+        let mut shoot = false;
         if self.attachment.is_some() {
-            let chip = chip_rect(rect.right() - 16.0, 84.0, rect.center().y);
-            if pill(&mut row, chip, "Rimuovi", false, &self.palette).clicked() {
+            let remove = chip_rect(rect.right() - 14.0, 84.0, rect.center().y);
+            if pill(&mut row, remove, "Rimuovi", false, &self.palette).clicked() {
                 removed = true;
             }
+            let again = chip_rect(remove.left() - 8.0, 88.0, rect.center().y);
+            if pill(&mut row, again, "Riprendi", false, &self.palette).clicked() {
+                shoot = true;
+            }
         } else {
-            row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    RichText::new("avvia con --image file.png")
-                        .size(11.5)
-                        .color(self.palette.muted),
-                );
-            });
+            let capture = chip_rect(rect.right() - 14.0, 140.0, rect.center().y);
+            let label = if self.capturing {
+                "Cattura\u{2026}"
+            } else {
+                "Cattura schermo"
+            };
+            if pill(&mut row, capture, label, true, &self.palette).clicked() {
+                shoot = true;
+            }
         }
         if removed {
             self.attachment = None;
             self.image = None;
             self.status = "Allegato rimosso.".to_owned();
+        }
+        if shoot {
+            self.start_capture(ctx);
         }
     }
 
@@ -539,7 +647,7 @@ impl AskApp {
                             "Screenshot allegato: scrivi cosa vuoi sapere e premi Invia. \
                              Senza domanda parte la richiesta predefinita."
                         }
-                        None => "Scrivi una domanda e premi Invio: la risposta compare qui.",
+                        None => "Scrivi una domanda e premi Invio: la risposta compare qui. Con «Cattura schermo» alleghi lo scatto.",
                     };
                     ui.label(RichText::new(intro).size(13.5).color(self.palette.muted));
                     return;
