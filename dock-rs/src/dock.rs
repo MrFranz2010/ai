@@ -21,13 +21,13 @@ const DEFAULT_COMPACT: Vec2 = Vec2::new(376.0, 46.0);
 const DEFAULT_EXPANDED: Vec2 = Vec2::new(560.0, 306.0);
 /// Margine trasparente attorno alla pillola: serve agli angoli arrotondati,
 /// così il bordo della finestra non taglia il disegno.
-const MARGIN: f32 = 6.0;
+const DEFAULT_MARGIN: f32 = 6.0;
 /// Quanto si aspetta prima di richiudersi quando il mouse esce.
 const COLLAPSE_AFTER: Duration = Duration::from_millis(450);
 /// Durata dell'apertura e della chiusura.
 const OPEN_TIME: f32 = 0.22;
 /// Quanto cresce il pannello quando mostra le impostazioni.
-const SETTINGS_EXTRA: f32 = 210.0;
+const SETTINGS_EXTRA: f32 = 240.0;
 
 /// Dove sta la barra in cima allo schermo.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -69,6 +69,8 @@ struct Layout {
     compact: Vec2,
     expanded: Vec2,
     anchor: Anchor,
+    /// Pixels of transparent air between the drawing and the window edge.
+    margin: f32,
 }
 
 impl Default for Layout {
@@ -77,6 +79,7 @@ impl Default for Layout {
             compact: DEFAULT_COMPACT,
             expanded: DEFAULT_EXPANDED,
             anchor: Anchor::Center,
+            margin: DEFAULT_MARGIN,
         }
     }
 }
@@ -108,6 +111,7 @@ impl Layout {
             compact,
             expanded,
             anchor,
+            margin: read("margin", DEFAULT_MARGIN, 0.0, 24.0),
         }
     }
 }
@@ -361,6 +365,8 @@ pub struct Dock {
     config_path: PathBuf,
     api_ready: bool,
     placed: bool,
+    /// Quando la finestra è stata ridimensionata l'ultima volta.
+    last_size: Instant,
     /// Raggio degli angoli da `theme.radius`.
     radius: u8,
     /// Copertina: indirizzo e texture già caricata.
@@ -420,6 +426,7 @@ impl Dock {
             config_path,
             api_ready,
             placed: false,
+            last_size: Instant::now(),
             radius,
             art: None,
             layout,
@@ -485,14 +492,22 @@ impl Dock {
         )
     }
 
-    /// Rettangolo della pillola (o del pannello) dentro la finestra.
+    /// Rettangolo della pillola (o del pannello) dentro la finestra: sta dalla
+    /// parte dell'aggancio, così anche se la finestra non ha ancora la misura
+    /// chiesta la pillola resta attaccata al bordo giusto invece di spostarsi.
     fn panel_rect(&self, viewport: Rect) -> Rect {
         let frame = self.frame_size();
-        let size = Vec2::new(frame.x - MARGIN * 2.0, frame.y - MARGIN * 2.0);
-        Rect::from_min_size(
-            egui::pos2(viewport.center().x - size.x * 0.5, viewport.top() + MARGIN),
-            size,
-        )
+        let margin = self.layout.margin;
+        let size = Vec2::new(
+            (frame.x - margin * 2.0).max(40.0),
+            (frame.y - margin * 2.0).max(20.0),
+        );
+        let x = match self.layout.anchor {
+            Anchor::Left => viewport.left() + margin,
+            Anchor::Right => viewport.right() - margin - size.x,
+            Anchor::Center => viewport.center().x - size.x * 0.5,
+        };
+        Rect::from_min_size(egui::pos2(x, viewport.top() + margin), size)
     }
 
     /// Fa avanzare l'animazione e ridimensiona la finestra solo quando cambia
@@ -533,8 +548,15 @@ impl Dock {
         } else {
             self.layout.compact
         };
-        if (target - self.size).length() > 0.5 {
+        // Se il sistema non ha davvero applicato la misura chiesta (su Windows
+        // succede al primo fotogramma e dopo un cambio dalle impostazioni) la
+        // pillola verrebbe tagliata: si richiede, con calma, finché combacia.
+        let actual = ctx.input(|input| input.viewport().inner_rect).map(|r| r.size());
+        let stale = actual.is_some_and(|actual| (actual - target).length() > 2.0);
+        let asked_early = self.last_size.elapsed() < Duration::from_millis(400);
+        if (target - self.size).length() > 0.5 || (stale && !asked_early) {
             self.size = target;
+            self.last_size = Instant::now();
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(target));
             // La finestra resta agganciata dove dice `layout.anchor`.
             if let Some(monitor) = ctx.input(|input| input.viewport().monitor_size) {
@@ -1337,6 +1359,14 @@ impl Dock {
                     expanded.y,
                     240.0..=640.0,
                 );
+                self.size_slider(
+                    ui,
+                    "margine",
+                    "layout",
+                    "margin",
+                    self.layout.margin,
+                    0.0..=24.0,
+                );
 
                 ui.label(RichText::new("Posizione").size(10.5).color(palette.muted));
                 ui.horizontal(|ui| {
@@ -1440,12 +1470,16 @@ impl eframe::App for Dock {
         let ctx = ui.ctx().clone();
         self.drain();
         self.sync_art(&ctx);
+        // Al primo fotogramma si dà alla finestra la misura e il posto giusti.
+        // Finché il sistema non dice su che schermo siamo si riprova, altrimenti
+        // resterebbe dove l'ha messa Windows, staccata dal bordo.
         if !self.placed {
-            self.placed = true;
-            let size = self.layout.compact;
-            self.size = size;
-            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
             if let Some(monitor) = ctx.input(|input| input.viewport().monitor_size) {
+                self.placed = true;
+                let size = self.layout.compact;
+                self.size = size;
+                self.last_size = Instant::now();
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
                 let x = self.origin_x(monitor.x, size.x);
                 ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(x, 0.0)));
             }
@@ -1471,7 +1505,7 @@ impl eframe::App for Dock {
         let watch = if self.target_open {
             panel
         } else {
-            let compact = self.layout.compact - Vec2::splat(MARGIN * 2.0);
+            let compact = self.layout.compact - Vec2::splat(self.layout.margin * 2.0);
             Rect::from_center_size(
                 egui::pos2(panel.center().x, panel.top() + compact.y * 0.5),
                 compact,
@@ -1848,6 +1882,15 @@ mod layout_tests {
         assert_eq!(layout.compact.y, 60.0);
         assert_eq!(layout.expanded, Vec2::new(700.0, 400.0));
         assert_eq!(layout.anchor, Anchor::Right);
+        assert_eq!(layout.margin, DEFAULT_MARGIN);
+    }
+
+    #[test]
+    fn the_margin_can_go_from_nothing_to_almost_nothing() {
+        let tight = Layout::from_config(&json!({ "layout": { "margin": 0.0 } }));
+        assert_eq!(tight.margin, 0.0);
+        let huge = Layout::from_config(&json!({ "layout": { "margin": 90.0 } }));
+        assert_eq!(huge.margin, 24.0);
     }
 
     #[test]

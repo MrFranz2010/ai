@@ -91,9 +91,11 @@ che nei 220 ms in più è solo trasparente. Ridimensionare la finestra a ogni
 fotogramma era la causa degli scatti su Windows.
 - Quando il puntatore esce la finestra si **richiude** dopo 450 ms, così il
   pannello non sparisce mentre lo si attraversa.
-- La finestra si sposta da sola tenendosi agganciata in alto al centro.
-- Attorno alla pillola resta un margine trasparente di 6 px: serve agli angoli
-  arrotondati. Su Windows quel margine faceva vedere la cornice che il sistema
+- La finestra si sposta da sola tenendosi agganciata in alto, dove dice
+  `layout.anchor`. Se il sistema non applica subito la misura chiesta, il dock
+  se ne accorge e la richiede: la pillola non resta mai tagliata.
+- Attorno alla pillola resta un margine trasparente di 6 px (`layout.margin`, da
+  0 a 24): serve agli angoli arrotondati. Su Windows quel margine faceva vedere la cornice che il sistema
   disegna attorno a ogni finestra, come un secondo rettangolo semitrasparente
   attorno al notch. Il dock la toglie alla radice (`src/native.rs`): la finestra
   dichiara di non avere area non-client, quindi il sistema non ha cornice da
@@ -197,7 +199,8 @@ configurazione del dock.
     "compact_height": 46,
     "panel_width": 560,
     "panel_height": 306,
-    "anchor": "center"
+    "anchor": "center",
+    "margin": 6
   },
   "widgets": ["music", "weather", "clock", "clipboard", "nokk"]
 }
@@ -219,6 +222,7 @@ configurazione del dock.
 | `layout.compact_width` / `compact_height` | `376` / `46` | misura della pillola chiusa (280–620 × 34–72) |
 | `layout.panel_width` / `panel_height` | `560` / `306` | misura del pannello aperto (420–960 × 240–640; mai più piccolo della pillola) |
 | `layout.anchor` | `center` | dove sta la barra in cima: `left`, `center` o `right` |
+| `layout.margin` | `6` | px trasparenti attorno al disegno (0–24); a `0` la pillola tocca il bordo della finestra |
 
 L'accento viene corretto da solo se non si legge: se è quasi dello stesso
 colore del pannello (per esempio nero su pannello nero) viene schiarito verso il
