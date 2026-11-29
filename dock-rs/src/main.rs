@@ -13,6 +13,10 @@ mod data;
 mod dock;
 mod native;
 
+/// Su Windows i controlli media passano da PowerShell e WinRT.
+#[cfg(windows)]
+mod media_windows;
+
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|arg| arg == "--ask-window") {

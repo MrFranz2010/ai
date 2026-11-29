@@ -673,7 +673,7 @@ impl Dock {
                 RichText::new(if music.active {
                     if music.playing() { "In riproduzione" } else { "In pausa" }
                 } else {
-                    "playerctl per i controlli"
+                    data::controls_hint()
                 })
                 .size(11.0)
                 .color(palette.muted),

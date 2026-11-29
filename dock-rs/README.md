@@ -40,6 +40,14 @@ pannello con raggio 22.
 Il meteo non usa comandi: parla direttamente con Open-Meteo (`ureq`), geocodifica
 della città e previsione oraria. La batteria si legge da `/sys/class/power_supply`.
 
+Su Windows `playerctl` non esiste: la scheda Musica legge i **controlli media di
+sistema** (SMTC), gli stessi dei tasti multimediali. Se ne occupa `src/media_windows.rs`,
+che scrive in `%TEMP%` un piccolo script PowerShell e lo esegue senza aprire
+console: da lì arrivano brano, artista, album, stato, posizione e anche la
+copertina, salvata una volta sola in `%TEMP%\nokk-art-<hash>.png` e letta come
+qualsiasi altra immagine. I pulsanti indietro/play-pausa/avanti chiamano gli
+stessi controlli, quindi funzionano con Spotify, VLC, i browser e così via.
+
 ## Compilazione e avvio
 
 ```bash
@@ -219,6 +227,8 @@ che quindi non blocca mai il disegno:
 | `src/data.rs` | snapshot periodico: musica, meteo, appunti, batteria, formati italiani |
 | `src/ask.rs` | finestra egui: barra della domanda, allegati, cattura, conversazione, footer |
 | `src/capture.rs` | cattura dello schermo con gli strumenti di sistema e riduzione dello scatto |
+| `src/media_windows.rs` | musica su Windows: script PowerShell sui controlli media di sistema (SMTC) |
+| `src/native.rs` | ritocco alla finestra nativa (bordo di Windows 11) |
 | `src/api.rs` | lettura di `dock.json`, client HTTP, polling dei job, traduzione errori |
 
 ## Test

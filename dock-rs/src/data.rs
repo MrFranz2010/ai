@@ -1,4 +1,4 @@
-//! Dati che la barra mostra: ora, batteria, musica (MPRIS), meteo, appunti.
+//! Dati che la barra mostra: ora, batteria, musica, meteo, appunti.
 //!
 //! Un solo thread raccoglie tutto e manda uno [`Snapshot`] all'interfaccia:
 //! disegnare non deve mai aspettare un processo o la rete. Le fonti sono quelle
@@ -16,6 +16,7 @@ use serde_json::Value;
 
 /// Separatore usato nel formato di `playerctl` (come il dock Python).
 const SEPARATOR: char = '\x1f';
+#[cfg(not(target_os = "windows"))]
 const MUSIC_FORMAT: &str = "{{status}}\x1f{{artist}}\x1f{{title}}\x1f{{album}}\x1f{{position}}\x1f{{mpris:length}}\x1f{{mpris:artUrl}}";
 /// La copertina si tiene a 128 px: si disegna al massimo a 96.
 const ART_SIZE: u32 = 128;
@@ -248,6 +249,7 @@ pub fn format_date(weekday: u32, day: u32, month: u32) -> String {
 // ---------------------------------------------------------------- musica
 
 /// Trasforma l'uscita di `playerctl metadata --format` in uno stato.
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 pub fn parse_music(text: &str) -> Music {
     if text.trim().is_empty() {
         return Music {
@@ -289,6 +291,7 @@ pub fn parse_music(text: &str) -> Music {
     }
 }
 
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 fn run(program: &str, args: &[&str]) -> Result<String, String> {
     let output = Command::new(program).args(args).output();
     match output {
@@ -303,6 +306,58 @@ fn run(program: &str, args: &[&str]) -> Result<String, String> {
     }
 }
 
+/// Su Windows i controlli media di sistema passano da `media_windows`.
+#[cfg(target_os = "windows")]
+fn read_music() -> Music {
+    match crate::media_windows::metadata() {
+        Ok(text) => parse_smtc(&text),
+        Err(error) => Music {
+            message: error,
+            ..Music::default()
+        },
+    }
+}
+
+/// JSON dei controlli media di Windows (SMTC) in uno stato.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn parse_smtc(text: &str) -> Music {
+    let value: Value = serde_json::from_str(text.trim()).unwrap_or(Value::Null);
+    let field = |key: &str| -> String {
+        value
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_owned()
+    };
+    let title = field("title");
+    let artist = field("artist");
+    if title.is_empty() && artist.is_empty() {
+        return Music {
+            message: "Nessun lettore attivo".to_owned(),
+            ..Music::default()
+        };
+    }
+    let number = |key: &str| value.get(key).and_then(Value::as_f64).unwrap_or(0.0);
+    Music {
+        active: true,
+        status: match field("status").as_str() {
+            "Playing" => "Playing",
+            "Paused" => "Paused",
+            _ => "Stopped",
+        }
+        .to_owned(),
+        artist,
+        title,
+        album: field("album"),
+        position: number("position"),
+        duration: number("duration"),
+        art: field("art"),
+        message: String::new(),
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
 fn read_music() -> Music {
     match run("playerctl", &["metadata", "--format", MUSIC_FORMAT]) {
         Ok(text) => parse_music(&text),
@@ -323,6 +378,24 @@ fn read_music() -> Music {
 }
 
 /// Comandi di riproduzione: `play-pause`, `next`, `previous`.
+#[cfg(target_os = "windows")]
+pub fn music_command(action: &str) {
+    let action = action.to_owned();
+    std::thread::spawn(move || crate::media_windows::command(&action));
+}
+
+/// Su Windows c'è PowerShell, non `playerctl`: il suggerimento cambia.
+#[cfg(target_os = "windows")]
+pub fn controls_hint() -> &'static str {
+    "nessun lettore attivo"
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn controls_hint() -> &'static str {
+    "playerctl per i controlli"
+}
+
+#[cfg(not(target_os = "windows"))]
 pub fn music_command(action: &str) {
     let action = action.to_owned();
     std::thread::spawn(move || {
@@ -793,5 +866,39 @@ mod tests {
         assert_eq!(parse_geocode(&payload), Some((41.89, 12.48, "Roma".to_owned())));
         let empty: Value = serde_json::from_str(r#"{"results":[]}"#).unwrap();
         assert_eq!(parse_geocode(&empty), None);
+    }
+}
+
+#[cfg(test)]
+mod smtc_tests {
+    use super::*;
+
+    #[test]
+    fn smtc_json_becomes_a_track() {
+        let track = parse_smtc(
+            r#"{"status":"Playing","artist":"Daft Punk","title":"Instant Crush","album":"Random Access Memories","position":63,"duration":337.2,"art":"file://C:/Temp/nokk-art-1.png"}"#,
+        );
+        assert!(track.active);
+        assert!(track.playing());
+        assert_eq!(track.artist, "Daft Punk");
+        assert_eq!(track.title, "Instant Crush");
+        assert_eq!(track.album, "Random Access Memories");
+        assert!(track.time_text().contains("5:37"), "{}", track.time_text());
+        assert_eq!(track.art, "file://C:/Temp/nokk-art-1.png");
+    }
+
+    #[test]
+    fn an_empty_smtc_session_is_reported_as_no_player() {
+        let track = parse_smtc("{}");
+        assert!(!track.active);
+        assert_eq!(track.message, "Nessun lettore attivo");
+    }
+
+    #[test]
+    fn a_paused_smtc_session_is_not_playing() {
+        let track = parse_smtc(r#"{"status":"Paused","artist":"A","title":"T"}"#);
+        assert!(track.active);
+        assert!(!track.playing());
+        assert_eq!(track.status, "Paused");
     }
 }
