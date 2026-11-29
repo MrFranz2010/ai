@@ -1,26 +1,24 @@
-//! «Chiedi a NOKK» — prototipo della finestra di richiesta in Rust (egui/eframe).
+//! «Chiedi a NOKK» — finestra di richiesta in Rust (egui/eframe).
 //!
-//! Nasce per rimpiazzare la versione Tk: lì ogni elemento è un rettangolo
-//! disegnato a pixel interi, qui tutto passa dal renderer di egui, che disegna
-//! forme, bordi e testo con antialiasing e angoli arrotondati veri.
+//! Programma autosufficiente: legge `dock.json`, parla con l'API di NOKK e
+//! disegna tutto con egui. Non dipende dal dock Python, che resta sull'altro
+//! ramo.
 //!
-//! Uso:
-//!     cargo run --release -- [--image screenshot.png] [--question "…"]
-//!                                [--answer "…"] [--status "…"]
-//!
-//! Senza argomenti mostra un contenuto di esempio, così si può guardare
-//! l'aspetto senza dover parlare con l'API.
+//!     cargo run --release -- [--image shot.png] [--question "…"] [--ask]
+//!                            [--config /percorso/dock.json] [--opaque]
 
-use std::io::{self, BufRead, Write};
+mod api;
+
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use eframe::egui;
 use egui::{Align2, Color32, CornerRadius, FontId, Margin, Rect, RichText, Stroke, Vec2};
 
+use api::{ApiConfig, AskEvent, ImageData};
+
 // ---------------------------------------------------------------- palette
 
-/// Gli stessi colori del preset «nokk» del dock: nero pieno, bianco, un solo
-/// accento. Se un giorno il tema diventa configurabile, è qui che si innesta.
+/// Gli stessi colori del preset «nokk»: nero pieno, bianco, un solo accento.
 struct Palette {
     panel: Color32,
     soft: Color32,
@@ -55,17 +53,20 @@ impl Palette {
 
 struct AskApp {
     palette: Palette,
+    api: ApiConfig,
     question: String,
-    answer: String,
     status: String,
     attachment: Option<Attachment>,
+    /// Allegato pronto per l'API: viene consumato al primo invio.
+    image: Option<ImageData>,
     conversation: Vec<Exchange>,
-    copied: bool,
-    /// Collegamento con il dock Python: attivo solo con `--bridge`.
-    bridge: Option<Receiver<Incoming>>,
-    ready_sent: bool,
+    history: Vec<(String, String)>,
+    worker: Option<Receiver<AskEvent>>,
     pending: Option<String>,
     streaming: Option<String>,
+    busy: bool,
+    copied: bool,
+    auto_ask: bool,
 }
 
 struct Attachment {
@@ -80,98 +81,42 @@ struct Exchange {
     error: bool,
 }
 
-struct Config {
+// ---------------------------------------------------------------- avvio
+
+struct Args {
     image: Option<String>,
-    image_detail: String,
     question: String,
-    answer: String,
-    status: String,
+    config: std::path::PathBuf,
+    opaque: bool,
+    ask_now: bool,
 }
 
-impl Config {
-    fn from_args() -> Self {
-        let mut config = Self {
+impl Args {
+    fn parse() -> Self {
+        let mut args = Self {
             image: None,
-            image_detail: "PNG".to_owned(),
-            question: "Riassumi cosa mostra lo screenshot".to_owned(),
-            answer: "Lo screenshot mostra una finestra scura con tre schede (Musica, Meteo, \
-                     Orologio) e una barra inferiore con la batteria al 78%. Il contenuto \
-                     principale è la copertina dell'album a sinistra e i controlli di \
-                     riproduzione a destra."
-                .to_owned(),
-            status: "Risposta pronta · 12:04".to_owned(),
+            question: String::new(),
+            config: api::config_path(),
+            opaque: false,
+            ask_now: false,
         };
-        let mut args = std::env::args().skip(1);
-        while let Some(flag) = args.next() {
-            if flag == "--opaque" {
-                continue;
-            }
-            let value = args.next().unwrap_or_default();
+        let mut items = std::env::args().skip(1);
+        while let Some(flag) = items.next() {
             match flag.as_str() {
-                "--image" => {
-                    config.image = Some(value.clone());
-                    if let Ok(meta) = std::fs::metadata(&value) {
-                        config.image_detail = format!("PNG · {}", human_size(meta.len()));
+                "--image" => args.image = items.next(),
+                "--question" => args.question = items.next().unwrap_or_default(),
+                "--config" => {
+                    if let Some(path) = items.next() {
+                        args.config = std::path::PathBuf::from(path);
                     }
                 }
-                "--question" => config.question = value,
-                "--answer" => config.answer = value,
-                "--status" => config.status = value,
+                "--ask" => args.ask_now = true,
+                "--opaque" => args.opaque = true,
                 _ => {}
             }
         }
-        config
+        args
     }
-}
-
-/// Messaggi che il dock Python manda alla finestra (JSON Lines su stdin).
-#[derive(serde::Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-enum Incoming {
-    Ask { text: String },
-    Status { text: String },
-    Partial { text: String },
-    Reply { text: String },
-    Error { message: String },
-    Close,
-}
-
-/// Scrive una riga JSON su stdout e la rende subito visibile al Python.
-fn emit(line: &str) {
-    let stdout = io::stdout();
-    let mut handle = stdout.lock();
-    let _ = writeln!(handle, "{line}");
-    let _ = handle.flush();
-}
-
-/// Virgolette e barre per un valore JSON: basta per testo e percorsi.
-fn json_string(value: &str) -> String {
-    serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_owned())
-}
-
-/// Legge stdin riga per riga e consegna i messaggi all'interfaccia.
-fn spawn_reader(ctx: egui::Context) -> Receiver<Incoming> {
-    let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        let stdin = io::stdin();
-        for line in stdin.lock().lines() {
-            let Ok(line) = line else { break };
-            let line = line.trim();
-            if line.is_empty() {
-                continue;
-            }
-            if let Ok(message) = serde_json::from_str::<Incoming>(line) {
-                if tx.send(message).is_err() {
-                    break;
-                }
-                ctx.request_repaint();
-            }
-        }
-        // EOF o errore: il Python è sparito, la finestra si chiude.
-        let _ = tx.send(Incoming::Close);
-        ctx.request_repaint();
-    });
-    rx
 }
 
 fn human_size(bytes: u64) -> String {
@@ -182,10 +127,7 @@ fn human_size(bytes: u64) -> String {
     }
 }
 
-fn load_texture(
-    ctx: &egui::Context,
-    path: &str,
-) -> Option<(egui::TextureHandle, (u32, u32))> {
+fn load_texture(ctx: &egui::Context, path: &str) -> Option<(egui::TextureHandle, (u32, u32))> {
     let image = image::open(path).ok()?.to_rgba8();
     let (width, height) = image.dimensions();
     let size = [width as usize, height as usize];
@@ -196,8 +138,7 @@ fn load_texture(
 }
 
 impl AskApp {
-    fn new(cc: &eframe::CreationContext<'_>, config: Config, bridge: bool) -> Self {
-        // Testo un filo più grande e spazi più ariosi dei default di egui.
+    fn new(cc: &eframe::CreationContext<'_>, args: Args) -> Self {
         cc.egui_ctx.all_styles_mut(|style| {
             style.spacing.item_spacing = Vec2::new(10.0, 10.0);
             style.spacing.button_padding = Vec2::new(10.0, 6.0);
@@ -206,114 +147,141 @@ impl AskApp {
             style.visuals.panel_fill = Color32::TRANSPARENT;
         });
 
-        let attachment = config.image.as_ref().map(|path| match load_texture(&cc.egui_ctx, path) {
-            Some((texture, (width, height))) => Attachment {
-                title: "Screenshot".to_owned(),
-                detail: format!("{} · {width}\u{00d7}{height}", config.image_detail),
-                texture: Some(texture),
-            },
-            None => Attachment {
-                title: "Screenshot".to_owned(),
-                detail: "immagine non leggibile".to_owned(),
-                texture: None,
-            },
-        });
-
-        let conversation = if config.answer.is_empty() {
-            Vec::new()
-        } else {
-            vec![Exchange {
-                question: config.question.clone(),
-                answer: config.answer.clone(),
-                error: false,
-            }]
+        let api = ApiConfig::from_file(&args.config);
+        let (attachment, image) = match args.image.as_deref() {
+            Some(path) => {
+                let detail = std::fs::metadata(path)
+                    .map(|meta| format!("{} · {}", api::mime_for(path).rsplit('/').next().unwrap_or("PNG").to_uppercase(), human_size(meta.len())))
+                    .unwrap_or_else(|_| "immagine".to_owned());
+                let detail = match load_texture(&cc.egui_ctx, path) {
+                    Some((_, (width, height))) => format!("{detail} · {width}\u{00d7}{height}"),
+                    None => "immagine non leggibile".to_owned(),
+                };
+                let loaded = api::image_from_file(path).ok();
+                (
+                    Some(Attachment {
+                        title: "Screenshot".to_owned(),
+                        detail,
+                        texture: load_texture(&cc.egui_ctx, path).map(|(texture, _)| texture),
+                    }),
+                    loaded,
+                )
+            }
+            None => (None, None),
         };
 
-        let bridge = if bridge {
-            Some(spawn_reader(cc.egui_ctx.clone()))
+        let status = if api.configured() {
+            "Pronto.".to_owned()
+        } else if api.api_key.is_empty() {
+            format!(
+                "Chiave API mancante: aggiungila in {} (nokk.api_key).",
+                args.config.display()
+            )
         } else {
-            None
+            "Indica l'indirizzo di NOKK in dock.json.".to_owned()
         };
 
         Self {
             palette: Palette::nokk(),
-            question: config.question,
-            answer: config.answer,
-            status: config.status,
+            api,
+            question: args.question,
+            status,
             attachment,
-            conversation,
-            copied: false,
-            bridge,
-            ready_sent: false,
+            image,
+            conversation: Vec::new(),
+            history: Vec::new(),
+            worker: None,
             pending: None,
             streaming: None,
+            busy: false,
+            copied: false,
+            auto_ask: args.ask_now,
         }
     }
 
     fn answer_text(&self) -> String {
         self.conversation
             .iter()
+            .filter(|exchange| !exchange.error)
             .map(|exchange| exchange.answer.clone())
             .collect::<Vec<_>>()
             .join("\n\n")
     }
 
-    fn submit(&mut self) {
+    /// Parte con la richiesta: la rete vive su un thread, l'interfaccia aspetta.
+    fn submit(&mut self, ctx: &egui::Context) {
         let text = self.question.trim().to_owned();
+        if self.busy {
+            return;
+        }
         if text.is_empty() {
             self.status = "Scrivi una domanda prima di inviare.".to_owned();
             return;
         }
-        if self.bridge.is_some() {
-            // La risposta arriva dal dock Python: qui si mostra solo la domanda
-            // e si aspetta `status`/`partial`/`reply`.
-            emit(&format!(
-                "{{\"type\":\"ask\",\"text\":{}}}",
-                json_string(&text)
-            ));
-            self.pending = Some(text.clone());
-            self.streaming = None;
-            self.question.clear();
-            self.status = "NOKK sta pensando…".to_owned();
+        if !self.api.configured() {
+            self.status = if self.api.api_key.is_empty() {
+                "Chiave API mancante: creala in NOKK → Impostazioni → API.".to_owned()
+            } else {
+                "Indica l'indirizzo di NOKK in dock.json.".to_owned()
+            };
             return;
         }
-        // Senza bridge la risposta è quella passata da `--answer`: serve solo
-        // per guardare l'aspetto della finestra.
-        let answer = self.answer.clone();
-        self.conversation.push(Exchange {
-            question: text,
-            answer,
-            error: false,
+        let api = self.api.clone();
+        let image = self.image.take();
+        let history = self.history.clone();
+        let (tx, rx) = mpsc::channel();
+        self.worker = Some(rx);
+        self.busy = true;
+        self.pending = Some(text.clone());
+        self.streaming = None;
+        self.attachment = None;
+        self.question.clear();
+        self.status = "NOKK sta pensando…".to_owned();
+        let repaint = ctx.clone();
+        let painter = ctx.clone();
+        std::thread::spawn(move || {
+            let events = tx.clone();
+            let result = api::ask(&api, &text, image.as_ref(), &history, &move |event| {
+                let _ = events.send(event);
+                painter.request_repaint();
+            });
+            match result {
+                Ok(reply) => {
+                    let _ = tx.send(AskEvent::Reply(reply));
+                }
+                Err(message) => {
+                    let _ = tx.send(AskEvent::Error(message));
+                }
+            }
+            repaint.request_repaint();
         });
-        self.status = "Risposta pronta · adesso".to_owned();
     }
 
-    /// Svuota la coda dei messaggi arrivati dal dock Python.
-    fn pump(&mut self, ctx: &egui::Context) {
-        let Some(rx) = &self.bridge else { return };
+    /// Svuota la coda degli eventi arrivati dal thread della richiesta.
+    fn pump(&mut self) {
+        let Some(rx) = &self.worker else { return };
         loop {
             match rx.try_recv() {
-                Ok(Incoming::Ask { text }) => {
-                    self.pending = Some(text);
-                    self.streaming = None;
-                    self.status = "NOKK sta pensando…".to_owned();
-                }
-                Ok(Incoming::Status { text }) => self.status = text,
-                Ok(Incoming::Partial { text }) => {
+                Ok(AskEvent::Status(text)) => self.status = text,
+                Ok(AskEvent::Partial(text)) => {
                     self.status = format!("NOKK sta scrivendo… {} caratteri", text.chars().count());
                     self.streaming = Some(text);
                 }
-                Ok(Incoming::Reply { text }) => {
+                Ok(AskEvent::Reply(text)) => {
                     let question = self.pending.take().unwrap_or_default();
+                    self.history.push(("user".to_owned(), question.clone()));
+                    self.history.push(("assistant".to_owned(), text.clone()));
+                    self.history = self.history.split_off(self.history.len().saturating_sub(12));
                     self.conversation.push(Exchange {
                         question,
                         answer: text,
                         error: false,
                     });
                     self.streaming = None;
+                    self.busy = false;
                     self.status = "Risposta pronta.".to_owned();
                 }
-                Ok(Incoming::Error { message }) => {
+                Ok(AskEvent::Error(message)) => {
                     let question = self.pending.take().unwrap_or_default();
                     self.conversation.push(Exchange {
                         question,
@@ -321,42 +289,37 @@ impl AskApp {
                         error: true,
                     });
                     self.streaming = None;
+                    self.busy = false;
                     self.status = "Richiesta non riuscita.".to_owned();
                 }
-                Ok(Incoming::Close) => {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    self.busy = false;
                     break;
                 }
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => break,
             }
         }
     }
 }
 
 fn main() -> eframe::Result {
-    let config = Config::from_args();
-    // Su Xvfb e su alcuni server senza compositor non esiste un visual ARGB:
-    // `--opaque` disegna la finestra senza trasparenza (utile per screenshot
-    // e per ambienti senza compositing).
-    let transparent = !std::env::args().any(|arg| arg == "--opaque");
+    let args = Args::parse();
+    let opaque = args.opaque;
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([740.0, 620.0])
             .with_min_inner_size([560.0, 420.0])
-            // Niente barra del titolo, come nel pannello Tk. Lo sfondo della
-            // finestra è trasparente, quindi gli angoli arrotondati del
-            // pannello sono veri e non un rettangolo nero intorno.
+            // Niente barra del titolo: lo sfondo trasparente lascia vedere gli
+            // angoli arrotondati del pannello invece di un rettangolo nero.
             .with_decorations(false)
-            .with_transparent(transparent),
+            .with_transparent(!opaque),
         centered: true,
         ..Default::default()
     };
-    let bridge = std::env::args().any(|arg| arg == "--bridge");
     eframe::run_native(
         "Chiedi a NOKK",
         options,
-        Box::new(move |cc| Ok(Box::new(AskApp::new(cc, config, bridge)))),
+        Box::new(move |cc| Ok(Box::new(AskApp::new(cc, args)))),
     )
 }
 
@@ -369,10 +332,12 @@ impl eframe::App for AskApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        self.pump(&ctx);
-        if self.bridge.is_some() && !self.ready_sent {
-            self.ready_sent = true;
-            emit("{\"type\":\"ready\"}");
+        self.pump();
+        if self.auto_ask {
+            self.auto_ask = false;
+            if !self.question.trim().is_empty() {
+                self.submit(&ctx);
+            }
         }
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -390,8 +355,7 @@ impl eframe::App for AskApp {
         );
 
         // Senza barra del titolo ci si sposta afferrando il pannello; i widget
-        // creati dopo hanno la precedenza, quindi il trascinamento vale solo
-        // sulle zone vuote.
+        // creati dopo hanno la precedenza, quindi vale solo sulle zone vuote.
         let grip = ui.interact(panel, ui.scope_id().with("trascina"), egui::Sense::drag());
         if grip.drag_started() {
             ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
@@ -405,13 +369,13 @@ impl eframe::App for AskApp {
                 .max_rect(panel.shrink2(Vec2::new(22.0, 20.0)))
                 .layout(egui::Layout::top_down(egui::Align::Min)),
         );
-        self.body(&mut content);
+        self.body(&mut content, &ctx);
     }
 }
 
 impl AskApp {
-    fn body(&mut self, ui: &mut egui::Ui) {
-        self.search_bar(ui);
+    fn body(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        self.search_bar(ui, ctx);
         self.section(ui, "ALLEGATI");
         self.attachment_card(ui);
         self.section(ui, "CONVERSAZIONE");
@@ -430,7 +394,7 @@ impl AskApp {
         ui.add_space(2.0);
     }
 
-    fn search_bar(&mut self, ui: &mut egui::Ui) {
+    fn search_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let height = 48.0;
         let width = ui.available_width();
         let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::hover());
@@ -443,7 +407,7 @@ impl AskApp {
             egui::StrokeKind::Inside,
         );
 
-        // Lente disegnata a mano: cerchio + manico, antialiasing del painter.
+        // Lente disegnata a mano: cerchio + manico.
         let lens = egui::pos2(rect.left() + 24.0, rect.center().y);
         painter.circle_stroke(lens, 7.5, Stroke::new(1.7, self.palette.muted));
         painter.line_segment(
@@ -474,14 +438,14 @@ impl AskApp {
             .desired_width(f32::INFINITY);
         let edit_response = field.add(edit);
         if edit_response.lost_focus() && field.input(|i| i.key_pressed(egui::Key::Enter)) {
-            self.submit();
+            self.submit(ctx);
         }
 
         if pill(ui, close_rect, "\u{00d7}", false, &self.palette).clicked() {
-            ctx_close(ui);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         if pill(ui, send_rect, "Invia", true, &self.palette).clicked() {
-            self.submit();
+            self.submit(ctx);
         }
     }
 
@@ -490,7 +454,8 @@ impl AskApp {
             Vec2::new(ui.available_width(), 84.0),
             egui::Sense::hover(),
         );
-        ui.painter().rect_filled(rect, CornerRadius::same(14), self.palette.soft);
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(14), self.palette.soft);
 
         let mut row = ui.new_child(
             egui::UiBuilder::new()
@@ -498,7 +463,7 @@ impl AskApp {
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
 
-        let mut remove = None;
+        let mut removed = false;
         match &self.attachment {
             Some(attachment) => {
                 if let Some(texture) = &attachment.texture {
@@ -535,17 +500,25 @@ impl AskApp {
             }
         }
 
-        let chip = chip_rect(rect.right() - 16.0, 84.0, rect.center().y);
-        let label = if self.attachment.is_some() {
-            "Rimuovi"
+        // La cattura schermo non è ancora in Rust: senza allegato si spiega
+        // come passarne uno invece di mostrare un pulsante che non fa nulla.
+        if self.attachment.is_some() {
+            let chip = chip_rect(rect.right() - 16.0, 84.0, rect.center().y);
+            if pill(&mut row, chip, "Rimuovi", false, &self.palette).clicked() {
+                removed = true;
+            }
         } else {
-            "Cattura"
-        };
-        if pill(&mut row, chip, label, false, &self.palette).clicked() {
-            remove = Some(());
+            row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    RichText::new("avvia con --image file.png")
+                        .size(11.5)
+                        .color(self.palette.muted),
+                );
+            });
         }
-        if remove.is_some() && self.attachment.is_some() {
+        if removed {
             self.attachment = None;
+            self.image = None;
             self.status = "Allegato rimosso.".to_owned();
         }
     }
@@ -564,7 +537,7 @@ impl AskApp {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(&mut area, |ui| {
-                if self.conversation.is_empty() {
+                if self.conversation.is_empty() && self.pending.is_none() {
                     let intro = match &self.attachment {
                         Some(_) => {
                             "Screenshot allegato: scrivi cosa vuoi sapere e premi Invia. \
@@ -600,8 +573,7 @@ impl AskApp {
                     ui.label(RichText::new(&exchange.answer).size(14.0).color(color));
                     ui.add_space(16.0);
                 }
-                // Domanda già inviata, risposta non ancora arrivata: il ricambio
-                // di stato avviene con i messaggi del dock Python.
+                // Domanda già inviata, risposta non ancora arrivata.
                 if let Some(pending) = &self.pending {
                     label_muted(ui, "Tu", &self.palette);
                     ui.add_space(4.0);
@@ -673,24 +645,12 @@ impl AskApp {
     }
 }
 
-impl Drop for AskApp {
-    fn drop(&mut self) {
-        if self.bridge.is_some() {
-            emit("{\"type\":\"closed\"}");
-        }
-    }
-}
+// ---------------------------------------------------------------- widget
 
 /// Etichetta «Tu»/«NOKK» sopra i blocchi della conversazione.
 fn label_muted(ui: &mut egui::Ui, text: &str, palette: &Palette) {
     ui.label(RichText::new(text).size(10.0).color(palette.muted).strong());
 }
-
-fn ctx_close(ui: &mut egui::Ui) {
-    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-}
-
-// ---------------------------------------------------------------- widget
 
 /// Chip del launcher: rettangolo arrotondato, testo centrato, hover.
 /// Si disegna a mano perché il `Button` di egui non si allinea alla griglia
