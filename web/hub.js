@@ -70,6 +70,10 @@ const els = {
   worldGo: document.getElementById("world-go"),
   worldStatus: document.getElementById("world-status"),
   godseyeStatus: document.getElementById("godseye-status"),
+  godseyeOpen: document.getElementById("godseye-open"),
+  godseyeUrl: document.getElementById("godseye-url"),
+  godseyeSave: document.getElementById("godseye-save"),
+  godseyeSaved: document.getElementById("godseye-saved"),
   worldResult: document.getElementById("world-result"),
 };
 
@@ -974,6 +978,14 @@ async function refreshGodseyeStatus() {
   try {
     const response = await fetch("/api/godseye", { cache: "no-store" });
     const data = await response.json().catch(() => ({}));
+    /* The address is shared by every device: show the saved one, not a guess. */
+    if (els.godseyeUrl && document.activeElement !== els.godseyeUrl) {
+      els.godseyeUrl.value = data.address || "";
+      els.godseyeUrl.placeholder = data.url || "http://localhost:4173";
+    }
+    if (els.godseyeOpen && typeof data.url === "string" && data.url) {
+      els.godseyeOpen.href = data.url;
+    }
     if (data.reachable) {
       els.godseyeStatus.textContent =
         `God's Eye View: ${data.url} · ${data.tools} strumenti`;
@@ -989,6 +1001,50 @@ async function refreshGodseyeStatus() {
     }
   } catch {
     els.godseyeStatus.textContent = "God's Eye View non raggiungibile";
+  }
+}
+
+async function saveGodseyeAddress() {
+  if (!els.godseyeUrl || !els.godseyeSaved) return;
+  const address = els.godseyeUrl.value.trim().replace(/\/+$/, "");
+  if (address) {
+    let parsed;
+    try {
+      parsed = new URL(address);
+    } catch {
+      els.godseyeSaved.textContent =
+        "Scrivi un indirizzo che inizi con http:// o https://.";
+      return;
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      els.godseyeSaved.textContent =
+        "Scrivi un indirizzo che inizi con http:// o https://.";
+      return;
+    }
+  }
+  els.godseyeSave.disabled = true;
+  els.godseyeSaved.textContent = "Salvo…";
+  try {
+    const response = await fetch("/api/hub", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ gods_eye_url: address }),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || "Indirizzo non salvato.");
+    els.godseyeUrl.value = typeof result.gods_eye_url === "string"
+      ? result.gods_eye_url
+      : "";
+    /* A different address means a different frame: mount it again. */
+    if (els.worldResult) els.worldResult.replaceChildren();
+    els.godseyeSaved.textContent = address
+      ? `Indirizzo salvato: ${address}`
+      : "Indirizzo salvato: torno a quello predefinito del server.";
+    await refreshGodseyeStatus();
+  } catch (error) {
+    els.godseyeSaved.textContent = error.message || "Indirizzo non salvato.";
+  } finally {
+    els.godseyeSave.disabled = false;
   }
 }
 
@@ -1209,6 +1265,12 @@ els.worldAction.addEventListener("change", () => {
   saveWorldSettings();
 });
 els.worldGo.addEventListener("click", showWorld);
+if (els.godseyeSave) els.godseyeSave.addEventListener("click", saveGodseyeAddress);
+if (els.godseyeUrl) {
+  els.godseyeUrl.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") saveGodseyeAddress();
+  });
+}
 els.worldQuery.addEventListener("keydown", (event) => {
   if (event.key === "Enter") showWorld();
 });

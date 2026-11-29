@@ -160,7 +160,7 @@ class AppRouteTests(unittest.TestCase):
             status = json.loads(response.read())
         self.assertTrue(status["reachable"])
         self.assertEqual(status["tools"], 1)
-        self.assertEqual(status["url"], app.GODS_EYE_URL)
+        self.assertEqual(status["url"], app.GODS_EYE_DEFAULT_URL)
         self.assertTrue(status["embed"].endswith("/?embed=1"))
 
     def test_godseye_route_returns_the_globe_link(self):
@@ -272,6 +272,43 @@ class AppRouteTests(unittest.TestCase):
         self.assertEqual(raised.exception.code, 400)
         payload = json.loads(raised.exception.read())
         self.assertIn("http", payload["error"])
+
+    def test_hub_address_moves_the_globe_and_the_frame_policy(self):
+        saved = self.request_json(
+            "/api/hub", {"gods_eye_url": "http://192.168.1.50:4173/"}
+        )
+        self.assertEqual(saved["gods_eye_url"], "http://192.168.1.50:4173")
+        app.godseye_cache.update({"at": 0.0, "tools": None})
+        with patch(
+            "app._godseye_rpc",
+            return_value={"tools": [{"name": "aircraft_in_area"}]},
+        ), urlopen(f"{self.base_url}/api/godseye") as response:
+            status = json.loads(response.read())
+        self.assertEqual(status["url"], "http://192.168.1.50:4173")
+        self.assertEqual(status["embed"], "http://192.168.1.50:4173/?embed=1")
+        self.assertEqual(status["address"], "http://192.168.1.50:4173")
+        with urlopen(f"{self.base_url}/hub") as response:
+            policy = response.headers.get("Content-Security-Policy")
+        self.assertIn("frame-src https://embed.windy.com http://192.168.1.50:4173", policy)
+
+    def test_hub_address_falls_back_to_the_server_default(self):
+        self.request_json("/api/hub", {"gods_eye_url": "http://192.168.1.50:4173"})
+        self.request_json("/api/hub", {"gods_eye_url": ""})
+        app.godseye_cache.update({"at": 0.0, "tools": None})
+        with patch(
+            "app._godseye_rpc",
+            return_value={"tools": [{"name": "aircraft_in_area"}]},
+        ), urlopen(f"{self.base_url}/api/godseye") as response:
+            status = json.loads(response.read())
+        self.assertEqual(status["address"], "")
+        self.assertEqual(status["url"], app.GODS_EYE_DEFAULT_URL)
+
+    def test_hub_address_rejects_a_foreign_scheme(self):
+        with self.assertRaises(HTTPError) as raised:
+            self.request_json("/api/hub", {"gods_eye_url": "javascript:alert(1)"})
+        self.assertEqual(raised.exception.code, 400)
+        payload = json.loads(raised.exception.read())
+        self.assertIn("God's Eye View", payload["error"])
 
     def test_reminder_endpoint_saves_the_deadline(self):
         payload = self.request_json(
@@ -507,7 +544,7 @@ class AppRouteTests(unittest.TestCase):
                     self.assertIn("media-src 'self' https: http: blob:", policy)
                     self.assertIn("img-src 'self' data: https:", policy)
                     self.assertIn("frame-src https://embed.windy.com", policy)
-                    self.assertIn(app.GODS_EYE_FRAME_ORIGIN, policy)
+                    self.assertIn(app.gods_eye_frame_origin(), policy)
         self.assertIn('id="ptt"', assets["/hub"])
         self.assertIn('id="stop-button"', assets["/hub"])
         self.assertIn("function interrupt", assets["/hub.js"])

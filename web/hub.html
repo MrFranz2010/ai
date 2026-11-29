@@ -136,6 +136,22 @@
         </label>
         <button class="hub-world-go" id="world-go" type="button">Mostra</button>
         <p class="hub-world-status" id="godseye-status" role="status"></p>
+        <p class="hub-world-status">
+          <a id="godseye-open" href="#" target="_blank" rel="noopener">Apri la GUI in una scheda</a>
+        </p>
+        <details class="hub-world-address" id="godseye-address">
+          <summary>Indirizzo di God's Eye View</summary>
+          <p class="hub-world-status">
+            Da telefono o tablet usa l'IP della macchina che lo esegue
+            (es. http://192.168.1.50:4173), non 127.0.0.1: quello vale solo
+            sul computer stesso.
+          </p>
+          <label class="hub-settings-field">Indirizzo
+            <input id="godseye-url" type="text" maxlength="300" placeholder="http://localhost:4173" autocomplete="off" spellcheck="false">
+          </label>
+          <button class="hub-world-go" id="godseye-save" type="button">Salva indirizzo</button>
+          <p class="hub-world-status" id="godseye-saved" role="status"></p>
+        </details>
         <p class="hub-world-status" id="world-status" role="status"></p>
         <div class="hub-world-result" id="world-result"></div>
       </div>
