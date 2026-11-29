@@ -464,6 +464,33 @@ APP_TOOLS = [
         },
     },
     {
+        "name": "godseye",
+        "description": (
+            "Usa il globo God's Eye View installato in locale (aerei, navi, "
+            "satelliti, telecamere pubbliche, incendi, terremoti) e restituisce "
+            "il link che apre la vista esatta nel hub. Usalo quando l'utente "
+            "chiede il god's eye, il globo o di vedere una zona dall'alto."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": [
+                        "planes", "cameras", "satellites", "globe",
+                        "situation", "military", "earthquakes",
+                    ],
+                },
+                "city": {
+                    "type": "string",
+                    "description": "Città da guardare; se manca vale quella del meteo.",
+                },
+            },
+            "required": ["action"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "world_view",
         "description": (
             "Mostra nel hub una vista da 'occhio di dio': immagini da Wikimedia "
@@ -5571,6 +5598,178 @@ def world_view(arguments):
     return {"reply": reply, "view": view}
 
 
+# God's Eye View (github.com/bilawalsidhu/gods-eye-view) runs on the same
+# machine and serves its tools over MCP at /mcp. NOKK asks it from the server,
+# so the browser needs no MCP client and the local transport stays local.
+
+GODS_EYE_URL = os.environ.get("GODS_EYE_URL", "http://localhost:4173").rstrip("/")
+GODS_EYE_TIMEOUT = 30
+GODS_EYE_ACTIONS = {
+    "planes": "aircraft_in_area",
+    "cameras": "find_cctv_cameras",
+    "satellites": "satellites_overhead",
+    "globe": "show_in_gods_eye_view",
+    "situation": "situation_brief",
+    "military": "military_awareness",
+    "earthquakes": "get_earthquakes",
+}
+GODS_EYE_TITLES = {
+    "aircraft_in_area": "Aerei in zona · God's Eye View",
+    "find_cctv_cameras": "Telecamere pubbliche · God's Eye View",
+    "satellites_overhead": "Satelliti sopra la zona · God's Eye View",
+    "show_in_gods_eye_view": "Globo God's Eye View",
+    "situation_brief": "Situazione della zona · God's Eye View",
+    "military_awareness": "Traffico militare · God's Eye View",
+    "get_earthquakes": "Terremoti · God's Eye View",
+}
+GODS_EYE_AREA_ACTIONS = frozenset({
+    "planes", "cameras", "satellites", "globe", "situation", "military",
+})
+godseye_cache = {"at": 0.0, "tools": None}
+godseye_cache_lock = threading.Lock()
+
+
+def _godseye_rpc(method, params, timeout=GODS_EYE_TIMEOUT):
+    payload = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+    request = Request(
+        f"{GODS_EYE_URL}/mcp",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            body = response.read().decode("utf-8")
+    except HTTPError as error:
+        status = error.code
+        error.close()
+        raise RuntimeError(
+            f"God's Eye View ha rifiutato la richiesta (HTTP {status})."
+        ) from None
+    except (URLError, OSError, TimeoutError):
+        raise RuntimeError(
+            "God's Eye View non risponde: avvialo con npm run dev su "
+            f"{GODS_EYE_URL} e riprova."
+        ) from None
+    try:
+        answer = json.loads(body)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        raise RuntimeError("God's Eye View ha risposto in modo non valido.") from None
+    if not isinstance(answer, dict):
+        raise RuntimeError("God's Eye View ha risposto in modo non valido.")
+    failure = answer.get("error")
+    if failure:
+        if isinstance(failure, dict):
+            failure = failure.get("message") or "errore sconosciuto"
+        raise RuntimeError(f"God's Eye View: {failure}")
+    result = answer.get("result")
+    return result if isinstance(result, dict) else {}
+
+
+def godseye_tools(refresh=False):
+    now = time.time()
+    with godseye_cache_lock:
+        cached = dict(godseye_cache)
+    if not refresh and cached["tools"] is not None and now - cached["at"] < 120:
+        return cached["tools"]
+    result = _godseye_rpc("tools/list", {})
+    tools = [
+        item.get("name")
+        for item in result.get("tools") or []
+        if isinstance(item, dict) and isinstance(item.get("name"), str)
+    ]
+    with godseye_cache_lock:
+        godseye_cache.update({"at": time.time(), "tools": tools})
+    return tools
+
+
+def godseye_status():
+    try:
+        tools = godseye_tools()
+    except RuntimeError as error:
+        return {
+            "configured": True, "url": GODS_EYE_URL, "reachable": False,
+            "tools": 0, "error": str(error),
+        }
+    return {
+        "configured": True, "url": GODS_EYE_URL, "reachable": True,
+        "tools": len(tools), "error": "",
+    }
+
+
+def _godseye_payload(result):
+    """MCP answers carry the summary and the data structured or as JSON text."""
+    data = result.get("structuredContent")
+    summary = ""
+    if isinstance(data, dict) and isinstance(data.get("summary"), str):
+        summary = data["summary"]
+    for item in result.get("content") or []:
+        if not isinstance(item, dict) or item.get("type") != "text":
+            continue
+        text = item.get("text")
+        if not isinstance(text, str):
+            continue
+        try:
+            parsed = json.loads(text)
+        except (json.JSONDecodeError, ValueError):
+            continue
+        if not isinstance(parsed, dict):
+            continue
+        if not summary and isinstance(parsed.get("summary"), str):
+            summary = parsed["summary"]
+        if not isinstance(data, dict) and isinstance(parsed.get("data"), dict):
+            data = parsed["data"]
+    return summary, data if isinstance(data, dict) else {}
+
+
+def godseye_call(tool, arguments=None):
+    if tool == "panel_request":
+        raise ValueError("Quello strumento serve solo al pannello di God's Eye View.")
+    if not isinstance(arguments, dict):
+        raise ValueError("Gli argomenti per God's Eye View devono essere un oggetto.")
+    result = _godseye_rpc("tools/call", {"name": tool, "arguments": arguments})
+    summary, data = _godseye_payload(result)
+    if result.get("isError"):
+        raise RuntimeError(summary or f"God's Eye View non ha completato {tool}.")
+    url = data.get("url") if isinstance(data.get("url"), str) else ""
+    return {"tool": tool, "summary": summary, "data": data, "url": url}
+
+
+def godseye_request(arguments):
+    """Map a hub action to a God's Eye View tool and return its link."""
+    action = arguments.get("action")
+    tool = GODS_EYE_ACTIONS.get(action)
+    if tool is None:
+        raise ValueError(
+            "Scegli aerei, telecamere, satelliti, globo, situazione, "
+            "militare o terremoti."
+        )
+    call_arguments = {}
+    place = ""
+    if action in GODS_EYE_AREA_ACTIONS:
+        resolved = world_city(arguments.get("city"))
+        place = resolved["name"]
+        call_arguments = {"area": {"place": place}}
+    outcome = godseye_call(tool, call_arguments)
+    summary = outcome["summary"] or ""
+    view = {
+        "kind": "godseye",
+        "tool": tool,
+        "place": place,
+        "title": GODS_EYE_TITLES.get(tool, "God's Eye View"),
+        "subtitle": summary or f"Vista pronta su {GODS_EYE_URL}",
+        "url": outcome["url"],
+    }
+    reply = summary or (
+        f"God's Eye View ha preparato {GODS_EYE_TITLES.get(tool, 'la vista')}."
+    )
+    if outcome["url"]:
+        if not reply.endswith((".", "!", "?")):
+            reply += "."
+        reply += " Il link apre il globo sulla stessa vista."
+    return {"reply": reply, "view": view, "url": outcome["url"], "tool": tool}
+
+
 def _telegram_reminder_now():
     return _local_now(TELEGRAM_REMINDER_TIMEZONE)
 
@@ -6242,6 +6441,8 @@ def execute_app_tool(name, arguments):
         raise ValueError("Argomenti dello strumento non validi.")
     if name == "world_view":
         return world_view(arguments)
+    if name == "godseye":
+        return godseye_request(arguments)
     if name == "save_timetable":
         return save_timetable_from_tool(arguments)
     if name == "get_app_data":
@@ -6638,6 +6839,9 @@ class AppHandler(BaseHTTPRequestHandler):
         if self.path == "/api/weather":
             self._send_weather()
             return
+        if self.path == "/api/godseye":
+            self._send_json(200, godseye_status())
+            return
         if self.path == "/api/export":
             body = json.dumps(export_snapshot(), ensure_ascii=False, indent=2)
             self._send_download(
@@ -6747,7 +6951,7 @@ class AppHandler(BaseHTTPRequestHandler):
             "/api/config", "/api/chat", "/api/workflows", "/api/extract",
             "/api/planner", "/api/reminders", "/api/telegram",
             "/api/google-calendar", "/api/api-keys", "/api/transcribe",
-            "/api/world",
+            "/api/world", "/api/godseye",
         } and not approval_match:
             self._send_json(404, {"error": "Endpoint non trovato."})
             return
@@ -6761,6 +6965,8 @@ class AppHandler(BaseHTTPRequestHandler):
                 self._save_config(data)
             elif self.path == "/api/world":
                 self._send_world(data)
+            elif self.path == "/api/godseye":
+                self._send_godseye(data)
             elif self.path == "/api/telegram":
                 self._save_telegram(data)
             elif self.path == "/api/chat":
@@ -6847,6 +7053,19 @@ class AppHandler(BaseHTTPRequestHandler):
             })
             return
         self._send_json(200, {"configured": True, **weather})
+
+    def _send_godseye(self, data):
+        """Bridge to the local God's Eye View MCP server."""
+        try:
+            result = godseye_request(data)
+        except ValueError as error:
+            self._send_json(400, {"error": str(error)})
+            return
+        except RuntimeError as error:
+            self.log_error("God's Eye View non disponibile: %s", error)
+            self._send_json(503, {"error": str(error)})
+            return
+        self._send_json(200, result)
 
     def _send_world(self, data):
         """The hub's god's eye: images, planes or webcams on request."""

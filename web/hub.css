@@ -421,6 +421,17 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   border-radius: 10px;
   background: var(--panel);
 }
+.world-open {
+  align-self: flex-start;
+  padding: 9px 14px;
+  border-radius: 9px;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--accent-contrast, #191817);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+}
 .world-link { font-size: 12px; color: var(--accent); text-decoration: none; }
 .world-link:hover { text-decoration: underline; }
 

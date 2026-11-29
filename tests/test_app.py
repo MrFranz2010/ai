@@ -128,6 +128,47 @@ class AppRouteTests(unittest.TestCase):
             return json.loads(response.read())
 
 
+    def test_godseye_status_reports_the_local_globe(self):
+        app.godseye_cache.update({"at": 0.0, "tools": None})
+        with patch(
+            "app._godseye_rpc",
+            return_value={"tools": [{"name": "aircraft_in_area"}]},
+        ), urlopen(f"{self.base_url}/api/godseye") as response:
+            status = json.loads(response.read())
+        self.assertTrue(status["reachable"])
+        self.assertEqual(status["tools"], 1)
+        self.assertEqual(status["url"], app.GODS_EYE_URL)
+
+    def test_godseye_route_returns_the_globe_link(self):
+        place = {"name": "Milano", "country": "IT", "latitude": 45.4642,
+                 "longitude": 9.19}
+        call = {"structuredContent": {
+            "summary": "3 aerei sopra Milano",
+            "url": "http://localhost:4173/?view=milano",
+        }}
+        with patch("app.world_city", return_value=place), patch(
+            "app._godseye_rpc", return_value=call
+        ):
+            result = self.request_json(
+                "/api/godseye", {"action": "planes", "city": "Milano"}
+            )
+        self.assertEqual(result["view"]["kind"], "godseye")
+        self.assertEqual(result["url"], "http://localhost:4173/?view=milano")
+        self.assertIn("3 aerei", result["reply"])
+
+    def test_godseye_route_reports_a_stopped_globe(self):
+        place = {"name": "Milano", "country": "IT", "latitude": 45.4642,
+                 "longitude": 9.19}
+        with patch("app.world_city", return_value=place), patch(
+            "app._godseye_rpc", side_effect=RuntimeError("God's Eye View non risponde")
+        ):
+            with self.assertRaises(HTTPError) as raised:
+                self.request_json(
+                    "/api/godseye", {"action": "planes", "city": "Milano"}
+                )
+        self.assertEqual(raised.exception.code, 503)
+        self.assertIn("non risponde", json.loads(raised.exception.read())["error"])
+
     def test_world_endpoint_draws_the_planes_over_a_city(self):
         payload = {"ac": [
             {"hex": "abc123", "flight": "TEST1", "lat": 45.47, "lon": 9.19,
@@ -397,6 +438,11 @@ class AppRouteTests(unittest.TestCase):
         self.assertIn("function renderWorldView", assets["/hub.js"])
         self.assertIn("/api/world", assets["/hub.js"])
         self.assertIn("function openWorld", assets["/hub.js"])
+        self.assertIn('id="godseye-status"', assets["/hub"])
+        self.assertIn("GODS_EYE_ACTIONS", assets["/hub.js"])
+        self.assertIn("/api/godseye", assets["/hub.js"])
+        self.assertIn("gev_planes", assets["/hub"])
+        self.assertIn(".world-open", assets["/hub.css"])
         self.assertIn(".world-images", assets["/hub.css"])
         self.assertIn(".world-frame", assets["/hub.css"])
         self.assertIn('localStorage.getItem("nokk-theme")', assets["/hub"])
@@ -2670,6 +2716,72 @@ class WorldViewTests(unittest.TestCase):
         with patch.dict(app.config, {"weather_city": ""}):
             with self.assertRaises(ValueError):
                 app.world_city("")
+
+
+class GodsEyeTests(unittest.TestCase):
+    def setUp(self):
+        app.godseye_cache.update({"at": 0.0, "tools": None})
+
+    def test_action_maps_to_a_gods_eye_view_tool(self):
+        place = {"name": "Milano", "country": "IT", "latitude": 45.46,
+                 "longitude": 9.19}
+        calls = []
+
+        def fake_rpc(method, params, timeout=30):
+            calls.append((method, params))
+            return {
+                "structuredContent": {
+                    "summary": "3 aerei sopra Milano",
+                    "url": "http://localhost:4173/?view=milano",
+                },
+                "content": [{"type": "text", "text": "3 aerei sopra Milano"}],
+            }
+
+        with patch("app.world_city", return_value=place), patch(
+            "app._godseye_rpc", side_effect=fake_rpc
+        ):
+            result = app.godseye_request({"action": "planes", "city": "Milano"})
+        self.assertEqual(result["tool"], "aircraft_in_area")
+        self.assertEqual(calls[-1][0], "tools/call")
+        self.assertEqual(calls[-1][1]["arguments"], {"area": {"place": "Milano"}})
+        self.assertEqual(result["view"]["kind"], "godseye")
+        self.assertEqual(result["view"]["place"], "Milano")
+        self.assertIn("3 aerei", result["reply"])
+
+    def test_earthquakes_need_no_city(self):
+        with patch("app.world_city") as place, patch(
+            "app._godseye_rpc",
+            return_value={"structuredContent": {"summary": "2 terremoti"}},
+        ):
+            result = app.godseye_request({"action": "earthquakes"})
+        place.assert_not_called()
+        self.assertEqual(result["tool"], "get_earthquakes")
+        self.assertEqual(result["view"]["url"], "")
+
+    def test_the_summary_is_read_from_the_text_payload(self):
+        result = {
+            "content": [{"type": "text", "text": json.dumps({
+                "summary": "1 satellite",
+                "data": {"url": "http://localhost:4173/sat"},
+            })}],
+        }
+        summary, data = app._godseye_payload(result)
+        self.assertEqual(summary, "1 satellite")
+        self.assertEqual(data["url"], "http://localhost:4173/sat")
+
+    def test_unknown_action_is_rejected(self):
+        with self.assertRaises(ValueError):
+            app.godseye_request({"action": "tutto"})
+
+    def test_the_panel_only_tool_is_not_forwarded(self):
+        with self.assertRaises(ValueError):
+            app.godseye_call("panel_request", {})
+
+    def test_a_stopped_globe_says_how_to_start_it(self):
+        with patch("app.urlopen", side_effect=OSError("connessione rifiutata")):
+            with self.assertRaises(RuntimeError) as raised:
+                app.godseye_call("aircraft_in_area", {"area": {"place": "Milano"}})
+        self.assertIn("npm run dev", str(raised.exception))
 
 
 class ToolLimitTests(unittest.TestCase):

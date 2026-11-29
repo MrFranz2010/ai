@@ -6,6 +6,12 @@ const PLANNER_REFRESH_MS = 60 * 1000;
 const JOB_POLL_MS = 800;
 const JOB_TIMEOUT_MS = 120 * 1000;
 const WORLD_STORAGE_KEY = "nokk-hub-world-v1";
+const GODS_EYE_ACTIONS = {
+  gev_planes: "planes",
+  gev_cameras: "cameras",
+  gev_satellites: "satellites",
+  gev_globe: "globe",
+};
 
 const WIDGETS = [
   { id: "clock", label: "Orologio" },
@@ -56,6 +62,7 @@ const els = {
   worldQueryField: document.getElementById("world-query-field"),
   worldGo: document.getElementById("world-go"),
   worldStatus: document.getElementById("world-status"),
+  godseyeStatus: document.getElementById("godseye-status"),
   worldResult: document.getElementById("world-result"),
 };
 
@@ -669,6 +676,20 @@ function renderWorldView(view, container) {
       list.append(element("li", "widget-empty", "Nessun aereo adesso."));
     }
     card.append(list);
+  } else if (view.kind === "godseye") {
+    if (typeof view.url === "string" && view.url.startsWith("http")) {
+      const link = document.createElement("a");
+      link.className = "world-open";
+      link.href = view.url;
+      link.target = "_blank";
+      link.rel = "noreferrer noopener";
+      link.textContent = "Apri in God's Eye View";
+      card.append(link);
+    } else {
+      card.append(element(
+        "p", "widget-empty", "God's Eye View non ha restituito un link.",
+      ));
+    }
   } else if (view.kind === "webcams") {
     if (typeof view.embed === "string" && view.embed.startsWith("https://")) {
       const frame = document.createElement("iframe");
@@ -724,6 +745,7 @@ function openWorld() {
     els.worldAction.value = stored.action;
   }
   syncWorldFields();
+  refreshGodseyeStatus();
   els.world.hidden = false;
   els.worldButton.setAttribute("aria-expanded", "true");
 }
@@ -733,23 +755,47 @@ function closeWorld() {
   els.worldButton.setAttribute("aria-expanded", "false");
 }
 
+async function refreshGodseyeStatus() {
+  if (!els.godseyeStatus) return;
+  try {
+    const response = await fetch("/api/godseye", { cache: "no-store" });
+    const data = await response.json().catch(() => ({}));
+    if (data.reachable) {
+      els.godseyeStatus.textContent =
+        `God's Eye View: ${data.url} · ${data.tools} strumenti`;
+    } else {
+      els.godseyeStatus.textContent = data.error || "God's Eye View non raggiungibile";
+    }
+  } catch {
+    els.godseyeStatus.textContent = "God's Eye View non raggiungibile";
+  }
+}
+
 async function showWorld() {
   const action = els.worldAction.value;
   const city = els.worldCity.value.trim();
   const query = els.worldQuery.value.trim();
+  const godseye = GODS_EYE_ACTIONS[action];
   if (action === "images" && !query && !city) {
     els.worldStatus.textContent = "Scrivi cosa cercare.";
     els.worldQuery.focus();
     return;
   }
+  if (godseye && !city) {
+    els.worldStatus.textContent = "Scrivi la città da guardare sul globo.";
+    els.worldCity.focus();
+    return;
+  }
   saveWorldSettings();
   els.worldGo.disabled = true;
-  els.worldStatus.textContent = "Cerco…";
+  els.worldStatus.textContent = godseye ? "Chiedo al globo…" : "Cerco…";
   try {
-    const response = await fetch("/api/world", {
+    const response = await fetch(godseye ? "/api/godseye" : "/api/world", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action, city, query }),
+      body: JSON.stringify(
+        godseye ? { action: godseye, city } : { action, city, query },
+      ),
     });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(result.error || "Vista non disponibile.");

@@ -115,6 +115,10 @@
             <option value="images">Immagini</option>
             <option value="planes">Aerei sopra la città</option>
             <option value="webcams">Webcam e mappa</option>
+            <option value="gev_planes">Aerei sul globo (God's Eye View)</option>
+            <option value="gev_cameras">Telecamere sul globo (God's Eye View)</option>
+            <option value="gev_satellites">Satelliti sul globo (God's Eye View)</option>
+            <option value="gev_globe">Apri il globo (God's Eye View)</option>
           </select>
         </label>
         <label class="hub-settings-field">Città
@@ -124,6 +128,7 @@
           <input id="world-query" type="text" maxlength="120" placeholder="duomo di milano" autocomplete="off">
         </label>
         <button class="hub-world-go" id="world-go" type="button">Mostra</button>
+        <p class="hub-world-status" id="godseye-status" role="status"></p>
         <p class="hub-world-status" id="world-status" role="status"></p>
         <div class="hub-world-result" id="world-result"></div>
       </div>
