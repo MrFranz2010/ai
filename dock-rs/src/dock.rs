@@ -27,7 +27,7 @@ const COLLAPSE_AFTER: Duration = Duration::from_millis(450);
 /// Durata dell'apertura e della chiusura.
 const OPEN_TIME: f32 = 0.22;
 /// Quanto cresce il pannello quando mostra le impostazioni.
-const SETTINGS_EXTRA: f32 = 240.0;
+const SETTINGS_EXTRA: f32 = 258.0;
 
 /// Dove sta la barra in cima allo schermo.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -71,6 +71,9 @@ struct Layout {
     anchor: Anchor,
     /// Pixels of transparent air between the drawing and the window edge.
     margin: f32,
+    /// Forma a notch: la barra nasce dal bordo dello schermo, con gli angoli
+    /// in alto squadrati, invece di restare una pillola staccata.
+    notch: bool,
 }
 
 impl Default for Layout {
@@ -80,6 +83,7 @@ impl Default for Layout {
             expanded: DEFAULT_EXPANDED,
             anchor: Anchor::Center,
             margin: DEFAULT_MARGIN,
+            notch: false,
         }
     }
 }
@@ -92,6 +96,12 @@ impl Layout {
                 .and_then(|section| section.get(key))
                 .and_then(Value::as_f64)
                 .map(|value| (value as f32).clamp(min, max))
+                .unwrap_or(fallback)
+        };
+        let read_bool = |key: &str, fallback: bool| -> bool {
+            layout
+                .and_then(|section| section.get(key))
+                .and_then(Value::as_bool)
                 .unwrap_or(fallback)
         };
         let compact = Vec2::new(
@@ -112,6 +122,7 @@ impl Layout {
             expanded,
             anchor,
             margin: read("margin", DEFAULT_MARGIN, 0.0, 24.0),
+            notch: read_bool("notch", false),
         }
     }
 }
@@ -492,22 +503,41 @@ impl Dock {
         )
     }
 
+    /// Raggio degli angoli del disegno: in forma notch i due in alto restano
+    /// squadrati, perché la barra nasce dal bordo dello schermo.
+    fn shape_radius(&self) -> CornerRadius {
+        let r = self.radius;
+        if self.layout.notch {
+            CornerRadius {
+                nw: 0,
+                ne: 0,
+                sw: r,
+                se: r,
+            }
+        } else {
+            CornerRadius::same(r)
+        }
+    }
+
     /// Rettangolo della pillola (o del pannello) dentro la finestra: sta dalla
     /// parte dell'aggancio, così anche se la finestra non ha ancora la misura
     /// chiesta la pillola resta attaccata al bordo giusto invece di spostarsi.
     fn panel_rect(&self, viewport: Rect) -> Rect {
         let frame = self.frame_size();
         let margin = self.layout.margin;
+        // In forma notch il disegno tocca il bordo superiore dello schermo:
+        // nessun margine in alto, il resto del margine resta.
+        let top_gap = if self.layout.notch { 0.0 } else { margin };
         let size = Vec2::new(
             (frame.x - margin * 2.0).max(40.0),
-            (frame.y - margin * 2.0).max(20.0),
+            (frame.y - top_gap - margin).max(20.0),
         );
         let x = match self.layout.anchor {
             Anchor::Left => viewport.left() + margin,
             Anchor::Right => viewport.right() - margin - size.x,
             Anchor::Center => viewport.center().x - size.x * 0.5,
         };
-        Rect::from_min_size(egui::pos2(x, viewport.top() + margin), size)
+        Rect::from_min_size(egui::pos2(x, viewport.top() + top_gap), size)
     }
 
     /// Fa avanzare l'animazione e ridimensiona la finestra solo quando cambia
@@ -1368,6 +1398,18 @@ impl Dock {
                     0.0..=24.0,
                 );
 
+                ui.label(RichText::new("Forma").size(10.5).color(palette.muted));
+                ui.horizontal(|ui| {
+                    for (notch, name) in [(false, "Pillola"), (true, "Notch")] {
+                        let active = self.layout.notch == notch;
+                        if chip(ui, name, active, &palette) {
+                            section(&mut self.root, "layout")["notch"] = serde_json::json!(notch);
+                            self.layout = Layout::from_config(&self.root);
+                            self.save();
+                        }
+                    }
+                });
+
                 ui.label(RichText::new("Posizione").size(10.5).color(palette.muted));
                 ui.horizontal(|ui| {
                     for anchor in [Anchor::Left, Anchor::Center, Anchor::Right] {
@@ -1426,7 +1468,7 @@ impl Dock {
     /// la pillola si spegne mentre il pannello prende il suo posto.
     fn draw(&mut self, ui: &mut egui::Ui, panel: Rect) {
         let palette = self.palette.clone();
-        let radius = CornerRadius::same(self.radius);
+        let radius = self.shape_radius();
         let painter = ui.painter();
         painter.rect_filled(panel, radius, palette.panel);
         painter.rect_stroke(
@@ -1883,6 +1925,14 @@ mod layout_tests {
         assert_eq!(layout.expanded, Vec2::new(700.0, 400.0));
         assert_eq!(layout.anchor, Anchor::Right);
         assert_eq!(layout.margin, DEFAULT_MARGIN);
+    }
+
+    #[test]
+    fn the_notch_shape_is_opt_in() {
+        let pill = Layout::from_config(&json!({}));
+        assert!(!pill.notch);
+        let notch = Layout::from_config(&json!({ "layout": { "notch": true } }));
+        assert!(notch.notch);
     }
 
     #[test]
