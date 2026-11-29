@@ -655,6 +655,54 @@ function imageGrid(items) {
   return grid;
 }
 
+/* The embedded globe talks the app's own embed protocol: it posts gev:ready
+   once it can take a view, and the hub answers with the view to show. */
+const globeFrames = new WeakMap();
+
+function mountGlobe(globe) {
+  const wrapper = element("div", "world-globe");
+  const frame = document.createElement("iframe");
+  frame.className = "world-globe-frame";
+  frame.src = globe.embed;
+  frame.title = "God's Eye View";
+  frame.loading = "lazy";
+  frame.allow = "fullscreen";
+  wrapper.append(frame);
+  wrapper.append(element(
+    "p",
+    "world-hint",
+    "Se il globo resta vuoto, avvia God's Eye View con "
+      + "GEV_EMBED_FRAME_ANCESTORS uguale all'origine di questo hub.",
+  ));
+  let origin = window.location.origin;
+  try {
+    origin = new URL(globe.embed, window.location.href).origin;
+  } catch {
+    /* keep the page origin */
+  }
+  const send = () => {
+    const target = frame.contentWindow;
+    if (!target) return;
+    try {
+      target.postMessage(
+        { type: "gev:view", id: `hub-${Date.now()}`, view: globe.view },
+        origin,
+      );
+    } catch {
+      /* the frame is not ready yet */
+    }
+  };
+  globeFrames.set(frame.contentWindow, send);
+  frame.addEventListener("load", () => window.setTimeout(send, 1200));
+  return wrapper;
+}
+
+window.addEventListener("message", (event) => {
+  if (!event.data || event.data.type !== "gev:ready") return;
+  const send = globeFrames.get(event.source);
+  if (send) send();
+});
+
 function renderWorldView(view, container) {
   if (!view || typeof view !== "object") return;
   const card = element("div", "world-card");
@@ -677,6 +725,10 @@ function renderWorldView(view, container) {
     }
     card.append(list);
   } else if (view.kind === "godseye") {
+    const globe = view.globe;
+    if (globe && typeof globe.embed === "string" && globe.view) {
+      card.append(mountGlobe(globe));
+    }
     if (typeof view.url === "string" && view.url.startsWith("http")) {
       const link = document.createElement("a");
       link.className = "world-open";
@@ -685,7 +737,7 @@ function renderWorldView(view, container) {
       link.rel = "noreferrer noopener";
       link.textContent = "Apri in God's Eye View";
       card.append(link);
-    } else {
+    } else if (!globe) {
       card.append(element(
         "p", "widget-empty", "God's Eye View non ha restituito un link.",
       ));

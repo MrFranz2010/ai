@@ -156,6 +156,27 @@ class AppRouteTests(unittest.TestCase):
         self.assertEqual(result["url"], "http://localhost:4173/?view=milano")
         self.assertIn("3 aerei", result["reply"])
 
+    def test_godseye_route_embeds_the_globe(self):
+        place = {"name": "Milano", "country": "IT", "latitude": 45.4642,
+                 "longitude": 9.19}
+        globe_view = {
+            "camera": {"lat": 45.4642, "lon": 9.19, "altitude": 20000},
+            "layers": ["aircraft"],
+        }
+        call = {"structuredContent": {
+            "summary": "3 aerei sopra Milano",
+            "url": "http://localhost:4173/?view=milano",
+            "view": globe_view,
+        }}
+        with patch("app.world_city", return_value=place), patch(
+            "app._godseye_rpc", return_value=call
+        ):
+            result = self.request_json(
+                "/api/godseye", {"action": "planes", "city": "Milano"}
+            )
+        self.assertEqual(result["view"]["globe"]["view"], globe_view)
+        self.assertTrue(result["view"]["globe"]["embed"].endswith("/?embed=1"))
+
     def test_godseye_route_reports_a_stopped_globe(self):
         place = {"name": "Milano", "country": "IT", "latitude": 45.4642,
                  "longitude": 9.19}
@@ -416,6 +437,7 @@ class AppRouteTests(unittest.TestCase):
                     policy = response.headers.get("Content-Security-Policy", "")
                     self.assertIn("img-src 'self' data: https:", policy)
                     self.assertIn("frame-src https://embed.windy.com", policy)
+                    self.assertIn(app.GODS_EYE_FRAME_ORIGIN, policy)
         self.assertIn('id="ptt"', assets["/hub"])
         self.assertIn('id="rail-left"', assets["/hub"])
         self.assertIn('id="rail-right"', assets["/hub"])
@@ -443,6 +465,9 @@ class AppRouteTests(unittest.TestCase):
         self.assertIn("/api/godseye", assets["/hub.js"])
         self.assertIn("gev_planes", assets["/hub"])
         self.assertIn(".world-open", assets["/hub.css"])
+        self.assertIn("function mountGlobe", assets["/hub.js"])
+        self.assertIn("gev:view", assets["/hub.js"])
+        self.assertIn(".world-globe-frame", assets["/hub.css"])
         self.assertIn(".world-images", assets["/hub.css"])
         self.assertIn(".world-frame", assets["/hub.css"])
         self.assertIn('localStorage.getItem("nokk-theme")', assets["/hub"])

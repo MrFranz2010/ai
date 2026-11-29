@@ -5603,6 +5603,11 @@ def world_view(arguments):
 # so the browser needs no MCP client and the local transport stays local.
 
 GODS_EYE_URL = os.environ.get("GODS_EYE_URL", "http://localhost:4173").rstrip("/")
+GODS_EYE_FRAME_ORIGIN = (
+    f"{urlsplit(GODS_EYE_URL).scheme}://{urlsplit(GODS_EYE_URL).netloc}"
+    if urlsplit(GODS_EYE_URL).netloc
+    else GODS_EYE_URL
+)
 GODS_EYE_TIMEOUT = 30
 GODS_EYE_ACTIONS = {
     "planes": "aircraft_in_area",
@@ -5760,6 +5765,12 @@ def godseye_request(arguments):
         "subtitle": summary or f"Vista pronta su {GODS_EYE_URL}",
         "url": outcome["url"],
     }
+    globe = outcome["data"].get("view")
+    if isinstance(globe, dict) and globe:
+        view["globe"] = {
+            "embed": f"{GODS_EYE_URL}/?embed=1",
+            "view": globe,
+        }
     reply = summary or (
         f"God's Eye View ha preparato {GODS_EYE_TITLES.get(tool, 'la vista')}."
     )
@@ -6934,7 +6945,7 @@ class AppHandler(BaseHTTPRequestHandler):
             "Content-Security-Policy",
             "default-src 'self'; style-src 'self'; script-src 'self'; "
             "connect-src 'self'; img-src 'self' data: https:; "
-            "frame-src https://embed.windy.com; "
+            f"frame-src https://embed.windy.com {GODS_EYE_FRAME_ORIGIN}; "
             "base-uri 'none'; frame-ancestors 'none'",
         )
         self.end_headers()
