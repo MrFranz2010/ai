@@ -124,6 +124,15 @@ def _configure_supabase_storage():
         except ValueError as error:
             raise RuntimeError(f"Supabase api.json is invalid: {error}") from error
 
+    def load_hub():
+        saved = load_json(app.HUB_FILE)
+        if saved is MISSING:
+            return app.default_hub_settings()
+        try:
+            return app.validate_hub_settings(saved)
+        except ValueError as error:
+            raise RuntimeError(f"Supabase hub.json is invalid: {error}") from error
+
     def load_google_calendar():
         saved = load_json(app.GOOGLE_CALENDAR_FILE)
         if saved is MISSING:

@@ -1914,6 +1914,79 @@ class AppRouteTests(unittest.TestCase):
 
 
 
+class HubStreamSettingsTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.config_directory = tempfile.TemporaryDirectory()
+        cls.config_file = app.CONFIG_FILE
+        cls.hub_file = app.HUB_FILE
+        app.CONFIG_FILE = Path(cls.config_directory.name) / "config.json"
+        app.HUB_FILE = Path(cls.config_directory.name) / "hub.json"
+        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), app.AppHandler)
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+        cls.base_url = f"http://127.0.0.1:{cls.server.server_port}"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+        cls.thread.join()
+        app.CONFIG_FILE = cls.config_file
+        app.HUB_FILE = cls.hub_file
+        cls.config_directory.cleanup()
+
+    def setUp(self):
+        app.HUB_FILE.unlink(missing_ok=True)
+        with app.hub_lock:
+            app.hub_settings.clear()
+            app.hub_settings.update(app.default_hub_settings())
+
+    def request_json(self, path, payload):
+        request = Request(
+            f"{self.base_url}{path}",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urlopen(request) as response:
+            return json.loads(response.read())
+
+    def test_hub_stream_settings_are_shared_between_devices(self):
+        with urlopen(f"{self.base_url}/api/hub") as response:
+            initial = json.loads(response.read())
+        self.assertEqual(initial["stream_url"], "")
+        self.assertEqual(initial["stream_name"], "")
+        saved = self.request_json(
+            "/api/hub",
+            {
+                "stream_url": "https://ice.example/radio.mp3",
+                "stream_name": "Radio di casa",
+            },
+        )
+        self.assertTrue(saved["ok"])
+        with urlopen(f"{self.base_url}/api/hub") as response:
+            public_hub = json.loads(response.read())
+        self.assertEqual(public_hub["stream_url"], "https://ice.example/radio.mp3")
+        self.assertEqual(public_hub["stream_name"], "Radio di casa")
+        stored = json.loads(app.HUB_FILE.read_text(encoding="utf-8"))
+        self.assertEqual(stored["stream_url"], "https://ice.example/radio.mp3")
+
+    def test_hub_stream_settings_do_not_touch_the_provider_config(self):
+        self.assertFalse(app.CONFIG_FILE.exists())
+        self.request_json("/api/hub", {"stream_url": "https://ice.example/radio.mp3"})
+        self.assertFalse(app.CONFIG_FILE.exists())
+        with app.config_lock:
+            self.assertIsNone(app.config["provider"])
+
+    def test_hub_stream_settings_reject_a_foreign_scheme(self):
+        with self.assertRaises(HTTPError) as raised:
+            self.request_json("/api/hub", {"stream_url": "ftp://ice.example/radio"})
+        self.assertEqual(raised.exception.code, 400)
+        payload = json.loads(raised.exception.read())
+        self.assertIn("http", payload["error"])
+
+
 class TelegramFormattingTests(unittest.TestCase):
     def test_markdown_is_converted_to_telegram_html(self):
         converted = app.markdown_to_telegram_html(
@@ -2901,6 +2974,196 @@ class DeploymentPackagingTests(unittest.TestCase):
             return
         missing = [name for name in modules if name not in copies]
         self.assertEqual(missing, [], f"Dockerfile does not copy {missing}")
+
+
+class WorldViewTests(unittest.TestCase):
+    def setUp(self):
+        app.world_cache.clear()
+
+    def test_world_tool_is_offered_to_the_assistant(self):
+        tool = next(
+            item for item in app.APP_TOOLS if item["name"] == "world_view"
+        )
+        self.assertEqual(
+            tool["parameters"]["properties"]["action"]["enum"],
+            ["images", "planes", "webcams"],
+        )
+
+    def test_images_use_commons_thumbnails(self):
+        payload = {"query": {"pages": {
+            "2": {"index": 2, "title": "File:Skyline.png", "imageinfo": [
+                {"url": "https://upload.example/skyline.png"},
+            ]},
+            "1": {"index": 1, "title": "File:Duomo_di_Milano.jpg", "imageinfo": [
+                {"thumburl": "https://thumb.example/duomo.jpg",
+                 "descriptionurl": "https://commons.example/duomo"},
+            ]},
+        }}}
+        with patch("app._world_json", return_value=payload):
+            result = app.world_view({"action": "images", "query": "duomo milano"})
+        items = result["view"]["items"]
+        self.assertEqual([item["caption"] for item in items],
+                         ["Duomo di Milano", "Skyline"])
+        self.assertEqual(items[0]["link"], "https://commons.example/duomo")
+        self.assertIn("2 immagini", result["reply"])
+
+    def test_planes_are_sorted_by_distance(self):
+        payload = {"ac": [
+            {"hex": "aaa111", "flight": "FAR1", "lat": 45.9, "lon": 9.4,
+             "alt_baro": 30000, "gs": 700, "t": "A320"},
+            {"hex": "bbb222", "flight": "NEAR1", "lat": 45.47, "lon": 9.19,
+             "alt_baro": 12000, "gs": 400, "t": "B738"},
+            {"hex": "ccc333", "flight": "GROUND", "lat": 45.46,
+             "lon": 9.19, "alt_baro": "ground"},
+        ]}
+        place = {"name": "Milano", "country": "IT", "latitude": 45.4642,
+                 "longitude": 9.19}
+        with patch("app.world_city", return_value=place), patch(
+            "app._world_json", return_value=payload
+        ):
+            result = app.world_view({"action": "planes", "city": "Milano"})
+        items = result["view"]["items"]
+        callsigns = [item["callsign"] for item in items]
+        self.assertLess(callsigns.index("NEAR1"), callsigns.index("FAR1"))
+        self.assertEqual(result["view"]["count"], 3)
+        near = next(item for item in items if item["callsign"] == "NEAR1")
+        self.assertEqual(near["altitude_ft"], 12000)
+        self.assertIn("3 aerei", result["reply"])
+
+    def test_webcams_embed_the_live_map(self):
+        place = {"name": "Roma", "country": "IT", "latitude": 41.9,
+                 "longitude": 12.5}
+        with patch("app.world_city", return_value=place), patch.dict(
+            os.environ, {"WINDY_WEBCAMS_KEY": ""}
+        ):
+            result = app.world_view({"action": "webcams", "city": "Roma"})
+        view = result["view"]
+        self.assertTrue(view["embed"].startswith("https://embed.windy.com"))
+        self.assertIn("lat=41.9000", view["embed"])
+        self.assertEqual(view["items"], [])
+
+    def test_world_view_rejects_an_unknown_action(self):
+        with self.assertRaises(ValueError):
+            app.world_view({"action": "tutto"})
+
+
+class GodsEyeTests(unittest.TestCase):
+    def setUp(self):
+        app.godseye_cache.update({"at": 0.0, "tools": None})
+
+    def test_action_maps_to_a_gods_eye_view_tool(self):
+        place = {"name": "Milano", "country": "IT", "latitude": 45.46,
+                 "longitude": 9.19}
+        calls = []
+
+        def fake_rpc(method, params, timeout=30):
+            calls.append((method, params))
+            return {
+                "structuredContent": {
+                    "summary": "3 aerei sopra Milano",
+                    "url": "http://localhost:4173/?view=milano",
+                },
+                "content": [{"type": "text", "text": "3 aerei sopra Milano"}],
+            }
+
+        with patch("app.world_city", return_value=place), patch(
+            "app._godseye_rpc", side_effect=fake_rpc
+        ):
+            result = app.godseye_request({"action": "planes", "city": "Milano"})
+        self.assertEqual(result["tool"], "aircraft_in_area")
+        self.assertEqual(calls[-1][0], "tools/call")
+        self.assertEqual(calls[-1][1]["arguments"], {"area": {"place": "Milano"}})
+        self.assertEqual(result["view"]["kind"], "godseye")
+
+    def test_the_globe_is_handed_over_in_embed_mode(self):
+        place = {"name": "Milano", "country": "IT", "latitude": 45.46,
+                 "longitude": 9.19}
+        globe_view = {"camera": {"lat": 45.46, "lon": 9.19}}
+        with patch("app.world_city", return_value=place), patch(
+            "app._godseye_rpc",
+            return_value={"structuredContent": {
+                "summary": "3 aerei", "view": globe_view,
+            }},
+        ):
+            result = app.godseye_request({"action": "planes", "city": "Milano"})
+        self.assertEqual(result["view"]["globe"]["view"], globe_view)
+        self.assertTrue(
+            result["view"]["globe"]["embed"].endswith("/?embed=1")
+        )
+
+    def test_earthquakes_need_no_city(self):
+        with patch("app.world_city") as place, patch(
+            "app._godseye_rpc",
+            return_value={"structuredContent": {"summary": "2 terremoti"}},
+        ):
+            result = app.godseye_request({"action": "earthquakes"})
+        place.assert_not_called()
+        self.assertEqual(result["tool"], "get_earthquakes")
+
+    def test_a_stopped_globe_says_how_to_start_it(self):
+        with patch("app.urlopen", side_effect=OSError("connessione rifiutata")):
+            with self.assertRaises(RuntimeError) as raised:
+                app.godseye_call("aircraft_in_area", {"area": {"place": "Milano"}})
+        self.assertIn("npm run dev", str(raised.exception))
+
+
+class HubPageTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), app.AppHandler)
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+        cls.base_url = f"http://127.0.0.1:{cls.server.server_port}"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+        cls.thread.join()
+
+    def test_the_hub_page_allows_the_globe_and_windy_frames(self):
+        with urlopen(f"{self.base_url}/hub") as response:
+            body = response.read().decode("utf-8")
+            policy = response.headers["Content-Security-Policy"]
+        self.assertIn('id="world-button"', body)
+        self.assertIn("https://embed.windy.com", policy)
+        self.assertIn(app.GODS_EYE_FRAME_ORIGIN, policy)
+
+    def test_the_assets_are_served(self):
+        for name in ("hub.js", "hub.css"):
+            with urlopen(f"{self.base_url}/{name}") as response:
+                self.assertEqual(response.status, 200)
+                self.assertTrue(response.read())
+
+    def test_the_godseye_status_is_reported(self):
+        with patch("app.godseye_tools", side_effect=RuntimeError("assente")):
+            with urlopen(f"{self.base_url}/api/godseye") as response:
+                payload = json.loads(response.read())
+        self.assertEqual(payload["url"], app.GODS_EYE_URL)
+        self.assertFalse(payload["reachable"])
+        self.assertIn("assente", payload["error"])
+
+    def test_the_world_endpoint_draws_the_planes_over_a_city(self):
+        payload = {"ac": [
+            {"hex": "abc123", "flight": "TEST1", "lat": 45.47, "lon": 9.19,
+             "alt_baro": 10000, "gs": 300, "t": "A320"},
+        ]}
+        place = {"name": "Milano", "country": "IT", "latitude": 45.4642,
+                 "longitude": 9.19}
+        with patch("app.world_city", return_value=place), patch(
+            "app._world_json", return_value=payload
+        ):
+            request = Request(
+                f"{self.base_url}/api/world",
+                data=json.dumps({"action": "planes", "city": "Milano"}).encode(
+                    "utf-8"
+                ),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urlopen(request) as response:
+                result = json.loads(response.read())
+        self.assertEqual(result["view"]["items"][0]["callsign"], "TEST1")
 
 
 if __name__ == "__main__":

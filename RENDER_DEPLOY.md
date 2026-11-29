@@ -48,6 +48,21 @@ You can also re-run [`supabase/schema.sql`](supabase/schema.sql), which is
 idempotent and now allows every persisted state file. No Render redeploy is
 needed: the change is in the database.
 
+## Hub page
+
+The kiosk page is served at `/hub` on the same origin as the chat, behind the
+same HTTP Basic Authentication; `/api/world` backs the god's eye panel with
+images from Wikimedia Commons, aircraft from the public ADS-B feeds and the live
+webcam map. Set `WINDY_WEBCAMS_KEY` (free Windy key) if you also want the list
+of individual cameras.
+
+God's Eye View stays out of reach here: its MCP endpoint accepts only local
+requests, so on Render `/api/godseye` answers that the bridge is not reachable
+and the panel keeps the keyless views. Run NOKK on your own computer, next to a
+local God's Eye View, if you want the 3D globe embedded; the README explains
+that setup. Because the deployment is public, keep the panel in mind: the ADS-B
+and Commons requests leave from Render's servers, not from your network.
+
 ## Web search
 
 No paid key is required. `web_search` uses DuckDuckGo's public HTML endpoint by
