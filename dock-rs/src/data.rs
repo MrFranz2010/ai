@@ -8,6 +8,7 @@
 use std::path::Path;
 use std::process::Command;
 use std::sync::mpsc::{self, Receiver};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::{Datelike, Local, Timelike};
@@ -15,7 +16,9 @@ use serde_json::Value;
 
 /// Separatore usato nel formato di `playerctl` (come il dock Python).
 const SEPARATOR: char = '\x1f';
-const MUSIC_FORMAT: &str = "{{status}}\x1f{{artist}}\x1f{{title}}\x1f{{album}}\x1f{{mpris:length}}\x1f{{mpris:artUrl}}";
+const MUSIC_FORMAT: &str = "{{status}}\x1f{{artist}}\x1f{{title}}\x1f{{album}}\x1f{{position}}\x1f{{mpris:length}}\x1f{{mpris:artUrl}}";
+/// La copertina si tiene a 128 px: si disegna al massimo a 96.
+const ART_SIZE: u32 = 128;
 const FORECAST_URL: &str = "https://api.open-meteo.com/v1/forecast";
 const GEOCODE_URL: &str = "https://geocoding-api.open-meteo.com/v1/search";
 /// Quanti testi diversi restano nella scheda Appunti.
@@ -54,13 +57,43 @@ pub struct Music {
     pub artist: String,
     pub title: String,
     pub album: String,
+    /// Posizione e durata in secondi (0 quando il player non le fornisce).
+    pub position: f64,
+    pub duration: f64,
+    /// Indirizzo della copertina: `file://…` oppure `http(s)://…`.
+    pub art: String,
     /// Perché non c'è musica: playerctl assente, nessun player, errore.
     pub message: String,
+}
+
+/// Copertina già decodificata e ridotta, pronta per la texture.
+#[derive(Debug)]
+pub struct Artwork {
+    pub key: String,
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
 }
 
 impl Music {
     pub fn playing(&self) -> bool {
         self.status == "Playing"
+    }
+
+    /// Quanta parte della traccia è passata, da 0 a 1.
+    pub fn progress(&self) -> Option<f32> {
+        if self.duration <= 0.5 {
+            return None;
+        }
+        Some((self.position / self.duration).clamp(0.0, 1.0) as f32)
+    }
+
+    /// «1:23 / 3:45», vuoto quando il player non dice la durata.
+    pub fn time_text(&self) -> String {
+        if self.duration <= 0.5 {
+            return String::new();
+        }
+        format!("{} / {}", clock(self.position), clock(self.duration))
     }
 
     pub fn line(&self) -> String {
@@ -135,6 +168,8 @@ pub struct Snapshot {
     pub music: Music,
     pub weather: Weather,
     pub clipboard: Vec<String>,
+    /// Copertina del brano in ascolto, uguale per tutte le copie dello snapshot.
+    pub art: Option<Arc<Artwork>>,
 }
 
 impl Default for Snapshot {
@@ -148,6 +183,7 @@ impl Default for Snapshot {
             music: Music::default(),
             weather: Weather::default(),
             clipboard: Vec::new(),
+            art: None,
         }
     }
 }
@@ -220,13 +256,17 @@ pub fn parse_music(text: &str) -> Music {
         };
     }
     let mut parts: Vec<&str> = text.trim_end_matches('\n').split(SEPARATOR).collect();
-    while parts.len() < 6 {
+    while parts.len() < 7 {
         parts.push("");
     }
     let status = parts[0].trim().to_owned();
     let artist = parts[1].trim().to_owned();
     let title = parts[2].trim().to_owned();
     let album = parts[3].trim().to_owned();
+    // playerctl dà posizione e durata in microsecondi.
+    let position = parts[4].trim().parse::<f64>().unwrap_or(0.0) / 1_000_000.0;
+    let duration = parts[5].trim().parse::<f64>().unwrap_or(0.0) / 1_000_000.0;
+    let art = parts[6].trim().to_owned();
     let active = !title.is_empty() || !artist.is_empty();
     Music {
         active,
@@ -238,6 +278,9 @@ pub fn parse_music(text: &str) -> Music {
         artist,
         title,
         album,
+        position,
+        duration,
+        art,
         message: if active {
             String::new()
         } else {
@@ -495,6 +538,60 @@ fn fetch_weather(settings: &WeatherSettings, resolved: &mut Option<(f64, f64, St
     }
 }
 
+/// Secondi in «m:ss».
+fn clock(seconds: f64) -> String {
+    let total = seconds.max(0.0).round() as u64;
+    format!("{}:{:02}", total / 60, total % 60)
+}
+
+// ---------------------------------------------------------------- copertina
+
+/// `%20` e simili negli indirizzi `file://` di playerctl.
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            if let Ok(value) = u8::from_str_radix(&text[index + 1..index + 3], 16) {
+                out.push(value);
+                index += 3;
+                continue;
+            }
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+/// Legge la copertina del brano: file locale oppure URL, poi la riduce a 128 px.
+pub fn load_artwork(url: &str) -> Option<Arc<Artwork>> {
+    if url.is_empty() {
+        return None;
+    }
+    let bytes = if let Some(path) = url.strip_prefix("file://") {
+        std::fs::read(percent_decode(path)).ok()?
+    } else if url.starts_with("http://") || url.starts_with("https://") {
+        crate::api::http_bytes(url, Duration::from_secs(8)).ok()?
+    } else {
+        return None;
+    };
+    let image = image::load_from_memory(&bytes).ok()?.to_rgba8();
+    let (width, height) = (image.width(), image.height());
+    let picture = if width > ART_SIZE || height > ART_SIZE {
+        image::imageops::resize(&image, ART_SIZE, ART_SIZE, image::imageops::FilterType::Lanczos3)
+    } else {
+        image.clone()
+    };
+    Some(Arc::new(Artwork {
+        key: url.to_owned(),
+        width: picture.width(),
+        height: picture.height(),
+        rgba: picture.into_raw(),
+    }))
+}
+
 // ---------------------------------------------------------------- ciclo
 
 /// Avvia il thread che aggiorna lo snapshot e restituisce il canale.
@@ -511,6 +608,8 @@ pub fn spawn(settings: WeatherSettings) -> Receiver<Snapshot> {
         let mut next_music = Instant::now();
         let mut next_battery = Instant::now();
         let mut next_clipboard = Instant::now();
+        let mut art_key = String::new();
+        let mut art: Option<Arc<Artwork>> = None;
         loop {
             let now = Local::now();
             snapshot.time = format_time(now.hour(), now.minute());
@@ -524,6 +623,12 @@ pub fn spawn(settings: WeatherSettings) -> Receiver<Snapshot> {
             }
             if Instant::now() >= next_music {
                 snapshot.music = read_music();
+                // Copertina solo quando cambia indirizzo: niente rete inutile.
+                if snapshot.music.art != art_key {
+                    art_key = snapshot.music.art.clone();
+                    art = load_artwork(&art_key);
+                }
+                snapshot.art = art.clone();
                 next_music = Instant::now() + Duration::from_secs(2);
             }
             if Instant::now() >= next_clipboard {
@@ -555,6 +660,46 @@ mod tests {
         assert_eq!(format_time(9, 5), "09:05");
         assert_eq!(format_date(0, 29, 11), "lunedì 29 novembre");
         assert_eq!(format_date(6, 1, 1), "domenica 1 gennaio");
+    }
+
+    #[test]
+    fn position_and_length_become_progress_and_times() {
+        let text = "Playing\x1fDaft Punk\x1fInstant Crush\x1fRAM\x1f123000000\x1f337000000\x1ffile:///tmp/cover.png";
+        let music = parse_music(text);
+        assert!((music.position - 123.0).abs() < 0.01);
+        assert!((music.duration - 337.0).abs() < 0.01);
+        let progress = music.progress().expect("progresso");
+        assert!((progress - 0.365).abs() < 0.01);
+        assert_eq!(music.time_text(), "2:03 / 5:37");
+        assert_eq!(music.art, "file:///tmp/cover.png");
+    }
+
+    #[test]
+    fn a_track_without_length_has_no_progress() {
+        let music = parse_music("Playing\x1fToto\x1fAfrica\x1fToto IV\x1f0\x1f\x1f");
+        assert!(music.progress().is_none());
+        assert_eq!(music.time_text(), "");
+    }
+
+    #[test]
+    fn file_urls_are_decoded() {
+        assert_eq!(percent_decode("/tmp/Mia%20Musica/cover.png"), "/tmp/Mia Musica/cover.png");
+        assert_eq!(percent_decode("/tmp/50%25.png"), "/tmp/50%.png");
+        assert_eq!(percent_decode("senza-percentuali"), "senza-percentuali");
+    }
+
+    #[test]
+    fn artwork_is_read_from_a_file_url() {
+        let path = std::env::temp_dir().join("nokk-art-test.png");
+        let pixel = image::RgbaImage::from_pixel(4, 4, image::Rgba([10, 20, 30, 255]));
+        pixel.save(&path).expect("scrittura png");
+        let url = format!("file://{}", path.display());
+        let art = load_artwork(&url).expect("copertina");
+        assert_eq!(art.key, url);
+        assert_eq!((art.width, art.height), (4, 4));
+        assert_eq!(art.rgba.len(), 4 * 4 * 4);
+        assert!(load_artwork("").is_none());
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

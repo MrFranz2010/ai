@@ -170,6 +170,10 @@ pub struct Dock {
     config_path: PathBuf,
     api_ready: bool,
     placed: bool,
+    /// Raggio degli angoli da `theme.radius`.
+    radius: u8,
+    /// Copertina: indirizzo e texture già caricata.
+    art: Option<(String, egui::TextureHandle)>,
 }
 
 impl Dock {
@@ -203,6 +207,12 @@ impl Dock {
             ];
         }
         let api_ready = !crate::api::ApiConfig::from_value(&root).api_key.is_empty();
+        let radius = root
+            .get("theme")
+            .and_then(|theme| theme.get("radius"))
+            .and_then(Value::as_u64)
+            .map(|value| value.clamp(8, 34) as u8)
+            .unwrap_or(PANEL_RADIUS);
 
         cc.egui_ctx.all_styles_mut(|style| {
             style.visuals.override_text_color = Some(palette.text);
@@ -221,6 +231,8 @@ impl Dock {
             config_path,
             api_ready,
             placed: false,
+            radius,
+            art: None,
         }
     }
 
@@ -242,6 +254,26 @@ impl Dock {
         while let Ok(snapshot) = self.inbox.try_recv() {
             self.snapshot = snapshot;
         }
+    }
+
+    /// Carica la copertina una volta sola: la texture resta finché cambia il brano.
+    fn sync_art(&mut self, ctx: &egui::Context) {
+        let Some(art) = self.snapshot.art.clone() else {
+            self.art = None;
+            return;
+        };
+        if self
+            .art
+            .as_ref()
+            .map(|(key, _)| key == &art.key)
+            .unwrap_or(false)
+        {
+            return;
+        }
+        let image =
+            egui::ColorImage::from_rgba_unmultiplied([art.width as usize, art.height as usize], &art.rgba);
+        let texture = ctx.load_texture("copertina", image, egui::TextureOptions::LINEAR);
+        self.art = Some((art.key.clone(), texture));
     }
 
     /// Riga che riassume la scheda scelta, per la pillola chiusa.
@@ -304,24 +336,37 @@ impl Dock {
     // ------------------------------------------------------------ disegno
     fn draw_compact(&mut self, ui: &mut egui::Ui, rect: Rect) {
         let palette = self.palette.clone();
+        let radius = CornerRadius::same(self.radius);
         let painter = ui.painter();
-        painter.rect_filled(rect, CornerRadius::same(PANEL_RADIUS), palette.panel);
+        painter.rect_filled(rect, radius, palette.panel);
         painter.rect_stroke(
             rect,
-            CornerRadius::same(PANEL_RADIUS),
+            radius,
             Stroke::new(1.0, palette.border),
             egui::StrokeKind::Inside,
         );
 
         let center_y = rect.center().y;
-        draw_icon(
-            painter,
-            egui::pos2(rect.left() + 24.0, center_y),
-            15.0,
-            self.tab.icon(),
-            palette.muted,
-            palette.panel,
-        );
+        match self.art.clone() {
+            Some((_, texture)) if self.tab == Tab::Music => {
+                let cover =
+                    Rect::from_center_size(egui::pos2(rect.left() + 26.0, center_y), Vec2::splat(26.0));
+                painter.image(
+                    texture.id(),
+                    cover,
+                    Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+            }
+            _ => draw_icon(
+                painter,
+                egui::pos2(rect.left() + 24.0, center_y),
+                15.0,
+                self.tab.icon(),
+                palette.muted,
+                palette.panel,
+            ),
+        }
         // Il testo centrale si accorcia da solo: batteria e ora restano leggibili.
         let font = FontId::proportional(13.0);
         let room = rect.right() - 74.0 - 8.0 - (rect.left() + 42.0);
@@ -351,11 +396,12 @@ impl Dock {
 
     fn draw_open(&mut self, ui: &mut egui::Ui, rect: Rect, ctx: &egui::Context) {
         let palette = self.palette.clone();
+        let radius = CornerRadius::same(self.radius);
         let painter = ui.painter();
-        painter.rect_filled(rect, CornerRadius::same(PANEL_RADIUS), palette.panel);
+        painter.rect_filled(rect, radius, palette.panel);
         painter.rect_stroke(
             rect,
-            CornerRadius::same(PANEL_RADIUS),
+            radius,
             Stroke::new(1.0, palette.border),
             egui::StrokeKind::Inside,
         );
@@ -455,19 +501,33 @@ impl Dock {
     fn page_music(&mut self, ui: &mut egui::Ui) {
         let palette = self.palette.clone();
         let music = self.snapshot.music.clone();
+        let cover = self.art.clone();
         ui.horizontal(|ui| {
-            // Copertina non ancora scaricata: riquadro con la nota.
-            let (art, _) = ui.allocate_exact_size(Vec2::new(72.0, 72.0), egui::Sense::hover());
-            ui.painter()
-                .rect_filled(art, CornerRadius::same(14), palette.soft);
-            draw_icon(
-                ui.painter(),
-                art.center(),
-                26.0,
-                "note",
-                if music.active { palette.text } else { palette.muted },
-                palette.soft,
-            );
+            // Copertina del brano; finché non arriva, il riquadro con la nota.
+            match cover.clone() {
+                Some((_, texture)) => {
+                    ui.add(
+                        egui::Image::new(egui::load::SizedTexture::new(
+                            texture.id(),
+                            Vec2::new(72.0, 72.0),
+                        ))
+                        .corner_radius(CornerRadius::same(14)),
+                    );
+                }
+                None => {
+                    let (art, _) = ui.allocate_exact_size(Vec2::new(72.0, 72.0), egui::Sense::hover());
+                    ui.painter()
+                        .rect_filled(art, CornerRadius::same(14), palette.soft);
+                    draw_icon(
+                        ui.painter(),
+                        art.center(),
+                        26.0,
+                        "note",
+                        if music.active { palette.text } else { palette.muted },
+                        palette.soft,
+                    );
+                }
+            }
             ui.add_space(6.0);
             ui.vertical(|ui| {
                 ui.add_space(4.0);
@@ -495,6 +555,24 @@ impl Dock {
                 }
             });
         });
+        // Avanzamento della traccia, quando il player lo sa dire.
+        if let Some(progress) = music.progress() {
+            ui.add_space(14.0);
+            let (bar, _) =
+                ui.allocate_exact_size(Vec2::new(ui.available_width(), 5.0), egui::Sense::hover());
+            let painter = ui.painter();
+            painter.rect_filled(bar, CornerRadius::same(3), palette.soft);
+            let filled = Rect::from_min_size(
+                bar.min,
+                Vec2::new((bar.width() * progress).max(2.0), bar.height()),
+            );
+            painter.rect_filled(filled, CornerRadius::same(3), palette.text);
+            let times = music.time_text();
+            if !times.is_empty() {
+                ui.add_space(6.0);
+                ui.label(RichText::new(times).size(10.5).color(palette.muted));
+            }
+        }
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             if control(ui, "prev", false, &palette) {
@@ -727,6 +805,7 @@ impl eframe::App for Dock {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.drain();
+        self.sync_art(&ctx);
         if !self.placed {
             self.placed = true;
             if let Some(monitor) = ctx.input(|input| input.viewport().monitor_size) {

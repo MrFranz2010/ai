@@ -7,9 +7,9 @@ disegnano tutto da sole.
 Su questo ramo c'è solo questa versione: il dock Python/Tk vive su `nokk-dock` e
 non viene mescolato qui.
 
-**Stato:** barra e finestra funzionano per intero: pillola compatta, pannello a
-schede (musica, meteo, ora, appunti, NOKK) e cattura dello schermo con lo scatto
-già allegato alla domanda. Manca la copertina dell'album.
+**Stato:** barra e finestra funzionano per intero: pillola compatta con la
+copertina del brano, pannello a schede (musica, meteo, ora, appunti, NOKK),
+cattura dello schermo con lo scatto già allegato alla domanda.
 
 ![Barra compatta](screenshot-compact.png)
 
@@ -81,7 +81,7 @@ Schede (l'ordine segue `widgets` in `dock.json`):
 
 | Scheda | Cosa mostra |
 | --- | --- |
-| Musica | copertina (icona della nota), brano, artista, barra di avanzamento, indietro/play-pausa/avanti via `playerctl` |
+| Musica | copertina del player, brano, artista, album, barra di avanzamento con i tempi (`2:03 / 5:37`), indietro/play-pausa/avanti via `playerctl` |
 | Meteo | icona disegnata a mano, temperatura, condizione, città, min/max e ora dell'aggiornamento |
 | Ora | orologio grande, data in italiano, batteria e stato di rete |
 | Appunti | anteprima del testo negli appunti (con `xclip`/`wl-paste`), lunghezza, righe |
@@ -158,6 +158,7 @@ configurazione del dock.
 | `weather.units` | `metric` | `metric` o `imperial` (°C/°F, km/h/mph) |
 | `weather.refresh_minutes` | `20` | ogni quanto rileggere la previsione (minimo 5) |
 | `theme.preset` | `nokk` | `nokk` (nero), `midnight`, `graphite`, `mint`, `sand` (chiaro) |
+| `theme.radius` | `23` | raggio degli angoli della barra e del pannello (8–34) |
 | `theme.background` / `panel` / `border` / `text` / `muted` / `accent` | dal preset | colori `#rrggbb` che sovrascrivono il preset |
 | `widgets` | schede tutte | quali schede mostrare e in che ordine (`music`, `weather`, `clock`, `clipboard`, `nokk`) |
 
@@ -183,16 +184,18 @@ Un thread raccoglie tutto ogni 500 ms e manda uno `Snapshot` all'interfaccia,
 che quindi non blocca mai il disegno:
 
 - musica: `playerctl metadata --format` con separatore `\x1f` (stato, titolo,
-  artista, album, posizione, durata) e `playerctl play-pause/next/previous`;
+  artista, album, posizione, durata, copertina) e `playerctl
+  play-pause/next/previous`; la copertina si scarica solo quando cambia indirizzo
+  (`file://` o `http(s)://`), viene ridotta a 128 px e diventa una texture;
 - appunti: `xclip -selection clipboard -o` oppure `wl-paste --no-newline`;
 - batteria: capacità e stato da `/sys/class/power_supply/BAT*`;
 - meteo: Open-Meteo, con cache nei `refresh_minutes` configurati.
 
 ## Cosa manca
 
-- la copertina dell'album: per ora al posto dell'artwork c'è l'icona della nota;
-- gli angoli hanno un raggio fisso (23): `theme.radius` non viene ancora letto;
-- il pacchetto `.exe`: richiede `cargo build --release` su Windows.
+- il pacchetto `.exe`: richiede `cargo build --release` su Windows;
+- la tray e la scorciatoia globale del dock Python: qui non ci sono, la barra
+  resta in alto e si richiama dalla scheda NOKK.
 
 ## Struttura
 
@@ -211,13 +214,15 @@ che quindi non blocca mai il disegno:
 cargo test
 ```
 
-Venti test coprono la parte senza interfaccia: lettura del file di
+Ventiquattro test coprono la parte senza interfaccia: lettura del file di
 configurazione, risposta diretta senza job, polling fino a `complete` con
 `X-API-Key` e cronologia, 401 tradotto, chiave mancante, allegato in base64,
 cronologia nell'ordine giusto, default quando il file non c'è, parse di
 `playerctl`, codici meteo con icona ed etichetta, formati di ora e data in
-italiano, metadati incompleti, percorso temporaneo unico della cattura, ordine
-degli strumenti di scatto per la sessione grafica. Girano contro un server HTTP usa-e-getta su
+italiano, metadati incompleti, posizione/durata che diventano progresso e
+«2:03 / 5:37», traccia senza durata, decodifica dei `file://` con `%20`,
+copertina letta davvero da un PNG, percorso temporaneo unico della cattura,
+ordine degli strumenti di scatto per la sessione grafica. Girano contro un server HTTP usa-e-getta su
 `127.0.0.1`, quindi non serve né rete né NOKK.
 
 Barra e finestra si verificano guardandole: `cargo run --release` con un

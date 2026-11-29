@@ -266,6 +266,26 @@ fn call(
 }
 
 /// GET JSON non autenticato: lo usano meteo e geocodifica di Open-Meteo.
+/// Scarica un file binario (la copertina dell'album) senza passare dal JSON.
+pub fn http_bytes(url: &str, timeout: Duration) -> Result<Vec<u8>, String> {
+    let agent = agent(timeout);
+    let mut response = agent
+        .get(url)
+        .header("User-Agent", "nokk-dock-rs/0.1")
+        .call()
+        .map_err(|error| connection_message(&error))?;
+    let status = response.status().as_u16();
+    if status >= 400 {
+        return Err(format!("copertina: risposta {status}"));
+    }
+    response
+        .body_mut()
+        .with_config()
+        .limit(4 * 1024 * 1024)
+        .read_to_vec()
+        .map_err(|error| format!("copertina non scaricata ({error})"))
+}
+
 pub fn http_json(url: &str, timeout: Duration) -> Result<Value, String> {
     let agent = agent(timeout);
     let mut response = agent
