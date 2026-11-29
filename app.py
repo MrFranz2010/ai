@@ -6097,8 +6097,44 @@ def gods_eye_frame_origin():
     return gods_eye_url()
 
 
-def gods_eye_embed_url():
-    return f"{gods_eye_url()}/?embed=1"
+def _url_host_name(value):
+    """Hostname from a Host header or an origin: lowercase, without port."""
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    if "://" in raw:
+        raw = urlsplit(raw).netloc
+    raw = raw.rsplit("@", 1)[-1]
+    if raw.startswith("["):
+        return raw[1:].split("]", 1)[0].lower()
+    return raw.split(":", 1)[0].lower()
+
+
+LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0", "[::1]"})
+
+
+def gods_eye_browser_url(request_host=None):
+    """The globe address a browser can load.
+
+    God's Eye View usually runs next to NOKK on 127.0.0.1, which is correct for
+    the server bridge but means "this device" inside the browser: a phone or a
+    second computer then frames a page that is not there. When the hub is
+    opened from another device, its Host header is the address of this machine,
+    so the frame gets that host with the globe's own port.
+    """
+    url = gods_eye_url()
+    parts = urlsplit(url)
+    page_host = _url_host_name(request_host)
+    if not parts.netloc or not page_host or page_host in LOOPBACK_HOSTS:
+        return url
+    if _url_host_name(parts.netloc) not in LOOPBACK_HOSTS:
+        return url
+    host = f"[{page_host}]" if ":" in page_host else page_host
+    return f"{parts.scheme}://{host}:{parts.port}" if parts.port else f"{parts.scheme}://{host}"
+
+
+def gods_eye_embed_url(request_host=None):
+    return f"{gods_eye_browser_url(request_host)}/?embed=1"
 
 
 def _godseye_rpc(method, params, timeout=GODS_EYE_TIMEOUT):
@@ -6155,23 +6191,25 @@ def godseye_tools(refresh=False):
     return tools
 
 
-def godseye_status():
+def godseye_status(request_host=None):
     with hub_lock:
         address = hub_settings.get("gods_eye_url") or ""
     url = gods_eye_url()
-    embed = gods_eye_embed_url()
+    browser_url = gods_eye_browser_url(request_host)
+    embed = gods_eye_embed_url(request_host)
     try:
         tools = godseye_tools()
     except RuntimeError as error:
         return {
             "configured": True, "url": url, "address": address,
-            "default_url": GODS_EYE_DEFAULT_URL, "reachable": False,
-            "embed": embed, "tools": 0, "error": str(error),
+            "default_url": GODS_EYE_DEFAULT_URL, "browser_url": browser_url,
+            "reachable": False, "embed": embed, "tools": 0,
+            "error": str(error),
         }
     return {
         "configured": True, "url": url, "address": address,
-        "default_url": GODS_EYE_DEFAULT_URL, "reachable": True,
-        "embed": embed, "tools": len(tools), "error": "",
+        "default_url": GODS_EYE_DEFAULT_URL, "browser_url": browser_url,
+        "reachable": True, "embed": embed, "tools": len(tools), "error": "",
     }
 
 
@@ -6213,7 +6251,7 @@ def godseye_call(tool, arguments=None):
     return {"tool": tool, "summary": summary, "data": data, "url": url}
 
 
-def godseye_request(arguments):
+def godseye_request(arguments, request_host=None):
     """Map a hub action to a God's Eye View tool and return its link."""
     action = arguments.get("action")
     tool = GODS_EYE_ACTIONS.get(action)
@@ -6246,7 +6284,7 @@ def godseye_request(arguments):
     }
     globe = outcome["data"].get("view")
     view["globe"] = {
-        "embed": gods_eye_embed_url(),
+        "embed": gods_eye_embed_url(request_host),
         "view": globe if isinstance(globe, dict) else {},
     }
     reply = summary or (
@@ -7433,7 +7471,7 @@ class AppHandler(BaseHTTPRequestHandler):
             self._send_weather()
             return
         if self.path == "/api/godseye":
-            self._send_json(200, godseye_status())
+            self._send_json(200, godseye_status(self.headers.get("Host")))
             return
         if self.path == "/api/export":
             body = json.dumps(export_snapshot(), ensure_ascii=False, indent=2)
@@ -7527,12 +7565,20 @@ class AppHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        # The globe frame may be reached at this machine's own address when
+        # the hub is opened from another device, so allow both origins.
+        frame_origins = [gods_eye_frame_origin()]
+        browser_parts = urlsplit(gods_eye_browser_url(self.headers.get("Host")))
+        if browser_parts.netloc:
+            browser_origin = f"{browser_parts.scheme}://{browser_parts.netloc}"
+            if browser_origin not in frame_origins:
+                frame_origins.append(browser_origin)
         self.send_header(
             "Content-Security-Policy",
             "default-src 'self'; style-src 'self'; script-src 'self'; "
             "connect-src 'self'; media-src 'self' https: http: blob:; "
             "img-src 'self' data: https:; "
-            f"frame-src https://embed.windy.com {gods_eye_frame_origin()}; "
+            f"frame-src https://embed.windy.com {' '.join(frame_origins)}; "
             "base-uri 'none'; frame-ancestors 'none'",
         )
         self.end_headers()
@@ -7662,7 +7708,7 @@ class AppHandler(BaseHTTPRequestHandler):
     def _send_godseye(self, data):
         """Bridge to the local God's Eye View MCP server."""
         try:
-            result = godseye_request(data)
+            result = godseye_request(data, self.headers.get("Host"))
         except ValueError as error:
             self._send_json(400, {"error": str(error)})
             return
