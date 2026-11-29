@@ -80,7 +80,7 @@ from telegram_text import (
 )
 
 
-HOST = "127.0.0.1"
+HOST = "0.0.0.0"
 PORT = int(os.environ.get("PORT", "8000"))
 MAX_BODY_SIZE = 56 * 1024 * 1024
 MAX_UPLOAD_SIZE = 4 * 1024 * 1024
