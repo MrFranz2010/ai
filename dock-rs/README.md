@@ -81,17 +81,27 @@ batteria e l'ora.
 - Quando il puntatore entra nella pillola la finestra si **espande** a 560×306 e
   mostra il pannello: intestazione con la scheda attiva, riga di chip per
   cambiare scheda, contenuto.
-- L'apertura e la chiusura sono **animate**: la finestra cresce (o si ritira)
+- L'apertura e la chiusura sono **animate**: il pannello cresce (o si ritira)
   in 220 ms con una curva morbida in entrata e in uscita, mentre il contenuto
   della pillola si spegne e quello del pannello compare in dissolvenza. Anche
   il passaggio del mouse su chip e pulsanti si accende in 120 ms.
+- La finestra passa alla misura piena **una volta sola**, all'inizio
+dell'animazione, e ci resta finché è finita: il disegno cresce dentro di lei,
+che nei 220 ms in più è solo trasparente. Ridimensionare la finestra a ogni
+fotogramma era la causa degli scatti su Windows.
 - Quando il puntatore esce la finestra si **richiude** dopo 450 ms, così il
   pannello non sparisce mentre lo si attraversa.
 - La finestra si sposta da sola tenendosi agganciata in alto al centro.
 - Attorno alla pillola resta un margine trasparente di 6 px: serve agli angoli
-  arrotondati. Su Windows 11 quel margine lasciava vedere il bordo chiaro che
-  il sistema disegna attorno a ogni finestra, come una seconda cornice attorno
-  al notch; all'avvio il dock lo spegne (`DWMWA_BORDER_COLOR`, `src/native.rs`).
+  arrotondati. Su Windows quel margine faceva vedere la cornice che il sistema
+  disegna attorno a ogni finestra, come un secondo rettangolo semitrasparente
+  attorno al notch. Il dock la toglie alla radice (`src/native.rs`): la finestra
+  dichiara di non avere area non-client, quindi il sistema non ha cornice da
+  disegnare né ombra da proiettare, e il bordo chiaro di Windows 11 viene spento
+  a ogni fotogramma (`DWMWA_BORDER_COLOR` = nessun colore).
+- **Ctrl+Alt+Spazio** apre la finestra delle domande da qualunque programma
+  (scorciatoia globale registrata all'avvio; se un altro programma la occupa il
+  dock continua senza).
 
 L'**ingranaggio** in fondo al rail apre le impostazioni (sotto).
 
@@ -250,7 +260,7 @@ che quindi non blocca mai il disegno:
 | `src/ask.rs` | finestra egui: barra della domanda, allegati, cattura, conversazione, footer |
 | `src/capture.rs` | cattura dello schermo con gli strumenti di sistema e riduzione dello scatto |
 | `src/media_windows.rs` | musica su Windows: script PowerShell sui controlli media di sistema (SMTC) |
-| `src/native.rs` | ritocco alla finestra nativa (bordo di Windows 11) |
+| `src/native.rs` | ritocco alla finestra nativa (cornice e ombra) e scorciatoia globale |
 | `src/api.rs` | lettura di `dock.json`, client HTTP, polling dei job, traduzione errori |
 
 ## Test

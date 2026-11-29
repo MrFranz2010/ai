@@ -364,6 +364,19 @@ impl Dock {
         )
     }
 
+    /// Dimensione piena della scheda aperta, senza animazione.
+    fn open_size_target(&self) -> Vec2 {
+        Vec2::new(
+            EXPANDED.x,
+            EXPANDED.y
+                + if self.tab == Tab::Settings {
+                    SETTINGS_EXTRA
+                } else {
+                    0.0
+                },
+        )
+    }
+
     /// Dimensione della finestra per il punto in cui sta l'animazione.
     fn frame_size(&self) -> Vec2 {
         let t = smooth(self.open);
@@ -411,13 +424,23 @@ impl Dock {
             ctx.request_repaint();
         }
 
-        let size = self.frame_size();
-        if (size - self.size).length() > 0.5 {
-            self.size = size;
-            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+        // La finestra passa subito alla misura piena e ci resta finché
+        // l'animazione non è finita: ridimensionarla a ogni fotogramma è quello
+        // che faceva scattare tutto su Windows. Il disegno cresce dentro la
+        // finestra, che nei 220 ms in più è solo trasparente.
+        let target = if self.target_open {
+            self.open_size_target()
+        } else if self.open > 0.0 {
+            self.size
+        } else {
+            COMPACT
+        };
+        if (target - self.size).length() > 0.5 {
+            self.size = target;
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(target));
             // La finestra resta agganciata al centro del bordo superiore.
             if let Some(monitor) = ctx.input(|input| input.viewport().monitor_size) {
-                let x = ((monitor.x - size.x) * 0.5).max(0.0);
+                let x = ((monitor.x - target.x) * 0.5).max(0.0);
                 ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(x, 0.0)));
             }
         }
@@ -930,9 +953,11 @@ impl Dock {
                 .strong(),
         );
         ui.label(
-            RichText::new("La finestra di richiesta: domanda, screenshot allegato e risposta.")
-                .size(11.5)
-                .color(palette.muted),
+            RichText::new(
+                "Domanda, screenshot allegato e risposta. Ctrl+Alt+Spazio la apre da qualunque programma.",
+            )
+            .size(11.5)
+            .color(palette.muted),
         );
         ui.add_space(10.0);
         let mut open = false;
@@ -1249,10 +1274,10 @@ impl eframe::App for Dock {
                 let x = ((monitor.x - COMPACT.x) * 0.5).max(0.0);
                 ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(x, 0.0)));
             }
-            // La cornice che il sistema disegna attorno alla finestra non
-            // c'entra con la pillola: si spegne appena la finestra esiste.
-            crate::native::quiet_frame(frame);
         }
+        // La cornice che il sistema disegna attorno alla finestra non c'entra
+        // con la pillola: si spegne (e si tiene spenta) a ogni fotogramma.
+        crate::native::quiet_frame(frame);
         // L'orologio deve avanzare anche senza eventi.
         ctx.request_repaint_after(Duration::from_millis(1000));
 
@@ -1308,6 +1333,8 @@ impl eframe::App for Dock {
 }
 
 pub fn run(opaque: bool) -> eframe::Result {
+    // Scorciatoia globale: Ctrl+Alt+Spazio apre la finestra delle domande.
+    crate::native::spawn_quick_ask();
     let config_path = std::env::var("NOKK_DOCK_CONFIG")
         .ok()
         .filter(|value| !value.trim().is_empty())

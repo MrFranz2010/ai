@@ -419,8 +419,10 @@ impl eframe::App for AskApp {
         egui::Rgba::TRANSPARENT.to_array()
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // Anche questa finestra sta senza cornice né ombra di sistema.
+        crate::native::quiet_frame(frame);
         self.pump();
         self.pump_capture(&ctx);
         if self.capture_auto {
