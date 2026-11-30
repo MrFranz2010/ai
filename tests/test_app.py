@@ -108,6 +108,7 @@ class AppRouteTests(unittest.TestCase):
         app.GOOGLE_CALENDAR_FILE.unlink(missing_ok=True)
         app.API_FILE.unlink(missing_ok=True)
         app.HUB_FILE.unlink(missing_ok=True)
+        app.globe_cache.clear()
         with app.hub_lock:
             app.hub_settings.clear()
             app.hub_settings.update(app.default_hub_settings())
@@ -332,6 +333,85 @@ class AppRouteTests(unittest.TestCase):
             status = json.loads(response.read())
         self.assertEqual(status["address"], "")
         self.assertEqual(status["url"], app.GODS_EYE_DEFAULT_URL)
+
+    def test_the_globe_reads_flights_from_the_public_feed(self):
+        payload = {"ac": [
+            {"hex": "abc123", "flight": "ITA123", "lat": 45.4, "lon": 9.1,
+             "alt_baro": 30000, "gs": 400, "t": "A320"},
+        ]}
+        place = {"name": "Milano", "latitude": 45.46, "longitude": 9.19}
+        with patch("app._globe_request", return_value=json.dumps(payload)) as feed, \
+                patch("app.world_city", return_value=place):
+            data = app.globe_data({"action": "flights", "city": "Milano"})
+        self.assertEqual(data["count"], 1)
+        self.assertEqual(data["items"][0]["title"], "ITA123")
+        self.assertEqual(data["items"][0]["lat"], 45.4)
+        self.assertIn("A320", data["items"][0]["meta"])
+        self.assertIn("m", data["items"][0]["meta"])
+        self.assertIn("api.adsb.lol", feed.call_args.args[0])
+
+    def test_the_globe_summarises_earthquakes(self):
+        payload = {"features": [{
+            "geometry": {"coordinates": [9.1, 45.4, 10]},
+            "properties": {"mag": 3.2, "place": "Milano"},
+        }]}
+        app.globe_cache.clear()
+        with patch("app._globe_request", return_value=json.dumps(payload)):
+            data = app.globe_data({"action": "earthquakes", "lat": "45.4", "lon": "9.1"})
+        self.assertEqual(data["viewport"], "world")
+        self.assertEqual(data["items"][0]["meta"], "M 3.2")
+        self.assertEqual(data["items"][0]["lon"], 9.1)
+
+    def test_the_globe_reads_radio_stations_and_drops_broken_ones(self):
+        payload = [
+            {"name": "Radio A", "url_resolved": "https://a.example/stream",
+             "country": "IT", "bitrate": 128, "tags": "pop"},
+            {"name": "Rotta", "url": "", "url_resolved": ""},
+        ]
+        app.globe_cache.clear()
+        with patch("app._globe_request", return_value=json.dumps(payload)):
+            data = app.globe_data({"action": "radio", "lat": "45.4", "lon": "9.1"})
+        self.assertEqual(data["count"], 1)
+        self.assertEqual(data["items"][0]["url"], "https://a.example/stream")
+
+    def test_the_globe_parses_satellite_tles(self):
+        text = (
+            "ISS (ZARYA)\n"
+            "1 25544U 98067A   24300.50000000  .00020000  00000+0  35000-3 0  9991\n"
+            "2 25544  51.6400 100.0000 0005000  90.0000 270.0000 15.50000000123456\n"
+        )
+        app.globe_cache.clear()
+        with patch("app._globe_request", return_value=text):
+            data = app.globe_data({"action": "satellites", "lat": "0", "lon": "0"})
+        self.assertEqual(data["count"], 1)
+        self.assertEqual(data["items"][0]["title"], "ISS (ZARYA)")
+        self.assertTrue(data["items"][0]["line1"].startswith("1 "))
+
+    def test_the_globe_endpoint_answers_with_the_layer(self):
+        app.globe_cache.clear()
+        with patch("app._globe_request", return_value=json.dumps({"elements": []})):
+            with urlopen(
+                f"{self.base_url}/api/globe?action=cameras&lat=45.4&lon=9.1"
+            ) as response:
+                data = json.loads(response.read())
+        self.assertEqual(data["action"], "cameras")
+        self.assertEqual(data["count"], 0)
+
+    def test_the_globe_endpoint_rejects_an_unknown_layer(self):
+        with self.assertRaises(HTTPError) as raised:
+            urlopen(f"{self.base_url}/api/globe?action=boh")
+        self.assertEqual(raised.exception.code, 400)
+
+    def test_the_hub_ships_its_own_globe(self):
+        for path, content_type in (
+            ("/maplibre-gl.js", "text/javascript"),
+            ("/maplibre-gl.css", "text/css"),
+            ("/satellite.js", "text/javascript"),
+        ):
+            with self.subTest(path=path), urlopen(f"{self.base_url}{path}") as response:
+                self.assertEqual(response.status, 200)
+                self.assertIn(content_type, response.headers["Content-Type"])
+                self.assertTrue(response.read())
 
     def test_hub_address_accepts_a_bare_ip(self):
         saved = self.request_json(
@@ -625,17 +705,23 @@ class AppRouteTests(unittest.TestCase):
         self.assertIn("function openWorld", assets["/hub.js"])
         self.assertIn('id="godseye-status"', assets["/hub"])
         self.assertIn('id="world-layers"', assets["/hub"])
-        self.assertIn('data-action="gev_military"', assets["/hub"])
-        self.assertIn('data-action="gev_earthquakes"', assets["/hub"])
+        self.assertIn('data-action="military"', assets["/hub"])
+        self.assertIn('data-action="earthquakes"', assets["/hub"])
         self.assertIn('id="world-globe"', assets["/hub"])
+        self.assertIn('id="world-map"', assets["/hub"])
+        self.assertIn('data-action="flights"', assets["/hub"])
+        self.assertIn('data-action="radio"', assets["/hub"])
+        self.assertIn("/maplibre-gl.js", assets["/hub"])
+        self.assertIn("/satellite.js", assets["/hub"])
+        self.assertIn("/api/globe", assets["/hub.js"])
         self.assertIn('id="world-radio"', assets["/hub"])
         self.assertIn(".world-chip", assets["/hub.css"])
         self.assertIn("hub-world-stage", assets["/hub.css"])
         self.assertIn('id="godseye-url"', assets["/hub"])
         self.assertIn("IP o indirizzo", assets["/hub"])
-        self.assertIn("GODS_EYE_ACTIONS", assets["/hub.js"])
+        self.assertIn("NATIVE_LAYERS", assets["/hub.js"])
         self.assertIn("/api/godseye", assets["/hub.js"])
-        self.assertIn("gev_planes", assets["/hub"])
+        self.assertIn("data-action=\"planes\"", assets["/hub"])
         self.assertIn(".world-open", assets["/hub.css"])
         self.assertIn("function mountGlobe", assets["/hub.js"])
         self.assertIn("gev:view", assets["/hub.js"])
