@@ -16,7 +16,18 @@ const GODS_EYE_ACTIONS = {
   gev_cameras: "cameras",
   gev_satellites: "satellites",
   gev_globe: "globe",
+  gev_military: "military",
+  gev_earthquakes: "earthquakes",
+  gev_situation: "situation",
 };
+/* The globe chip among the layers: the one action that needs no city. */
+const WORLD_ACTIONS = [
+  "images", "planes", "webcams",
+  "gev_globe", "gev_planes", "gev_military", "gev_satellites",
+  "gev_cameras", "gev_earthquakes", "gev_situation",
+];
+const WORLD_CITY_FREE_ACTIONS = new Set(["gev_earthquakes"]);
+let worldAction = "images";
 
 const WIDGETS = [
   { id: "clock", label: "Orologio" },
@@ -63,7 +74,9 @@ const els = {
   worldButton: document.getElementById("world-button"),
   world: document.getElementById("world"),
   worldClose: document.getElementById("world-close"),
-  worldAction: document.getElementById("world-action"),
+  worldLayers: document.getElementById("world-layers"),
+  worldGlobe: document.getElementById("world-globe"),
+  worldRadio: document.getElementById("world-radio"),
   worldCity: document.getElementById("world-city"),
   worldQuery: document.getElementById("world-query"),
   worldQueryField: document.getElementById("world-query-field"),
@@ -945,7 +958,7 @@ function saveWorldSettings() {
   try {
     localStorage.setItem(WORLD_STORAGE_KEY, JSON.stringify({
       city: els.worldCity.value.trim(),
-      action: els.worldAction.value,
+      action: worldAction,
     }));
   } catch {
     /* private mode: the choice lasts for the session */
@@ -953,16 +966,38 @@ function saveWorldSettings() {
 }
 
 function syncWorldFields() {
-  els.worldQueryField.hidden = els.worldAction.value !== "images";
+  els.worldQueryField.hidden = worldAction !== "images";
+}
+
+function setWorldAction(action, { run = false } = {}) {
+  worldAction = WORLD_ACTIONS.includes(action) ? action : "images";
+  if (els.worldLayers) {
+    for (const chip of els.worldLayers.querySelectorAll(".world-chip")) {
+      chip.setAttribute("aria-pressed", String(chip.dataset.action === worldAction));
+    }
+  }
+  syncWorldFields();
+  saveWorldSettings();
+  if (run) showWorld(worldAction);
+}
+
+/* The radio is the hub's own audio stream, the same one the media widget
+   plays: the console only gets its own button. */
+function syncWorldRadio() {
+  if (!els.worldRadio) return;
+  const playing = !els.audio.paused && Boolean(settings.streamUrl);
+  els.worldRadio.setAttribute("aria-pressed", String(playing));
+  els.worldRadio.textContent = playing ? "Ferma radio" : "Radio";
+  els.worldRadio.title = settings.streamUrl
+    ? (playing ? "Ferma il flusso audio" : "Riproduci il flusso audio")
+    : "Imposta un flusso dalle impostazioni dell'hub";
 }
 
 function openWorld() {
   const stored = worldSettings();
   if (stored.city && !els.worldCity.value) els.worldCity.value = stored.city;
-  if (["images", "planes", "webcams"].includes(stored.action)) {
-    els.worldAction.value = stored.action;
-  }
-  syncWorldFields();
+  setWorldAction(stored.action || "images");
+  syncWorldRadio();
   refreshGodseyeStatus();
   els.world.hidden = false;
   els.worldButton.setAttribute("aria-expanded", "true");
@@ -993,11 +1028,11 @@ async function refreshGodseyeStatus() {
       els.godseyeStatus.textContent =
         `God's Eye View: ${data.url} · ${data.tools} strumenti`;
       if (
-        els.worldResult
-        && !els.worldResult.childElementCount
+        els.worldGlobe
+        && !els.worldGlobe.childElementCount
         && typeof data.embed === "string"
       ) {
-        els.worldResult.append(mountGlobe({ embed: data.embed, view: null }));
+        els.worldGlobe.append(mountGlobe({ embed: data.embed, view: null }));
       }
     } else {
       els.godseyeStatus.textContent = data.error || "God's Eye View non raggiungibile";
@@ -1041,7 +1076,7 @@ async function saveGodseyeAddress() {
       ? result.gods_eye_url
       : "";
     /* A different address means a different frame: mount it again. */
-    if (els.worldResult) els.worldResult.replaceChildren();
+    if (els.worldGlobe) els.worldGlobe.replaceChildren();
     els.godseyeSaved.textContent = address
       ? `Indirizzo salvato: ${address}`
       : "Indirizzo salvato: torno a quello predefinito del server.";
@@ -1053,8 +1088,7 @@ async function saveGodseyeAddress() {
   }
 }
 
-async function showWorld() {
-  const action = els.worldAction.value;
+async function showWorld(action = worldAction) {
   const city = els.worldCity.value.trim();
   const query = els.worldQuery.value.trim();
   const godseye = GODS_EYE_ACTIONS[action];
@@ -1063,7 +1097,7 @@ async function showWorld() {
     els.worldQuery.focus();
     return;
   }
-  if (godseye && !city) {
+  if (godseye && !city && !WORLD_CITY_FREE_ACTIONS.has(action)) {
     els.worldStatus.textContent = "Scrivi la città da guardare sul globo.";
     els.worldCity.focus();
     return;
@@ -1266,11 +1300,31 @@ els.worldClose.addEventListener("click", closeWorld);
 els.world.addEventListener("click", (event) => {
   if (event.target === els.world) closeWorld();
 });
-els.worldAction.addEventListener("change", () => {
-  syncWorldFields();
-  saveWorldSettings();
+els.worldLayers.addEventListener("click", (event) => {
+  const chip = event.target.closest(".world-chip");
+  if (!chip) return;
+  setWorldAction(chip.dataset.action, {
+    run: Boolean(GODS_EYE_ACTIONS[chip.dataset.action]),
+  });
 });
-els.worldGo.addEventListener("click", showWorld);
+els.worldGo.addEventListener("click", () => showWorld());
+if (els.worldRadio) {
+  els.worldRadio.addEventListener("click", () => {
+    if (!settings.streamUrl) {
+      closeWorld();
+      openSettings();
+      els.streamUrl.focus();
+      return;
+    }
+    if (els.audio.paused) playStream();
+    else els.audio.pause();
+    syncWorldRadio();
+  });
+}
+for (const event of ["play", "pause", "ended"]) {
+  els.audio.addEventListener(event, syncWorldRadio);
+}
+syncWorldRadio();
 if (els.godseyeSave) els.godseyeSave.addEventListener("click", saveGodseyeAddress);
 if (els.godseyeUrl) {
   els.godseyeUrl.addEventListener("keydown", (event) => {

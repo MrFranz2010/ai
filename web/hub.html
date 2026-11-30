@@ -120,41 +120,48 @@
     <section class="hub-settings-panel hub-world-panel" role="dialog" aria-modal="true" aria-labelledby="world-title">
       <header class="hub-settings-header">
         <h2 id="world-title">Occhio di dio</h2>
+        <p class="hub-world-readout" id="godseye-status" role="status"></p>
         <button class="hub-icon-button" id="world-close" type="button" aria-label="Chiudi occhio di dio">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
         </button>
       </header>
 
-      <div class="hub-settings-section">
-        <p class="hub-settings-note">Immagini, aerei in volo e webcam intorno a una città.</p>
-        <label class="hub-settings-field">Cosa mostrare
-          <select id="world-action">
-            <option value="images">Immagini</option>
-            <option value="planes">Aerei sopra la città</option>
-            <option value="webcams">Webcam e mappa</option>
-            <option value="gev_planes">Aerei sul globo (God's Eye View)</option>
-            <option value="gev_cameras">Telecamere sul globo (God's Eye View)</option>
-            <option value="gev_satellites">Satelliti sul globo (God's Eye View)</option>
-            <option value="gev_globe">Apri il globo (God's Eye View)</option>
-          </select>
-        </label>
-        <label class="hub-settings-field">Città
+      <div class="hub-world-bar">
+        <label class="hub-world-search">Città
           <input id="world-city" type="text" maxlength="80" placeholder="Milano" autocomplete="off">
         </label>
-        <label class="hub-settings-field" id="world-query-field">Cosa cercare
+        <label class="hub-world-search" id="world-query-field">Cosa cercare
           <input id="world-query" type="text" maxlength="120" placeholder="duomo di milano" autocomplete="off">
         </label>
         <button class="hub-world-go" id="world-go" type="button">Mostra</button>
-        <p class="hub-world-status" id="godseye-status" role="status"></p>
-        <p class="hub-world-status">
-          <a id="godseye-open" href="#" target="_blank" rel="noopener">Apri la GUI in una scheda</a>
-        </p>
-        <p class="hub-world-status">
-          Cambia l'IP o l'indirizzo di God's Eye View dalle impostazioni dell'hub.
-        </p>
-        <p class="hub-world-status" id="world-status" role="status"></p>
+        <button class="hub-world-radio" id="world-radio" type="button" aria-pressed="false">Radio</button>
+        <a class="world-link" id="godseye-open" href="#" target="_blank" rel="noopener">Apri in God's Eye View</a>
+      </div>
+
+      <div class="world-layers" id="world-layers" role="group" aria-label="Livelli di God's Eye View">
+        <button type="button" class="world-chip" data-action="gev_globe" aria-pressed="false">Globo</button>
+        <button type="button" class="world-chip" data-action="gev_planes" aria-pressed="false">Aerei</button>
+        <button type="button" class="world-chip" data-action="gev_military" aria-pressed="false">Militari</button>
+        <button type="button" class="world-chip" data-action="gev_satellites" aria-pressed="false">Satelliti</button>
+        <button type="button" class="world-chip" data-action="gev_cameras" aria-pressed="false">Telecamere</button>
+        <button type="button" class="world-chip" data-action="gev_earthquakes" aria-pressed="false">Terremoti</button>
+        <button type="button" class="world-chip" data-action="gev_situation" aria-pressed="false">Situazione</button>
+        <span class="world-layers-sep" aria-hidden="true"></span>
+        <button type="button" class="world-chip" data-action="images" aria-pressed="false">Immagini</button>
+        <button type="button" class="world-chip" data-action="planes" aria-pressed="false">Aerei live</button>
+        <button type="button" class="world-chip" data-action="webcams" aria-pressed="false">Webcam</button>
+      </div>
+
+      <p class="hub-world-status" id="world-status" role="status"></p>
+
+      <div class="hub-world-stage">
+        <div class="hub-world-globe" id="world-globe"></div>
         <div class="hub-world-result" id="world-result"></div>
       </div>
+
+      <p class="hub-world-status hub-world-footnote">
+        Cambia l'IP o l'indirizzo di God's Eye View dalle impostazioni dell'hub.
+      </p>
     </section>
   </div>
 </body>
