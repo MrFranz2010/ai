@@ -409,8 +409,101 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 .hub-settings-toggle { display: flex; align-items: center; gap: 9px; font-size: 13px; }
 .hub-settings-toggle input { accent-color: var(--accent); width: 16px; height: 16px; }
 
-/* Occhio di dio: immagini, aerei e webcam */
-.hub-world-panel { width: min(1040px, 96vw); }
+/* Occhio di dio: la console del globo, con i suoi livelli */
+.hub-world-panel {
+  width: min(1400px, calc(100vw - 36px));
+  height: min(960px, calc(100vh - 36px));
+  max-height: 100%;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  padding: 18px 20px 14px;
+}
+.hub-world-readout {
+  margin: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--muted);
+}
+.hub-world-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  margin: 14px 0 10px;
+}
+.hub-world-search {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex: 1 1 180px;
+  min-width: 140px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.hub-world-search[hidden] { display: none; }
+.hub-world-search input {
+  padding: 9px 11px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 13px;
+}
+.hub-world-search input:focus { outline: none; border-color: var(--accent); }
+.hub-world-bar .hub-world-go { width: auto; margin: 0; padding: 9px 16px; }
+.hub-world-radio {
+  padding: 9px 14px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--panel-hover);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.hub-world-radio:hover { border-color: var(--accent); }
+.hub-world-radio[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-contrast, #191817);
+}
+.hub-world-bar .world-link { margin-left: auto; align-self: center; }
+.world-layers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.world-chip {
+  padding: 7px 13px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+.world-chip:hover { border-color: var(--accent); }
+.world-chip[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-contrast, #191817);
+  font-weight: 600;
+}
+.world-layers-sep { width: 1px; height: 18px; background: var(--border); margin: 0 4px; }
+.hub-world-stage { flex: 1 1 auto; min-height: 0; display: flex; gap: 10px; }
+.hub-world-globe { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; }
+.hub-world-globe:empty { display: none; }
+.hub-world-globe .world-globe { flex: 1 1 auto; min-height: 0; }
+.hub-world-globe .world-globe-frame { height: 100%; aspect-ratio: auto; min-height: 280px; }
+.hub-world-result { flex: 0 1 340px; min-width: 0; overflow-y: auto; }
+.hub-world-result:empty { display: none; }
+.hub-world-footnote { margin: 8px 0 0; }
 .hub-world-go {
   width: 100%;
   padding: 11px 14px;
@@ -425,7 +518,6 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 }
 .hub-world-go:disabled { opacity: .55; cursor: default; }
 .hub-world-status { margin: 0 0 10px; font-size: 12px; color: var(--muted); }
-.hub-world-result:empty { display: none; }
 .world-card { display: flex; flex-direction: column; gap: 8px; }
 .world-title { margin: 0; font-size: 14px; font-weight: 600; color: var(--text); }
 .world-sub { margin: 0; font-size: 12px; color: var(--muted); }
@@ -585,3 +677,16 @@ html[data-hub-layout="compact"] .clock-time { font-size: 30px; }
 .hub-widget { background: var(--panel); }
 .media-toggle { background: var(--panel-hover); }
 .hub-settings-backdrop { background: rgba(0, 0, 0, .55); }
+
+/* Occhio di dio a schermo pieno: su telefono il globo sta sopra i risultati. */
+@media (max-width: 860px) {
+  .hub-world-panel {
+    width: calc(100vw - 12px);
+    height: calc(100vh - 12px);
+    padding: 14px 14px 10px;
+  }
+  .hub-world-bar .world-link { width: 100%; margin-left: 0; }
+  .hub-world-stage { flex-direction: column; }
+  .hub-world-globe .world-globe-frame { min-height: 240px; }
+  .hub-world-result { flex: 0 1 auto; max-height: 36%; }
+}
