@@ -18,6 +18,9 @@
   </script>
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/hub.css">
+  <link rel="stylesheet" href="/maplibre-gl.css">
+  <script src="/maplibre-gl.js" defer></script>
+  <script src="/satellite.js" defer></script>
   <script src="/hub.js" defer></script>
 </head>
 <body>
@@ -138,29 +141,34 @@
         <a class="world-link" id="godseye-open" href="#" target="_blank" rel="noopener">Apri in God's Eye View</a>
       </div>
 
-      <div class="world-layers" id="world-layers" role="group" aria-label="Livelli di God's Eye View">
-        <button type="button" class="world-chip" data-action="gev_globe" aria-pressed="false">Globo</button>
-        <button type="button" class="world-chip" data-action="gev_planes" aria-pressed="false">Aerei</button>
-        <button type="button" class="world-chip" data-action="gev_military" aria-pressed="false">Militari</button>
-        <button type="button" class="world-chip" data-action="gev_satellites" aria-pressed="false">Satelliti</button>
-        <button type="button" class="world-chip" data-action="gev_cameras" aria-pressed="false">Telecamere</button>
-        <button type="button" class="world-chip" data-action="gev_earthquakes" aria-pressed="false">Terremoti</button>
-        <button type="button" class="world-chip" data-action="gev_situation" aria-pressed="false">Situazione</button>
+      <div class="world-layers" id="world-layers" role="group" aria-label="Livelli del globo">
+        <button type="button" class="world-chip" data-action="globe" aria-pressed="false">Globo</button>
+        <button type="button" class="world-chip" data-action="flights" aria-pressed="false">Aerei</button>
+        <button type="button" class="world-chip" data-action="military" aria-pressed="false">Militari</button>
+        <button type="button" class="world-chip" data-action="satellites" aria-pressed="false">Satelliti</button>
+        <button type="button" class="world-chip" data-action="cameras" aria-pressed="false">Telecamere</button>
+        <button type="button" class="world-chip" data-action="earthquakes" aria-pressed="false">Terremoti</button>
+        <button type="button" class="world-chip" data-action="radio" aria-pressed="false">Radio</button>
         <span class="world-layers-sep" aria-hidden="true"></span>
         <button type="button" class="world-chip" data-action="images" aria-pressed="false">Immagini</button>
         <button type="button" class="world-chip" data-action="planes" aria-pressed="false">Aerei live</button>
         <button type="button" class="world-chip" data-action="webcams" aria-pressed="false">Webcam</button>
+        <span class="world-layers-sep" aria-hidden="true"></span>
+        <button type="button" class="world-chip" data-action="gev_embed" aria-pressed="false">God's Eye View</button>
       </div>
 
       <p class="hub-world-status" id="world-status" role="status"></p>
 
       <div class="hub-world-stage">
-        <div class="hub-world-globe" id="world-globe"></div>
+        <div class="hub-world-globe" id="world-map"></div>
+        <div class="hub-world-globe hub-world-gev" id="world-globe"></div>
         <div class="hub-world-result" id="world-result"></div>
       </div>
 
       <p class="hub-world-status hub-world-footnote">
-        Cambia l'IP o l'indirizzo di God's Eye View dalle impostazioni dell'hub.
+        Il globo usa fonti pubbliche senza chiavi (adsb.lol, CelesTrak, USGS,
+        OpenStreetMap, Radio Browser). God's Eye View resta opzionale:
+        indirizzo e incorporamento dalle impostazioni dell'hub.
       </p>
     </section>
   </div>

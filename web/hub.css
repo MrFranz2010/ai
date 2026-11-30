@@ -498,7 +498,33 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 .world-layers-sep { width: 1px; height: 18px; background: var(--border); margin: 0 4px; }
 .hub-world-stage { flex: 1 1 auto; min-height: 0; display: flex; gap: 10px; }
 .hub-world-globe { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; }
-.hub-world-globe:empty { display: none; }
+.hub-world-globe:not(#world-map):empty { display: none; }
+#world-map {
+  min-height: 280px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--panel);
+}
+#world-map .maplibregl-canvas { outline: none; }
+.hub-world-gev { flex: 0 1 420px; }
+.world-radio-list { display: flex; flex-direction: column; gap: 6px; }
+.world-radio-station {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.world-radio-station:hover { border-color: var(--accent); }
+.world-radio-name { font-weight: 600; }
+.world-radio-meta { color: var(--muted); font-size: 11px; }
 .hub-world-globe .world-globe { flex: 1 1 auto; min-height: 0; }
 .hub-world-globe .world-globe-frame { height: 100%; aspect-ratio: auto; min-height: 280px; }
 .hub-world-result { flex: 0 1 340px; min-width: 0; overflow-y: auto; }
@@ -688,5 +714,7 @@ html[data-hub-layout="compact"] .clock-time { font-size: 30px; }
   .hub-world-bar .world-link { width: 100%; margin-left: 0; }
   .hub-world-stage { flex-direction: column; }
   .hub-world-globe .world-globe-frame { min-height: 240px; }
+  #world-map { min-height: 240px; }
+  .hub-world-gev { flex: 0 1 auto; }
   .hub-world-result { flex: 0 1 auto; max-height: 36%; }
 }

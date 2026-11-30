@@ -11,22 +11,21 @@ const PLANNER_REFRESH_MS = 60 * 1000;
 const JOB_POLL_MS = 800;
 const JOB_TIMEOUT_MS = 120 * 1000;
 const WORLD_STORAGE_KEY = "nokk-hub-world-v1";
-const GODS_EYE_ACTIONS = {
-  gev_planes: "planes",
-  gev_cameras: "cameras",
-  gev_satellites: "satellites",
-  gev_globe: "globe",
-  gev_military: "military",
-  gev_earthquakes: "earthquakes",
-  gev_situation: "situation",
-};
-/* The globe chip among the layers: the one action that needs no city. */
-const WORLD_ACTIONS = [
-  "images", "planes", "webcams",
-  "gev_globe", "gev_planes", "gev_military", "gev_satellites",
-  "gev_cameras", "gev_earthquakes", "gev_situation",
+/* The globe is native: the same public, keyless feeds, read by this server.
+   God's Eye View stays as an optional embed. */
+const GLOBE_LAYERS = [
+  { id: "globe-flights", action: "flights", color: "--accent", radius: 4 },
+  { id: "globe-military", action: "military", color: "--hub-danger", radius: 5 },
+  { id: "globe-cameras", action: "cameras", color: "--muted", radius: 3 },
+  { id: "globe-quakes", action: "earthquakes", color: "--hub-danger", radius: 4 },
+  { id: "globe-satellites", action: "satellites", color: "--text", radius: 3 },
 ];
-const WORLD_CITY_FREE_ACTIONS = new Set(["gev_earthquakes"]);
+const NATIVE_LAYERS = [
+  "flights", "military", "satellites", "cameras", "earthquakes", "radio",
+];
+const WORLD_ACTIONS = [
+  "images", "planes", "webcams", "globe", "gev_embed", ...NATIVE_LAYERS,
+];
 let worldAction = "images";
 
 const WIDGETS = [
@@ -75,6 +74,7 @@ const els = {
   world: document.getElementById("world"),
   worldClose: document.getElementById("world-close"),
   worldLayers: document.getElementById("world-layers"),
+  worldMap: document.getElementById("world-map"),
   worldGlobe: document.getElementById("world-globe"),
   worldRadio: document.getElementById("world-radio"),
   worldCity: document.getElementById("world-city"),
@@ -981,6 +981,260 @@ function setWorldAction(action, { run = false } = {}) {
   if (run) showWorld(worldAction);
 }
 
+/* Native globe: MapLibre with Esri imagery, fed by the hub's own /api/globe. */
+let globeMap = null;
+let globeSatelliteTles = [];
+let globeSatelliteTimer = null;
+
+function globeColor(name, fallback) {
+  const value = getComputedStyle(document.documentElement)
+    .getPropertyValue(name).trim();
+  return value || fallback;
+}
+
+function globeCollection(items) {
+  return {
+    type: "FeatureCollection",
+    features: (items || [])
+      .filter((item) => Number.isFinite(item.lat) && Number.isFinite(item.lon))
+      .map((item) => ({
+        type: "Feature",
+        geometry: { type: "Point", coordinates: [item.lon, item.lat] },
+        properties: { title: item.title || "", meta: item.meta || "" },
+      })),
+  };
+}
+
+function globeEscape(value) {
+  return String(value || "").replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  }[character]));
+}
+
+function ensureGlobeMap() {
+  if (globeMap) return globeMap;
+  if (!els.worldMap || typeof maplibregl === "undefined") return null;
+  globeMap = new maplibregl.Map({
+    container: els.worldMap,
+    style: {
+      version: 8,
+      projection: { type: "globe" },
+      sources: {
+        imagery: {
+          type: "raster",
+          tiles: [
+            "https://server.arcgisonline.com/ArcGIS/rest/services/"
+              + "World_Imagery/MapServer/tile/{z}/{y}/{x}",
+          ],
+          tileSize: 256,
+          maxzoom: 6,
+          attribution: "Imagery © Esri",
+        },
+      },
+      layers: [{ id: "imagery", type: "raster", source: "imagery" }],
+    },
+    center: [9.19, 45.46],
+    zoom: 2.1,
+    attributionControl: { compact: true },
+  });
+  globeMap.addControl(
+    new maplibregl.NavigationControl({ showCompass: false }),
+    "bottom-right",
+  );
+  for (const layer of GLOBE_LAYERS) {
+    globeMap.addSource(layer.id, {
+      type: "geojson",
+      data: globeCollection([]),
+    });
+    globeMap.addLayer({
+      id: layer.id,
+      type: "circle",
+      source: layer.id,
+      paint: {
+        "circle-radius": layer.radius,
+        "circle-color": globeColor(layer.color, "#f0b429"),
+        "circle-stroke-width": 1,
+        "circle-stroke-color": globeColor("--panel", "#191817"),
+      },
+    });
+  }
+  globeMap.on("click", (event) => {
+    const layers = GLOBE_LAYERS.map((layer) => layer.id);
+    const features = globeMap.queryRenderedFeatures(event.point, { layers });
+    if (!features.length) return;
+    const { title, meta } = features[0].properties || {};
+    const body = `<strong>${globeEscape(title)}</strong>`
+      + (meta ? `<br>${globeEscape(meta)}` : "");
+    new maplibregl.Popup({ closeButton: true })
+      .setLngLat(event.lngLat)
+      .setHTML(body)
+      .addTo(globeMap);
+  });
+  return globeMap;
+}
+
+function globeSetSource(layerId, collection) {
+  const source = globeMap && globeMap.getSource(layerId);
+  if (source) source.setData(collection);
+}
+
+function renderGlobeSatellites() {
+  if (!globeMap || typeof satellite === "undefined") return;
+  const now = new Date();
+  const gmst = satellite.gstime(now);
+  const features = [];
+  for (const tle of globeSatelliteTles) {
+    try {
+      const record = satellite.twoline2satrec(tle.line1, tle.line2);
+      const position = satellite.propagate(record, now).position;
+      if (!position) continue;
+      const point = satellite.eciToGeodetic(position, gmst);
+      features.push({
+        type: "Feature",
+        geometry: {
+          type: "Point",
+          coordinates: [
+            satellite.degreesLong(point.longitude),
+            satellite.degreesLat(point.latitude),
+          ],
+        },
+        properties: { title: tle.title, meta: "Satellite" },
+      });
+    } catch {
+      /* a bad TLE must not stop the layer */
+    }
+  }
+  globeSetSource("globe-satellites", { type: "FeatureCollection", features });
+}
+
+function stopGlobeSatellites() {
+  if (globeSatelliteTimer) window.clearInterval(globeSatelliteTimer);
+  globeSatelliteTimer = null;
+}
+
+function startGlobeSatellites(tles) {
+  globeSatelliteTles = Array.isArray(tles) ? tles : [];
+  stopGlobeSatellites();
+  renderGlobeSatellites();
+  globeSatelliteTimer = window.setInterval(renderGlobeSatellites, 3000);
+}
+
+function globeSummary(data) {
+  const labels = {
+    flights: "aerei", military: "militari", satellites: "satelliti",
+    cameras: "telecamere", earthquakes: "terremoti", radio: "stazioni radio",
+  };
+  const place = data.center && data.center.name
+    ? ` intorno a ${data.center.name}`
+    : "";
+  return `${data.count} ${labels[data.action] || "elementi"}${place}.`;
+}
+
+function playGlobeStation(station) {
+  if (!station || typeof station.url !== "string") return;
+  els.audio.src = station.url;
+  els.audio.volume = settings.volume;
+  els.audio.play().catch(() => {
+    els.worldStatus.textContent = "Stazione non raggiungibile.";
+  });
+  els.worldStatus.textContent = `In riproduzione: ${station.title}`;
+  syncWorldRadio();
+}
+
+function renderGlobeRadio(items) {
+  const card = element("div", "world-card");
+  card.append(element("p", "world-title", "Radio intorno al punto"));
+  if (!items.length) {
+    card.append(element("p", "widget-empty", "Nessuna stazione trovata."));
+  }
+  const list = element("div", "world-radio-list");
+  for (const item of items) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "world-radio-station";
+    button.append(element("span", "world-radio-name", item.title || "Radio"));
+    if (item.meta) button.append(element("span", "world-radio-meta", item.meta));
+    button.addEventListener("click", () => playGlobeStation(item));
+    list.append(button);
+  }
+  card.append(list);
+  els.worldResult.append(card);
+}
+
+async function showGlobeLayer(action) {
+  const map = ensureGlobeMap();
+  const city = els.worldCity.value.trim();
+  const params = new URLSearchParams({ action });
+  if (city) {
+    params.set("city", city);
+  } else if (map) {
+    const center = map.getCenter();
+    params.set("lat", center.lat.toFixed(4));
+    params.set("lon", center.lng.toFixed(4));
+  }
+  els.worldStatus.textContent = "Chiedo i dati…";
+  els.worldResult.replaceChildren();
+  if (action !== "satellites") stopGlobeSatellites();
+  try {
+    const response = await fetch(`/api/globe?${params.toString()}`, {
+      cache: "no-store",
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || "Dati non disponibili.");
+    if (!map) {
+      els.worldStatus.textContent = "Il globo non è disponibile in questa pagina.";
+      return;
+    }
+    const center = data.center || {};
+    if (Number.isFinite(center.lat) && Number.isFinite(center.lon)) {
+      map.flyTo({
+        center: [center.lon, center.lat],
+        zoom: data.viewport === "world" ? 1.8 : 7,
+        duration: 900,
+      });
+    }
+    els.worldStatus.textContent = globeSummary(data);
+    if (action === "radio") {
+      renderGlobeRadio(Array.isArray(data.items) ? data.items : []);
+      return;
+    }
+    if (action === "satellites") {
+      startGlobeSatellites(data.items || []);
+      return;
+    }
+    const layer = GLOBE_LAYERS.find((item) => item.action === action);
+    if (layer) globeSetSource(layer.id, globeCollection(data.items || []));
+  } catch (error) {
+    els.worldStatus.textContent = error.message || "Dati non disponibili.";
+  }
+}
+
+function resetGlobeView() {
+  const map = ensureGlobeMap();
+  if (!map) return;
+  stopGlobeSatellites();
+  for (const layer of GLOBE_LAYERS) globeSetSource(layer.id, globeCollection([]));
+  els.worldResult.replaceChildren();
+  map.flyTo({ center: [0, 20], zoom: 1.6, duration: 900 });
+  els.worldStatus.textContent = "Globo pronto: scegli un livello.";
+}
+
+async function mountGodsEyeEmbed() {
+  if (!els.worldGlobe) return;
+  els.worldStatus.textContent = "Cerco God's Eye View…";
+  try {
+    const response = await fetch("/api/godseye", { cache: "no-store" });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.reachable || typeof data.embed !== "string") {
+      throw new Error(data.error || "God's Eye View non raggiungibile.");
+    }
+    els.worldGlobe.replaceChildren(mountGlobe({ embed: data.embed, view: null }));
+    els.worldStatus.textContent = "God's Eye View incorporato.";
+  } catch (error) {
+    els.worldStatus.textContent = error.message || "God's Eye View non raggiungibile.";
+  }
+}
+
 /* The radio is the hub's own audio stream, the same one the media widget
    plays: the console only gets its own button. */
 function syncWorldRadio() {
@@ -1001,6 +1255,10 @@ function openWorld() {
   refreshGodseyeStatus();
   els.world.hidden = false;
   els.worldButton.setAttribute("aria-expanded", "true");
+  window.setTimeout(() => {
+    const map = ensureGlobeMap();
+    if (map) map.resize();
+  }, 80);
 }
 
 function closeWorld() {
@@ -1027,13 +1285,6 @@ async function refreshGodseyeStatus() {
     if (data.reachable) {
       els.godseyeStatus.textContent =
         `God's Eye View: ${data.url} · ${data.tools} strumenti`;
-      if (
-        els.worldGlobe
-        && !els.worldGlobe.childElementCount
-        && typeof data.embed === "string"
-      ) {
-        els.worldGlobe.append(mountGlobe({ embed: data.embed, view: null }));
-      }
     } else {
       els.godseyeStatus.textContent = data.error || "God's Eye View non raggiungibile";
     }
@@ -1089,29 +1340,33 @@ async function saveGodseyeAddress() {
 }
 
 async function showWorld(action = worldAction) {
+  if (action === "globe") {
+    resetGlobeView();
+    return;
+  }
+  if (action === "gev_embed") {
+    mountGodsEyeEmbed();
+    return;
+  }
+  if (NATIVE_LAYERS.includes(action)) {
+    showGlobeLayer(action);
+    return;
+  }
   const city = els.worldCity.value.trim();
   const query = els.worldQuery.value.trim();
-  const godseye = GODS_EYE_ACTIONS[action];
   if (action === "images" && !query && !city) {
     els.worldStatus.textContent = "Scrivi cosa cercare.";
     els.worldQuery.focus();
     return;
   }
-  if (godseye && !city && !WORLD_CITY_FREE_ACTIONS.has(action)) {
-    els.worldStatus.textContent = "Scrivi la città da guardare sul globo.";
-    els.worldCity.focus();
-    return;
-  }
   saveWorldSettings();
   els.worldGo.disabled = true;
-  els.worldStatus.textContent = godseye ? "Chiedo al globo…" : "Cerco…";
+  els.worldStatus.textContent = "Cerco…";
   try {
-    const response = await fetch(godseye ? "/api/godseye" : "/api/world", {
+    const response = await fetch("/api/world", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(
-        godseye ? { action: godseye, city } : { action, city, query },
-      ),
+      body: JSON.stringify({ action, city, query }),
     });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(result.error || "Vista non disponibile.");
@@ -1303,8 +1558,9 @@ els.world.addEventListener("click", (event) => {
 els.worldLayers.addEventListener("click", (event) => {
   const chip = event.target.closest(".world-chip");
   if (!chip) return;
-  setWorldAction(chip.dataset.action, {
-    run: Boolean(GODS_EYE_ACTIONS[chip.dataset.action]),
+  const action = chip.dataset.action;
+  setWorldAction(action, {
+    run: action === "globe" || action === "gev_embed" || NATIVE_LAYERS.includes(action),
   });
 });
 els.worldGo.addEventListener("click", () => showWorld());

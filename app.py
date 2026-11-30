@@ -6070,6 +6070,327 @@ def world_view(arguments):
     return {"reply": reply, "view": view}
 
 
+# The hub's own globe. God's Eye View is one app built on public, keyless
+# feeds; NOKK reads the same feeds itself, so the hub needs no second server
+# running. The browser draws the result on a MapLibre globe (web/vendor) and
+# asks this server for the data, which also keeps the fetching and caching in
+# one place and out of the page.
+
+GLOBE_CACHE_SECONDS = 60
+GLOBE_DEFAULT_RADIUS_KM = 180.0
+GLOBE_MAX_RADIUS_KM = 900.0
+globe_cache = {}
+globe_cache_lock = threading.Lock()
+GLOBE_ACTIONS = (
+    "flights", "military", "satellites", "cameras",
+    "earthquakes", "radio",
+)
+OVERPASS_ENDPOINTS = (
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+)
+
+
+def _globe_request(url, data=None, timeout=25):
+    body = data.encode("utf-8") if data else None
+    request = Request(
+        url,
+        data=body,
+        headers={
+            "User-Agent": "NOKK hub globe (github.com/MrFranz2010/ai)",
+            "Accept": "application/json, text/plain;q=0.9",
+            **(
+                {"Content-Type": "application/x-www-form-urlencoded"}
+                if body else {}
+            ),
+        },
+    )
+    with urlopen(request, timeout=timeout) as response:
+        return response.read().decode("utf-8", "replace")
+
+
+def _globe_cached(key, builder, seconds=GLOBE_CACHE_SECONDS):
+    now = time.time()
+    with globe_cache_lock:
+        cached = globe_cache.get(key)
+        if cached and now - cached["at"] < seconds:
+            return cached["value"]
+    value = builder()
+    with globe_cache_lock:
+        globe_cache[key] = {"at": time.time(), "value": value}
+    return value
+
+
+def _globe_radius(value):
+    try:
+        radius = float(value)
+    except (TypeError, ValueError):
+        return GLOBE_DEFAULT_RADIUS_KM
+    if not math.isfinite(radius) or radius <= 0:
+        return GLOBE_DEFAULT_RADIUS_KM
+    return min(radius, GLOBE_MAX_RADIUS_KM)
+
+
+def _globe_center(values):
+    """Where the globe is looking: explicit coordinates win over a city name."""
+    city = str(values.get("city") or "").strip()
+    raw_lat = values.get("lat")
+    raw_lon = values.get("lon")
+    if raw_lat in (None, "") or raw_lon in (None, ""):
+        resolved = world_city(city or None)
+        return resolved["latitude"], resolved["longitude"], resolved["name"]
+    try:
+        lat = float(raw_lat)
+        lon = float(raw_lon)
+    except (TypeError, ValueError):
+        raise ValueError("Coordinate del globo non valide.") from None
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        raise ValueError("Coordinate del globo fuori intervallo.")
+    return lat, lon, city
+
+
+def _globe_distance_km(lat1, lon1, lat2, lon2):
+    """Great-circle distance, for filtering worldwide feeds by radius."""
+    radius = 6371.0
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    dphi = phi2 - phi1
+    dlambda = math.radians(lon2 - lon1)
+    a = (
+        math.sin(dphi / 2) ** 2
+        + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2) ** 2
+    )
+    return 2 * radius * math.asin(min(1.0, math.sqrt(a)))
+
+
+def _globe_aircraft(rows, kind, limit=800):
+    items = []
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        lat, lon = row.get("lat"), row.get("lon")
+        if not isinstance(lat, (int, float)) or not isinstance(lon, (int, float)):
+            continue
+        title = str(row.get("flight") or row.get("hex") or "Aereo").strip()
+        meta = []
+        altitude = row.get("alt_baro")
+        speed = row.get("gs")
+        if isinstance(altitude, (int, float)):
+            meta.append(f"{round(altitude * 0.3048)} m")
+        if isinstance(speed, (int, float)):
+            meta.append(f"{round(speed * 1.852)} km/h")
+        model = row.get("t")
+        if isinstance(model, str) and model.strip():
+            meta.append(model.strip())
+        items.append({
+            "lat": float(lat), "lon": float(lon),
+            "title": title or "Aereo", "meta": " · ".join(meta),
+            "kind": kind, "hex": str(row.get("hex") or ""),
+        })
+        if len(items) >= limit:
+            break
+    return items
+
+
+def globe_flights(lat, lon, radius_km):
+    nm = max(10, min(250, int(round(radius_km / 1.852))))
+    key = ("flights", round(lat, 2), round(lon, 2), nm)
+
+    def build():
+        payload = json.loads(_globe_request(
+            f"https://api.adsb.lol/v2/point/{lat:.4f}/{lon:.4f}/{nm}"
+        ))
+        return _globe_aircraft(payload.get("ac"), "plane")
+
+    return _globe_cached(key, build)
+
+
+def globe_military(lat, lon, radius_km):
+    def build():
+        payload = json.loads(_globe_request("https://api.adsb.lol/v2/mil"))
+        items = _globe_aircraft(payload.get("ac"), "military")
+        reach = max(radius_km, 400.0)
+        return [
+            item for item in items
+            if _globe_distance_km(lat, lon, item["lat"], item["lon"]) <= reach
+        ]
+
+    return _globe_cached(("military", round(lat, 2), round(lon, 2)), build)
+
+
+def globe_earthquakes():
+    def build():
+        payload = json.loads(_globe_request(
+            "https://earthquake.usgs.gov/earthquakes/feed/v1.0/"
+            "summary/2.5_day.geojson"
+        ))
+        items = []
+        for feature in payload.get("features") or []:
+            if not isinstance(feature, dict):
+                continue
+            geometry = feature.get("geometry")
+            coordinates = (geometry or {}).get("coordinates") or []
+            if len(coordinates) < 2:
+                continue
+            try:
+                lon, lat = float(coordinates[0]), float(coordinates[1])
+            except (TypeError, ValueError):
+                continue
+            properties = feature.get("properties") or {}
+            magnitude = properties.get("mag")
+            meta = f"M {magnitude}" if isinstance(magnitude, (int, float)) else ""
+            items.append({
+                "lat": lat, "lon": lon, "kind": "quake",
+                "title": str(properties.get("place") or "Terremoto"),
+                "meta": meta, "magnitude": magnitude,
+            })
+        return items
+
+    return _globe_cached(("earthquakes",), build)
+
+
+def globe_cameras(lat, lon, radius_km):
+    # Overpass answers in seconds for a city-sized box and times out on a
+    # country-sized one, so this layer stays around the point even when the
+    # slider asks for a wider radius.
+    delta = max(0.05, min(0.3, min(radius_km, 35.0) / 111.0))
+    bbox = f"{lat - delta:.4f},{lon - delta:.4f},{lat + delta:.4f},{lon + delta:.4f}"
+    query = (
+        '[out:json][timeout:25];'
+        f'node["man_made"="surveillance"]({bbox});'
+        "out center 150;"
+    )
+    body = urlencode({"data": query})
+
+    def build():
+        payload = None
+        # Public Overpass instances are busy and often answer 502 for one
+        # mirror while another is fine, so try each one twice before giving up.
+        for attempt in range(2):
+            for endpoint in OVERPASS_ENDPOINTS:
+                try:
+                    payload = json.loads(
+                        _globe_request(endpoint, data=body, timeout=45)
+                    )
+                    break
+                except (HTTPError, URLError, OSError, TimeoutError, json.JSONDecodeError):
+                    continue
+            if payload is not None:
+                break
+            time.sleep(0.6)
+        if payload is None:
+            raise RuntimeError("La mappa delle telecamere non risponde.")
+        items = []
+        for element in payload.get("elements") or []:
+            if not isinstance(element, dict):
+                continue
+            tags = element.get("tags") or {}
+            point = element.get("center") or {}
+            clat = element.get("lat", point.get("lat"))
+            clon = element.get("lon", point.get("lon"))
+            if not isinstance(clat, (int, float)) or not isinstance(clon, (int, float)):
+                continue
+            meta = tags.get("surveillance:type") or tags.get("operator") or "OSM"
+            items.append({
+                "lat": float(clat), "lon": float(clon), "kind": "camera",
+                "title": str(tags.get("name") or "Telecamera"),
+                "meta": str(meta),
+            })
+        return items
+
+    return _globe_cached(
+        ("cameras", round(lat, 2), round(lon, 2)), build, seconds=300
+    )
+
+
+def globe_radio(lat, lon):
+    def build():
+        payload = json.loads(_globe_request(
+            "https://de1.api.radio-browser.info/json/stations/search?"
+            + urlencode({
+                "geo_lat": f"{lat:.4f}", "geo_long": f"{lon:.4f}",
+                "limit": 12, "hidebroken": "true", "order": "distance",
+            })
+        ))
+        items = []
+        for station in payload or []:
+            if not isinstance(station, dict):
+                continue
+            stream = station.get("url_resolved") or station.get("url")
+            if not isinstance(stream, str) or not stream.startswith(("http://", "https://")):
+                continue
+            meta = " · ".join(filter(None, (
+                str(station.get("country") or "").strip(),
+                f"{station.get('bitrate')} kbps" if station.get("bitrate") else "",
+                str(station.get("tags") or "").replace(",", " · ")[:60],
+            )))
+            items.append({
+                "title": str(station.get("name") or "Radio").strip(),
+                "meta": meta, "url": stream, "kind": "station",
+                "uuid": str(station.get("stationuuid") or ""),
+            })
+        return items
+
+    return _globe_cached(("radio", round(lat, 1), round(lon, 1)), build)
+
+
+def globe_satellites():
+    def build():
+        text = _globe_request(
+            "https://celestrak.org/NORAD/elements/gp.php?GROUP=stations&FORMAT=tle"
+        )
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        items = []
+        index = 0
+        while index + 2 < len(lines) and len(items) < 80:
+            name, line1, line2 = lines[index:index + 3]
+            if line1.startswith("1 ") and line2.startswith("2 "):
+                items.append({"title": name, "line1": line1, "line2": line2})
+                index += 3
+            else:
+                index += 1
+        return items
+
+    return _globe_cached(("satellites",), build, seconds=GLOBE_CACHE_SECONDS * 10)
+
+
+def globe_data(values):
+    """One answer for every native layer of the hub's globe."""
+    action = str(values.get("action") or "flights").strip().lower()
+    if action not in GLOBE_ACTIONS:
+        raise ValueError(
+            "Scegli aerei, militari, satelliti, telecamere, terremoti o radio."
+        )
+    lat, lon, name = _globe_center(values)
+    radius = _globe_radius(values.get("radius"))
+    world_wide = action in ("satellites", "earthquakes")
+    if action == "flights":
+        items = globe_flights(lat, lon, radius)
+    elif action == "military":
+        items = globe_military(lat, lon, radius)
+    elif action == "earthquakes":
+        items = globe_earthquakes()
+    elif action == "cameras":
+        items = globe_cameras(lat, lon, radius)
+    elif action == "radio":
+        items = globe_radio(lat, lon)
+    else:
+        items = globe_satellites()
+    return {
+        "action": action,
+        "center": {"lat": lat, "lon": lon, "name": name},
+        "radius_km": radius,
+        "viewport": "world" if world_wide else "city",
+        "count": len(items),
+        "items": items,
+    }
+
+
+# God's Eye View (github.com/bilawalsidhu/gods-eye-view) runs on the same
+# machine and serves its tools over MCP at /mcp. NOKK asks it from the server,
+# so the browser needs no MCP client and the local transport stays local.
+# Its own globe is optional: the hub now draws the keyless feeds itself.
+
+
 # God's Eye View (github.com/bilawalsidhu/gods-eye-view) runs on the same
 # machine and serves its tools over MCP at /mcp. NOKK asks it from the server,
 # so the browser needs no MCP client and the local transport stays local.
@@ -7394,6 +7715,24 @@ class AppHandler(BaseHTTPRequestHandler):
                 }
             self._send_json(200, status)
             return
+        if self.path.split("?", 1)[0] == "/api/globe":
+            values = {
+                key: item[0]
+                for key, item in parse_qs(urlsplit(self.path).query).items()
+            }
+            try:
+                result = globe_data(values)
+            except ValueError as error:
+                self._send_json(400, {"error": str(error)})
+                return
+            except (
+                URLError, HTTPError, OSError, TimeoutError,
+                json.JSONDecodeError, RuntimeError,
+            ):
+                self._send_json(503, {"error": "La fonte non risponde, riprova."})
+                return
+            self._send_json(200, result)
+            return
         if self.path == "/api/hub":
             with hub_lock:
                 public_hub = dict(hub_settings)
@@ -7573,6 +7912,18 @@ class AppHandler(BaseHTTPRequestHandler):
             "/hub.css": (APP_DIR / "web" / "hub.css", "text/css; charset=utf-8"),
             "/app.js": (APP_DIR / "web" / "app.js", "text/javascript; charset=utf-8"),
             "/style.css": (APP_DIR / "web" / "style.css", "text/css; charset=utf-8"),
+            "/maplibre-gl.js": (
+                APP_DIR / "web" / "vendor" / "maplibre-gl.js",
+                "text/javascript; charset=utf-8",
+            ),
+            "/maplibre-gl.css": (
+                APP_DIR / "web" / "vendor" / "maplibre-gl.css",
+                "text/css; charset=utf-8",
+            ),
+            "/satellite.js": (
+                APP_DIR / "web" / "vendor" / "satellite.js",
+                "text/javascript; charset=utf-8",
+            ),
         }
         asset = static_files.get(self.path)
         if asset is None:
@@ -7600,7 +7951,7 @@ class AppHandler(BaseHTTPRequestHandler):
         self.send_header(
             "Content-Security-Policy",
             "default-src 'self'; style-src 'self'; script-src 'self'; "
-            "connect-src 'self'; media-src 'self' https: http: blob:; "
+            "connect-src 'self' https:; media-src 'self' https: http: blob:; "
             "img-src 'self' data: https:; "
             f"frame-src https://embed.windy.com {' '.join(frame_origins)}; "
             "base-uri 'none'; frame-ancestors 'none'",
