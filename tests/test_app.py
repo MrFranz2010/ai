@@ -333,6 +333,28 @@ class AppRouteTests(unittest.TestCase):
         self.assertEqual(status["address"], "")
         self.assertEqual(status["url"], app.GODS_EYE_DEFAULT_URL)
 
+    def test_hub_address_accepts_a_bare_ip(self):
+        saved = self.request_json(
+            "/api/hub", {"gods_eye_url": "192.168.1.50:4173"}
+        )
+        self.assertEqual(saved["gods_eye_url"], "http://192.168.1.50:4173")
+        with urlopen(f"{self.base_url}/api/hub") as response:
+            stored = json.loads(response.read())
+        self.assertEqual(stored["gods_eye_url"], "http://192.168.1.50:4173")
+
+    def test_saving_the_audio_stream_keeps_the_globe_address(self):
+        self.request_json("/api/hub", {"gods_eye_url": "192.168.1.50:4173"})
+        self.request_json(
+            "/api/hub",
+            {
+                "stream_url": "https://ice.example/radio.mp3",
+                "stream_name": "Radio di casa",
+            },
+        )
+        with urlopen(f"{self.base_url}/api/hub") as response:
+            stored = json.loads(response.read())
+        self.assertEqual(stored["gods_eye_url"], "http://192.168.1.50:4173")
+
     def test_hub_address_rejects_a_foreign_scheme(self):
         with self.assertRaises(HTTPError) as raised:
             self.request_json("/api/hub", {"gods_eye_url": "javascript:alert(1)"})
@@ -602,6 +624,8 @@ class AppRouteTests(unittest.TestCase):
         self.assertIn("/api/world", assets["/hub.js"])
         self.assertIn("function openWorld", assets["/hub.js"])
         self.assertIn('id="godseye-status"', assets["/hub"])
+        self.assertIn('id="godseye-url"', assets["/hub"])
+        self.assertIn("IP o indirizzo", assets["/hub"])
         self.assertIn("GODS_EYE_ACTIONS", assets["/hub.js"])
         self.assertIn("/api/godseye", assets["/hub.js"])
         self.assertIn("gev_planes", assets["/hub"])
