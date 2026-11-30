@@ -3104,12 +3104,36 @@ def validate_gods_eye_url(value):
     raw = value.strip().rstrip("/")
     if not raw:
         return ""
+    # A bare IP or host is what people type (192.168.1.50:4173): http is the
+    # only sensible guess and it is what God's Eye View serves by default.
+    # Only a host with an optional numeric port qualifies, so a value such as
+    # "javascript:alert(1)" is still rejected instead of becoming a URL.
+    if "://" not in raw:
+        head = raw.split("/", 1)[0]
+        host = head
+        if head.startswith("["):
+            end = head.find("]")
+            rest = head[end + 1:] if end != -1 else ":"
+            host = head[:end + 1] if end != -1 else ""
+            if rest and (not rest.startswith(":") or not rest[1:].isdigit()):
+                host = ""
+        elif ":" in head:
+            host, port = head.rsplit(":", 1)
+            if not port.isdigit():
+                host = ""
+        if not host or "@" in host:
+            raise ValueError(
+                "Scrivi l'IP o l'indirizzo di God's Eye View "
+                "(es. 192.168.1.50:4173 oppure http://192.168.1.50:4173)."
+            )
+        raw = f"http://{raw}"
     if len(raw) > MAX_GODS_EYE_URL_LENGTH:
         raise ValueError("L'indirizzo di God's Eye View e troppo lungo.")
     parts = urlsplit(raw)
     if parts.scheme not in {"http", "https"} or not parts.netloc:
         raise ValueError(
-            "L'indirizzo di God's Eye View deve iniziare con http:// o https://."
+            "Scrivi l'IP o l'indirizzo di God's Eye View "
+            "(es. 192.168.1.50:4173 oppure http://192.168.1.50:4173)."
         )
     return raw
 

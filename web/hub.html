@@ -89,6 +89,16 @@
       </div>
 
       <div class="hub-settings-section">
+        <h3>God's Eye View</h3>
+        <p class="hub-settings-note">Dove gira l'app del globo, condiviso da tutti i dispositivi. Da un altro PC o dal telefono metti l'IP di questa macchina (es. 192.168.1.50:4173), non localhost: quello vale solo sul computer stesso.</p>
+        <label class="hub-settings-field">IP o indirizzo
+          <input id="godseye-url" type="text" maxlength="300" placeholder="http://localhost:4173" autocomplete="off" spellcheck="false">
+        </label>
+        <button class="hub-world-go" id="godseye-save" type="button">Salva indirizzo</button>
+        <p class="hub-world-status" id="godseye-saved" role="status"></p>
+      </div>
+
+      <div class="hub-settings-section">
         <h3>Aspetto</h3>
         <label class="hub-settings-field">Tema
           <select id="theme-select">
@@ -102,7 +112,7 @@
         </label>
       </div>
 
-      <p class="hub-settings-note">Le impostazioni restano su questo dispositivo.</p>
+      <p class="hub-settings-note">Il flusso audio e l'indirizzo di God's Eye View restano sul server NOKK e valgono per tutti i dispositivi; il resto resta su questo dispositivo.</p>
     </section>
   </div>
 
@@ -139,19 +149,9 @@
         <p class="hub-world-status">
           <a id="godseye-open" href="#" target="_blank" rel="noopener">Apri la GUI in una scheda</a>
         </p>
-        <details class="hub-world-address" id="godseye-address">
-          <summary>Indirizzo di God's Eye View</summary>
-          <p class="hub-world-status">
-            Da telefono o tablet usa l'IP della macchina che lo esegue
-            (es. http://192.168.1.50:4173), non 127.0.0.1: quello vale solo
-            sul computer stesso.
-          </p>
-          <label class="hub-settings-field">Indirizzo
-            <input id="godseye-url" type="text" maxlength="300" placeholder="http://localhost:4173" autocomplete="off" spellcheck="false">
-          </label>
-          <button class="hub-world-go" id="godseye-save" type="button">Salva indirizzo</button>
-          <p class="hub-world-status" id="godseye-saved" role="status"></p>
-        </details>
+        <p class="hub-world-status">
+          Cambia l'IP o l'indirizzo di God's Eye View dalle impostazioni dell'hub.
+        </p>
         <p class="hub-world-status" id="world-status" role="status"></p>
         <div class="hub-world-result" id="world-result"></div>
       </div>

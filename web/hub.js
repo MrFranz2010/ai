@@ -1009,19 +1009,21 @@ async function refreshGodseyeStatus() {
 
 async function saveGodseyeAddress() {
   if (!els.godseyeUrl || !els.godseyeSaved) return;
-  const address = els.godseyeUrl.value.trim().replace(/\/+$/, "");
+  let address = els.godseyeUrl.value.trim().replace(/\/+$/, "");
+  // Accept the bare IP people type: 192.168.1.50:4173 means http.
+  if (address && !address.includes("://")) address = `http://${address}`;
   if (address) {
     let parsed;
     try {
       parsed = new URL(address);
     } catch {
       els.godseyeSaved.textContent =
-        "Scrivi un indirizzo che inizi con http:// o https://.";
+        "Scrivi l'IP (es. 192.168.1.50:4173) o un indirizzo http://…";
       return;
     }
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
       els.godseyeSaved.textContent =
-        "Scrivi un indirizzo che inizi con http:// o https://.";
+        "Scrivi l'IP (es. 192.168.1.50:4173) o un indirizzo http://…";
       return;
     }
   }
@@ -1164,6 +1166,7 @@ function stopSpeaking() {
 
 function openSettings() {
   renderSettings();
+  refreshGodseyeStatus();
   els.settings.hidden = false;
   els.settingsButton.setAttribute("aria-expanded", "true");
 }
