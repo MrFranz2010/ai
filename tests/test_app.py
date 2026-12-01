@@ -430,6 +430,13 @@ class AppRouteTests(unittest.TestCase):
         self.assertEqual(data["count"], 1)
         self.assertIn("GROUP=starlink", feed.call_args[0][0])
 
+    def test_the_globe_follows_a_chosen_satellite(self):
+        with urlopen(f"{self.base_url}/globe.js") as response:
+            script = response.read().decode("utf-8")
+        self.assertIn("focusSatellite", script)
+        self.assertIn("globe-satellite-focus", script)
+        self.assertIn("Tocca un nome per seguirlo", script)
+
     def test_the_app_ships_the_theme_registry(self):
         with urlopen(f"{self.base_url}/theme.js") as response:
             script = response.read().decode("utf-8")

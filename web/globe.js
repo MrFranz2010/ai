@@ -114,6 +114,9 @@ let activeAction = "flights";
 let loadToken = 0;
 let satelliteTles = [];
 let satelliteTimer = null;
+let satelliteItems = [];
+let focusedSatellite = null;
+let layerSummary = "";
 let stream = { url: "", name: "" };
 const pendingData = new Map();
 
@@ -283,6 +286,18 @@ function buildGlobeLayers() {
       },
     });
   }
+  map.addSource("globe-satellite-focus", { type: "geojson", data: emptyCollection() });
+  map.addLayer({
+    id: "globe-satellite-focus",
+    type: "circle",
+    source: "globe-satellite-focus",
+    paint: {
+      "circle-radius": 15,
+      "circle-color": "rgba(0, 0, 0, 0)",
+      "circle-stroke-width": 2,
+      "circle-stroke-color": cssVar("--accent", "#f2639f"),
+    },
+  });
   applyVisibility();
   for (const [action, items] of pendingData) applyData(action, items, { queue: false });
   pendingData.clear();
@@ -321,6 +336,13 @@ function applyLayerColors() {
       cssVar(layer.color, "#9b8cff"),
     );
   }
+  if (map.getLayer("globe-satellite-focus")) {
+    map.setPaintProperty(
+      "globe-satellite-focus",
+      "circle-stroke-color",
+      cssVar("--accent", "#f2639f"),
+    );
+  }
 }
 
 function handleMapClick(event) {
@@ -331,6 +353,10 @@ function handleMapClick(event) {
   if (!features.length) return;
   const { title, meta } = features[0].properties || {};
   if (!title) return;
+  if (SATELLITE_ACTIONS.includes(activeAction)) {
+    focusSatellite(title);
+    return;
+  }
   const body = `<strong>${escapeHtml(title)}</strong>`
     + (meta ? `<br>${escapeHtml(meta)}` : "");
   new maplibregl.Popup({ closeButton: true, offset: 10, maxWidth: "260px" })
@@ -371,7 +397,9 @@ function satelliteTick() {
       /* a bad TLE must not stop the layer */
     }
   }
+  satelliteItems = items;
   applyData(satelliteAction, items);
+  followFocusedSatellite();
 }
 
 function startSatellites(tles, action = "satellites") {
@@ -386,7 +414,89 @@ function stopSatellites({ clear = true } = {}) {
   if (satelliteTimer) window.clearInterval(satelliteTimer);
   satelliteTimer = null;
   satelliteTles = [];
+  satelliteItems = [];
+  stopSatelliteFocus();
   if (clear) applyData(satelliteAction, []);
+}
+
+/* A satellite moves: without a ring and a follow the point leaves the screen
+   before the eye finds it. The list names become the way to reach it. */
+
+function formatCoords(lat, lon) {
+  const north = lat >= 0 ? "N" : "S";
+  const east = lon >= 0 ? "E" : "O";
+  return `${Math.abs(lat).toFixed(1)}°${north} ${Math.abs(lon).toFixed(1)}°${east}`;
+}
+
+/* The results panel covers the lower part of the stage: the followed satellite
+   has to sit in the part of the map the panel leaves visible. */
+function focusPadding() {
+  if (!els.panel || els.panel.hidden || !els.map) return { top: 0, bottom: 0, left: 0, right: 0 };
+  const stage = els.map.getBoundingClientRect();
+  const panel = els.panel.getBoundingClientRect();
+  const overlap = Math.max(0, Math.round(stage.bottom - panel.top));
+  return {
+    top: 0,
+    bottom: Math.min(overlap, Math.round(stage.height * 0.65)),
+    left: 0,
+    right: 0,
+  };
+}
+
+function summaryText(action, summary) {
+  return SATELLITE_ACTIONS.includes(action)
+    ? `${summary} Tocca un nome per seguirlo.`
+    : summary;
+}
+
+function setFocusPoint(item) {
+  const source = layersReady && map ? map.getSource("globe-satellite-focus") : null;
+  if (!source) return;
+  source.setData(item ? collection([item]) : emptyCollection());
+}
+
+function followFocusedSatellite() {
+  if (!focusedSatellite) return;
+  const item = satelliteItems.find((entry) => entry.title === focusedSatellite);
+  if (!item) return;
+  setFocusPoint(item);
+  setStatus(`${item.title} · ${formatCoords(item.lat, item.lon)}`);
+  if (map) {
+    map.easeTo({
+      center: [item.lon, item.lat],
+      padding: focusPadding(),
+      duration: 900,
+      easing: (step) => step,
+    });
+  }
+}
+
+function focusSatellite(title) {
+  if (!title) return;
+  if (focusedSatellite === title) {
+    stopSatelliteFocus();
+    return;
+  }
+  const item = satelliteItems.find((entry) => entry.title === title);
+  if (!item) return;
+  focusedSatellite = title;
+  setFocusPoint(item);
+  if (map) {
+    map.flyTo({
+      center: [item.lon, item.lat],
+      zoom: Math.max(map.getZoom(), 4.5),
+      padding: focusPadding(),
+      duration: 900,
+    });
+  }
+  setStatus(`${item.title} · ${formatCoords(item.lat, item.lon)}`);
+}
+
+function stopSatelliteFocus() {
+  if (!focusedSatellite) return;
+  focusedSatellite = null;
+  setFocusPoint(null);
+  if (layerSummary) setStatus(summaryText(activeAction, layerSummary));
 }
 
 /* Selecting a layer */
@@ -462,7 +572,8 @@ async function loadLayer(action) {
     else applyData(action, items);
     focusOn(data, items, action);
     renderPanel(action, data);
-    setStatus(summary(data, layer));
+    layerSummary = summary(data, layer);
+    setStatus(summaryText(action, layerSummary));
     setLayerCount(action, items.length);
     scheduleRefresh(action);
   } catch (error) {
@@ -609,6 +720,7 @@ function openPanel(title) {
 }
 
 function closePanel() {
+  stopSatelliteFocus();
   els.panel.hidden = true;
   els.panelBody.replaceChildren();
 }
@@ -627,7 +739,9 @@ function itemRow(item, onClick) {
 
 function renderPanel(action, data) {
   const layer = layerFor(action);
-  const items = Array.isArray(data.items) ? data.items : [];
+  const items = SATELLITE_ACTIONS.includes(action) && satelliteItems.length
+    ? satelliteItems
+    : (Array.isArray(data.items) ? data.items : []);
   openPanel(`${layer.label} · ${items.length}`);
   els.panelBody.replaceChildren();
   if (action === "radio") {
@@ -648,7 +762,11 @@ function renderPanel(action, data) {
   }
   for (const item of items) {
     const clickable = Number.isFinite(item.lat) && Number.isFinite(item.lon);
-    els.panelBody.append(itemRow(item, clickable ? () => focusPoint(item.lat, item.lon) : null));
+    let onClick = clickable ? () => focusPoint(item.lat, item.lon) : null;
+    if (SATELLITE_ACTIONS.includes(action)) {
+      onClick = () => focusSatellite(item.title);
+    }
+    els.panelBody.append(itemRow(item, onClick));
   }
 }
 
