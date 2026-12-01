@@ -70,6 +70,23 @@ class FakeHtmlResponse:
         return self.html.encode("utf-8")
 
 
+class FakePictureResponse:
+    """A camera address answered: bytes plus the type the host claims."""
+
+    def __init__(self, body, content_type):
+        self.body = body
+        self.headers = {"Content-Type": content_type}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return False
+
+    def read(self, _size=None):
+        return self.body
+
+
 class FakeStatusHtmlResponse(FakeHtmlResponse):
     def __init__(self, html, status=200):
         super().__init__(html)
@@ -705,8 +722,64 @@ class AppRouteTests(unittest.TestCase):
         self.assertIn("globe-camera-image", script)
         # The marker carries its own item, so a tap finds the stream.
         self.assertIn("projectedPins", script)
+        # The picture is asked to this hub, not to the camera's own address: on
+        # iPad an OSM link is usually a page, and an http:// frame is blocked.
+        self.assertIn("/api/camera?url=", script)
+        self.assertNotIn('image.src = `${camera.stream}', script)
         page = (app.APP_DIR / "web" / "globe.css").read_text(encoding="utf-8")
         self.assertIn(".globe-camera-image", page)
+
+    def test_the_hub_finds_the_picture_inside_a_webcam_page(self):
+        page = (
+            b'<html><head><meta property="og:image" content="/frame/live.jpg">'
+            b'</head><body><img src="/logo.png"></body></html>'
+        )
+        picture = b"\xff\xd8\xff" + b"0" * 8000
+        asked = []
+
+        def feed(request, *_args, **_kwargs):
+            url = request.full_url
+            asked.append(url)
+            if url.endswith("/webcam.html"):
+                return FakePictureResponse(page, "text/html; charset=utf-8")
+            return FakePictureResponse(picture, "image/jpeg")
+
+        app.camera_pictures.clear()
+        with patch("app.urlopen", side_effect=feed), \
+                patch("app._camera_public_host", return_value=True):
+            found = app.camera_picture("https://cam.example/webcam.html")
+        self.assertEqual(found, (picture, "image/jpeg"))
+        self.assertIn("https://cam.example/frame/live.jpg", asked)
+        # The banner around the frame must not pass for the camera.
+        self.assertFalse(app._camera_frame_wanted(
+            b"\x89PNG\r\n\x1a\n" + b"\x00" * 8 + (2000).to_bytes(4, "big")
+            + (90).to_bytes(4, "big") + b"\x00" * 6000
+        ))
+        self.assertTrue(app._camera_frame_wanted(
+            b"\x89PNG\r\n\x1a\n" + b"\x00" * 8 + (1280).to_bytes(4, "big")
+            + (720).to_bytes(4, "big") + b"\x00" * 6000
+        ))
+
+    def test_the_hub_serves_the_camera_picture_and_refuses_local_addresses(self):
+        picture = b"\xff\xd8\xff" + b"0" * 8000
+        with patch(
+            "app.urlopen",
+            return_value=FakePictureResponse(picture, "image/jpeg"),
+        ), patch("app._camera_public_host", return_value=True):
+            with urlopen(
+                f"{self.base_url}/api/camera?url=https://cam.example/cam.jpg"
+            ) as response:
+                self.assertEqual(response.headers["Content-Type"], "image/jpeg")
+                self.assertEqual(response.read(), picture)
+        # The hub must not become a door to this machine's own network.
+        for address in (
+            "http://127.0.0.1:8000/cam.jpg",
+            "http://192.168.1.10/snapshot.jpg",
+            "http://localhost/cam.jpg",
+            "ftp://cam.example/cam.jpg",
+        ):
+            with self.assertRaises(ValueError, msg=address):
+                app.camera_picture(address)
 
     def test_the_globe_draws_its_pins_on_a_canvas_not_in_the_style(self):
         page = (app.APP_DIR / "web" / "globe.html").read_text(encoding="utf-8")

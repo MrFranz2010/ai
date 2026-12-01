@@ -35,7 +35,9 @@ except ImportError:  # pragma: no cover - Python < 3.9
     ZoneInfo = None
 
 from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit, urlunsplit
+from urllib.parse import (
+    parse_qs, quote, unquote, urlencode, urljoin, urlsplit, urlunsplit,
+)
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 from pypdf import PdfReader
@@ -6791,6 +6793,278 @@ def globe_cameras(lat, lon, radius_km):
         raise
 
 
+# Some cameras publish a page, not a picture: OSM's contact:webcam often points
+# at a site (viewsurf, webcam-ski, roundshot, balisemeteo) that builds the frame
+# with its own scripts. Pointing an <img> at that address fails silently, an
+# http:// picture is blocked by the page's own CSP, and a host the iPad cannot
+# reach never loads at all. The hub fetches it instead and hands back the
+# picture it found.
+CAMERA_IMAGE_TYPES = {
+    "image/jpeg", "image/jpg", "image/pjpeg", "image/png",
+    "image/webp", "image/gif", "image/avif",
+}
+CAMERA_IMAGE_BYTES = 6 * 1024 * 1024
+CAMERA_PICTURE_TIMEOUT = 12
+CAMERA_PICTURE_FRESH_SECONDS = 25
+# A failed address is remembered briefly: a broken camera must not be asked
+# again on every refresh, but one slow answer must not hide it for ten minutes.
+CAMERA_PICTURE_BROKEN_SECONDS = 90
+CAMERA_PICTURE_TRIES = 8
+CAMERA_PICTURE_AGENT = (
+    "Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15 "
+    "(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+)
+CAMERA_PICTURE_WORDS = re.compile(
+    r"megacam|panoram|webcam|snapshot|camera|kamera|live", re.I
+)
+# A page is full of decoration: a logo shown as if it were the camera would be
+# worse than saying the camera has no picture.
+CAMERA_DECORATION = re.compile(
+    r"logo|icon|favicon|sprite|avatar|banner|badge|spacer|pixel|social|flag|"
+    r"spinner|loading|\.svg(?:$|\?)|\.gif(?:$|\?)",
+    re.I,
+)
+# Smaller than this it is decoration, not a frame.
+CAMERA_PICTURE_MIN_BYTES = 4096
+camera_pictures = {}
+
+
+def _camera_link(url):
+    """A camera address worth fetching: http(s), a public host, nothing local."""
+    try:
+        parts = urlsplit(str(url or "").strip())
+    except ValueError:
+        return ""
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return ""
+    if parts.username or parts.password:
+        return ""
+    host = parts.hostname.strip("[]").lower()
+    if host in {"localhost", "localhost.localdomain"} or host.endswith((
+        ".local", ".internal", ".home", ".lan",
+    )):
+        return ""
+    # A camera is on the internet: the hub must not be a door to this
+    # machine's own network.
+    if not _camera_public_host(host, parts.port or 80):
+        return ""
+    return urlunsplit((parts.scheme, parts.netloc, parts.path or "/", parts.query, ""))
+
+
+def _camera_public_host(host, port):
+    """True when every address this host resolves to is on the public net."""
+    try:
+        addresses = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
+    except OSError:
+        return False
+    for info in addresses:
+        try:
+            address = ipaddress.ip_address(info[4][0])
+        except ValueError:
+            return False
+        if not address.is_global:
+            return False
+    return True
+
+
+def _camera_kind(body, header):
+    """The picture type of these bytes, even when the host lies about it."""
+    if body[:2] == b"\xff\xd8":
+        return "image/jpeg"
+    if body[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if body[:4] == b"RIFF" and body[8:12] == b"WEBP":
+        return "image/webp"
+    if body[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    if body[4:12] in (b"ftypavif", b"ftypavis"):
+        return "image/avif"
+    return header if header in CAMERA_IMAGE_TYPES else ""
+
+
+def _camera_size(body):
+    """Width and height of a picture, read from its own header: a logo banner
+    is as wide as the page and six times taller than a frame, and it must not
+    pass for the camera."""
+    if body[:2] == b"\xff\xd8":
+        index = 2
+        while index + 9 < len(body):
+            if body[index] != 0xFF:
+                index += 1
+                continue
+            marker = body[index + 1]
+            if marker in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7,
+                          0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+                height = int.from_bytes(body[index + 5:index + 7], "big")
+                width = int.from_bytes(body[index + 7:index + 9], "big")
+                return width, height
+            if marker in (0xD8, 0xD9) or 0xD0 <= marker <= 0xD7:
+                index += 2
+                continue
+            length = int.from_bytes(body[index + 2:index + 4], "big")
+            if length < 2:
+                return None
+            index += 2 + length
+        return None
+    if body[:8] == b"\x89PNG\r\n\x1a\n":
+        return int.from_bytes(body[16:20], "big"), int.from_bytes(body[20:24], "big")
+    if body[:4] == b"RIFF" and body[8:12] == b"WEBP":
+        chunk = body[12:16]
+        if chunk == b"VP8X" and len(body) >= 30:
+            return int.from_bytes(body[24:27], "little") + 1, int.from_bytes(
+                body[27:30], "little") + 1
+        if chunk == b"VP8 " and len(body) >= 30:
+            return int.from_bytes(body[26:28], "little") & 0x3FFF, int.from_bytes(
+                body[28:30], "little") & 0x3FFF
+    return None
+
+
+def _camera_frame_wanted(body):
+    """Is this picture a camera frame (a photo) rather than the site around it?"""
+    if len(body) < CAMERA_PICTURE_MIN_BYTES:
+        return False
+    size = _camera_size(body)
+    if size is None:
+        return True
+    width, height = size
+    if width < 320 or height < 200:
+        return False
+    # A roundshot panorama is very wide on purpose; a site's banner is wide
+    # and flat, which the height above already refuses.
+    return 0.25 <= width / height <= 8.0
+
+
+def _camera_download(url):
+    """The bytes behind a camera address and their type; (b"", "") when it
+    answers with something that cannot be shown."""
+    request = Request(url, headers={
+        "User-Agent": CAMERA_PICTURE_AGENT,
+        "Accept": "image/avif,image/webp,image/jpeg,image/png,text/html;q=0.9,*/*;q=0.8",
+        "Accept-Language": "it-IT,it;q=0.9,en;q=0.8",
+    })
+    with urlopen(request, timeout=CAMERA_PICTURE_TIMEOUT) as response:
+        header = (response.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        body = response.read(CAMERA_IMAGE_BYTES + 1)
+    if len(body) > CAMERA_IMAGE_BYTES:
+        return b"", ""
+    return body, _camera_kind(body, header)
+
+
+def _camera_page_pictures(page, base):
+    """The pictures a webcam page embeds, the most promising first: the frame it
+    advertises, then an image that names itself a camera, then the rest."""
+    try:
+        text = page.decode("utf-8", "replace")
+    except (LookupError, UnicodeError):
+        return []
+    ranked = []
+    seen = set()
+
+    def add(value, weight):
+        value = (value or "").strip()
+        if not value or value[:1] == "#" or value.lower().startswith(
+            ("data:", "javascript:", "mailto:")
+        ):
+            return
+        if CAMERA_DECORATION.search(value):
+            return
+        try:
+            link = _camera_link(urljoin(base, value))
+        except ValueError:
+            return
+        if link and link not in seen:
+            seen.add(link)
+            ranked.append((weight, link))
+
+    for meta in re.findall(r"<meta\b[^>]*>", text, re.I):
+        if not re.search(
+            r"(?:property|name)=[\"'](?:og:image(?::secure_url)?|twitter:image)[\"']",
+            meta, re.I,
+        ):
+            continue
+        content = re.search(r"content=[\"']([^\"']+)[\"']", meta, re.I)
+        if content:
+            add(content.group(1), 4)
+    # A page can name the frame it will show without an <img> around it, and
+    # viewsurf writes it without a scheme (//filmspv.viewsurf.com/…20261201_1646.jpg).
+    for link in re.findall(
+        r"(?:https?:)?//[^\"'\s<>]+\.(?:jpe?g|png|webp)(?:\?[^\"'\s<>]*)?", text, re.I
+    ):
+        add(link, 3 if CAMERA_PICTURE_WORDS.search(link) else 2)
+    for tag in re.findall(r"<(?:img|source|iframe)\b[^>]*>", text, re.I):
+        source = re.search(
+            r"(?:src|data-src|data-original)=[\"']([^\"']+)[\"']", tag, re.I
+        )
+        if not source:
+            continue
+        value = source.group(1)
+        add(value, 3 if CAMERA_PICTURE_WORDS.search(value) else 2)
+    # The frame is a photo: a .jpg beats a .png, which is usually the site's
+    # own decoration.
+    ranked.sort(key=lambda item: (-item[0], 0 if re.search(
+        r"\.jpe?g(?=$|\?)", item[1], re.I) else 1))
+    return [link for _, link in ranked[:CAMERA_PICTURE_TRIES]]
+
+
+def _camera_picture(link):
+    """The picture for one address, fetched once and resolved through the page
+    when the address is a webcam site instead of an image."""
+    try:
+        body, kind = _camera_download(link)
+    except (URLError, HTTPError, OSError, TimeoutError, ValueError):
+        return None
+    if not body:
+        return None
+    if kind:
+        return (body, kind) if _camera_frame_wanted(body) else None
+    if b"<html" not in body[:4096].lower() and b"<img" not in body[:65536].lower():
+        return None
+    page, base = body, link
+    # Two steps are enough: the site's page and the frame it embeds there.
+    for _ in range(2):
+        next_page = next_base = None
+        for picture in _camera_page_pictures(page, base):
+            try:
+                picture_body, picture_kind = _camera_download(picture)
+            except (URLError, HTTPError, OSError, TimeoutError, ValueError):
+                continue
+            if picture_body and picture_kind and _camera_frame_wanted(picture_body):
+                return picture_body, picture_kind
+            if picture_body and b"<html" in picture_body[:4096].lower():
+                next_page, next_base = picture_body, picture
+                break
+        if next_page is None:
+            return None
+        page, base = next_page, next_base
+    return None
+
+
+def camera_picture(url):
+    """The live picture behind a camera link, or None when there is none."""
+    link = _camera_link(url)
+    if not link:
+        raise ValueError("Indirizzo della telecamera non valido.")
+    now = time.time()
+    with globe_cache_lock:
+        cached = camera_pictures.get(link)
+    if cached:
+        age = now - cached[0]
+        if cached[1] is not None and age < CAMERA_PICTURE_FRESH_SECONDS:
+            return cached[1]
+        if cached[1] is None and age < CAMERA_PICTURE_BROKEN_SECONDS:
+            return None
+    picture = _camera_picture(link)
+    with globe_cache_lock:
+        camera_pictures[link] = (time.time(), picture)
+        if len(camera_pictures) > 240:
+            oldest = sorted(
+                camera_pictures, key=lambda key: camera_pictures[key][0]
+            )[:120]
+            for key in oldest:
+                camera_pictures.pop(key, None)
+    return picture
+
+
 def globe_radio(lat, lon):
     def build():
         payload = json.loads(_globe_request(
@@ -8435,6 +8709,30 @@ class AppHandler(BaseHTTPRequestHandler):
                     "workflows": list(workflows),
                 }
             self._send_json(200, public_config)
+            return
+        if self.path.split("?", 1)[0] == "/api/camera":
+            values = {
+                key: item[0]
+                for key, item in parse_qs(urlsplit(self.path).query).items()
+            }
+            try:
+                picture = camera_picture(values.get("url", ""))
+            except ValueError as error:
+                self._send_json(400, {"error": str(error)})
+                return
+            if picture is None:
+                self._send_json(502, {
+                    "error": "Questa telecamera non manda una foto adesso.",
+                })
+                return
+            body, kind = picture
+            self.send_response(200)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(body)
             return
         if self.path.split("?", 1)[0] == "/api/globe":
             values = {
