@@ -59,6 +59,9 @@ const LAYERS = [
 ];
 
 const SATELLITE_ACTIONS = ["satellites", "starlink"];
+/* These layers read a worldwide feed: the city and the radius cannot change
+   what they show, so their fields are hidden instead of lying to the user. */
+const WORLD_ACTIONS = ["satellites", "starlink", "earthquakes", "events", "radar"];
 const DATED_ACTIONS = ["events", "earthquakes"];
 const CLUSTER_ACTIONS = ["events", "earthquakes"];
 const REFRESH_ACTIONS = ["flights", "military", "events", "radar"];
@@ -80,7 +83,9 @@ const els = {
   readout: document.getElementById("globe-readout"),
   hint: document.getElementById("globe-hint"),
   city: document.getElementById("globe-city"),
+  cityField: document.getElementById("globe-city-field"),
   radius: document.getElementById("globe-radius"),
+  radiusField: document.getElementById("globe-radius-field"),
   since: document.getElementById("globe-since"),
   sinceField: document.getElementById("globe-since-field"),
   radarBar: document.getElementById("radar-bar"),
@@ -564,6 +569,8 @@ function markRail() {
   }
   els.queryField.hidden = activeAction !== "images";
   els.sinceField.hidden = !DATED_ACTIONS.includes(activeAction);
+  els.cityField.hidden = WORLD_ACTIONS.includes(activeAction);
+  els.radiusField.hidden = WORLD_ACTIONS.includes(activeAction);
 }
 
 function setLayer(action, { run = true } = {}) {
@@ -1509,6 +1516,13 @@ els.show.addEventListener("click", () => {
 els.city.addEventListener("keydown", (event) => {
   if (event.key !== "Enter") return;
   event.preventDefault();
+  here = null;
+  savePrefs();
+  loadLayer(activeAction);
+});
+/* Leaving the field applies the city too: typing a name and clicking away is
+   how the field looked broken. */
+els.city.addEventListener("change", () => {
   here = null;
   savePrefs();
   loadLayer(activeAction);
