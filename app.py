@@ -6706,6 +6706,22 @@ def _overpass_race(query, timeout=8):
     raise RuntimeError("La mappa delle telecamere non risponde.")
 
 
+# Most surveillance nodes are plain poles, but the ones tagged contact:webcam
+# (or url/image) publish a picture or a page: those are the cameras you can
+# actually watch, so their stream travels with the point.
+CAMERA_STREAM_TAGS = ("contact:webcam", "webcam", "camera:url")
+CAMERA_PAGE_TAGS = ("url", "website", "image")
+
+
+def _camera_stream(tags, surveillance):
+    keys = CAMERA_STREAM_TAGS + (CAMERA_PAGE_TAGS if surveillance else ())
+    for key in keys:
+        value = str(tags.get(key) or "").strip()
+        if value.startswith(("http://", "https://")):
+            return value
+    return ""
+
+
 # A camera patch is a city-sized square of nodes only. The rail's radius picks
 # its size, so 50 km and 600 km no longer show the same patch, while the widest
 # box stays a query the public mirrors answer in a few seconds.
@@ -6733,7 +6749,8 @@ def globe_cameras(lat, lon, radius_km):
     bbox = f"{lat - delta:.4f},{lon - delta:.4f},{lat + delta:.4f},{lon + delta:.4f}"
     query = (
         '[out:json][timeout:10];'
-        f'node["man_made"="surveillance"]({bbox});'
+        f'(node["man_made"="surveillance"]({bbox});'
+        f'node["contact:webcam"]({bbox}););'
         f"out {limit};"
     )
     key = ("cameras", round(lat, 2), round(lon, 2), delta, limit)
@@ -6751,11 +6768,15 @@ def globe_cameras(lat, lon, radius_km):
             if not isinstance(clat, (int, float)) or not isinstance(clon, (int, float)):
                 continue
             meta = tags.get("surveillance:type") or tags.get("operator") or "OSM"
-            items.append({
+            item = {
                 "lat": float(clat), "lon": float(clon), "kind": "camera",
                 "title": str(tags.get("name") or "Telecamera"),
                 "meta": str(meta),
-            })
+            }
+            stream = _camera_stream(tags, tags.get("man_made") == "surveillance")
+            if stream:
+                item["stream"] = stream
+            items.append(item)
         return items
 
     try:

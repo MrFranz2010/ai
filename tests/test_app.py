@@ -677,6 +677,37 @@ class AppRouteTests(unittest.TestCase):
         self.assertIn("WORLD_ACTIONS", script)
         self.assertIn("els.cityField.hidden", script)
 
+    def test_the_cameras_that_publish_a_stream_are_watchable(self):
+        payload = {"elements": [
+            {"type": "node", "lat": 45.4, "lon": 9.1,
+             "tags": {"man_made": "surveillance", "name": "Duomo",
+                      "contact:webcam": "https://cam.example/duomo.jpg"}},
+            {"type": "node", "lat": 45.5, "lon": 9.2,
+             "tags": {"name": "Palo", "operator": "Comune"}},
+        ]}
+        asked = []
+
+        def feed(url, data=None, timeout=None):
+            asked.append(unquote_plus(data or ""))
+            return json.dumps(payload)
+
+        app.globe_cache.clear()
+        with patch("app._globe_request", side_effect=feed):
+            items = app.globe_cameras(45.46, 9.19, 180)
+        self.assertEqual(items[0]["stream"], "https://cam.example/duomo.jpg")
+        self.assertNotIn("stream", items[1])
+        # A node tagged only contact:webcam is a watchable camera too.
+        self.assertTrue(any('node["contact:webcam"]' in query for query in asked))
+
+    def test_the_globe_shows_the_camera_picture_in_the_panel(self):
+        script = (app.APP_DIR / "web" / "globe.js").read_text(encoding="utf-8")
+        self.assertIn("showCameraStream", script)
+        self.assertIn("globe-camera-image", script)
+        # The stream travels with the marker, or clicking it loses the camera.
+        self.assertIn('stream: item.stream || ""', script)
+        page = (app.APP_DIR / "web" / "globe.css").read_text(encoding="utf-8")
+        self.assertIn(".globe-camera-image", page)
+
     def test_the_camera_race_stops_at_its_deadline(self):
         def stalled(url, data=None, timeout=None):
             time.sleep(3)

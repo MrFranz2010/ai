@@ -125,6 +125,7 @@ let activeAction = "flights";
 let loadToken = 0;
 let satelliteTles = [];
 let satelliteTimer = null;
+let cameraTimer = null;
 let satelliteItems = [];
 let focusedSatellite = null;
 let layerSummary = "";
@@ -206,6 +207,7 @@ function collection(items) {
           title: item.title || "",
           meta: item.meta || "",
           kind: item.kind || "",
+          stream: item.stream || "",
         },
       })),
   };
@@ -410,10 +412,14 @@ function handleMapClick(event) {
     });
     return;
   }
-  const { title, meta } = features[0].properties || {};
+  const { title, meta, stream } = features[0].properties || {};
   if (!title) return;
   if (SATELLITE_ACTIONS.includes(activeAction)) {
     focusSatellite(title);
+    return;
+  }
+  if (stream) {
+    showCameraStream({ title, meta, stream });
     return;
   }
   const body = `<strong>${escapeHtml(title)}</strong>`
@@ -587,6 +593,7 @@ function setLayer(action, { run = true } = {}) {
     if (SATELLITE_ACTIONS.includes(previous)) stopSatellites();
     else if (previous === "radar") hideRadar();
     else applyData(previous, []);
+    stopCameraStream();
     stopRefresh();
   }
   applyVisibility();
@@ -1000,6 +1007,7 @@ function openPanel(title) {
 
 function closePanel() {
   stopSatelliteFocus();
+  stopCameraStream();
   els.panel.hidden = true;
   els.panelBody.replaceChildren();
   syncMapPadding();
@@ -1011,6 +1019,8 @@ function itemRow(item, onClick) {
   row.className = "globe-row";
   const title = element("span", "globe-row-title", item.title || "—");
   row.append(title);
+  /* A camera that publishes a picture can be watched from here. */
+  if (item.stream) row.append(element("span", "globe-row-live", "Live"));
   if (item.meta) row.append(element("span", "globe-row-meta", item.meta));
   if (onClick) row.addEventListener("click", onClick);
   else row.disabled = true;
@@ -1072,6 +1082,11 @@ function renderPanel(action, data) {
     let onClick = clickable ? () => focusPoint(item.lat, item.lon) : null;
     if (SATELLITE_ACTIONS.includes(action)) {
       onClick = () => focusSatellite(item.title);
+    } else if (action === "cameras" && item.stream) {
+      onClick = () => {
+        focusPoint(item.lat, item.lon);
+        showCameraStream(item);
+      };
     }
     els.panelBody.append(itemRow(item, onClick));
   }
@@ -1080,6 +1095,56 @@ function renderPanel(action, data) {
 function renderPanelError(layer, message) {
   openPanel(layer.label);
   els.panelBody.replaceChildren(element("p", "globe-empty", message));
+}
+
+/* Cameras: the point is only where the camera stands. The OSM node carries the
+   address of its picture, so it is shown here and refreshed like a stream. */
+
+function stopCameraStream() {
+  if (cameraTimer) window.clearInterval(cameraTimer);
+  cameraTimer = null;
+}
+
+function showCameraStream(camera) {
+  if (!camera || typeof camera.stream !== "string") return;
+  stopCameraStream();
+  openPanel(camera.title || "Telecamera");
+  els.panelBody.replaceChildren();
+  const back = element("button", "globe-secondary", "← Elenco");
+  back.type = "button";
+  back.addEventListener("click", () => {
+    if (lastView) renderPanel(lastView.action, lastView.data);
+  });
+  const frame = element("div", "globe-camera-frame");
+  const image = element("img", "globe-camera-image");
+  image.alt = camera.title || "Telecamera";
+  image.loading = "lazy";
+  const refresh = () => {
+    const separator = camera.stream.includes("?") ? "&" : "?";
+    image.src = `${camera.stream}${separator}nokk=${Date.now()}`;
+  };
+  image.addEventListener("error", () => {
+    stopCameraStream();
+    frame.replaceChildren(element(
+      "p", "globe-empty",
+      "Questa telecamera non manda un'immagine: aprila dal suo sito.",
+    ));
+  });
+  frame.append(image);
+  els.panelBody.append(back, frame);
+  if (camera.meta) {
+    els.panelBody.append(element("p", "globe-note", camera.meta));
+  }
+  const link = document.createElement("a");
+  link.className = "globe-link";
+  link.href = camera.stream;
+  link.target = "_blank";
+  link.rel = "noreferrer noopener";
+  link.textContent = "Apri lo stream nel sito";
+  els.panelBody.append(link);
+  refresh();
+  cameraTimer = window.setInterval(refresh, 15000);
+  setStatus(`Telecamera: ${camera.title || "senza nome"}.`);
 }
 
 /* Radio: a station plays here; the hub's shared stream lives in the settings. */

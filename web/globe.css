@@ -358,6 +358,25 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .globe-row-title { font-weight: 600; flex: 1 1 auto; }
 .globe-row-meta { color: var(--muted); font-size: 11px; text-align: right; }
 .globe-empty { margin: 0; padding: 8px 4px; font-size: 12px; color: var(--muted); }
+
+/* A camera that publishes a picture: the panel shows it and refreshes it. */
+.globe-camera-frame {
+  margin: 0 0 8px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #0b0d11;
+  border: 1px solid rgba(255, 255, 255, .14);
+}
+.globe-camera-image { display: block; width: 100%; height: auto; }
+.globe-row-live {
+  font-size: 10px;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--globe-camera);
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  padding: 1px 6px;
+}
 .globe-sub { margin: 0; font-size: 13px; font-weight: 600; color: var(--text); }
 .globe-images {
   display: grid;
