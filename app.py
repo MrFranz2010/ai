@@ -22,6 +22,7 @@ import unicodedata
 import uuid
 import xml.etree.ElementTree as ET
 import zipfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -6085,9 +6086,13 @@ GLOBE_ACTIONS = (
     "flights", "military", "satellites", "cameras",
     "earthquakes", "radio", "events", "radar", "starlink", "nearby",
 )
+# The main Overpass instance is the busiest one: it answers 502 for minutes at
+# a time, so the mirrors that do answer are asked first, all at once.
 OVERPASS_ENDPOINTS = (
-    "https://overpass-api.de/api/interpreter",
+    "https://overpass.openstreetmap.fr/api/interpreter",
     "https://overpass.kumi.systems/api/interpreter",
+    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+    "https://overpass-api.de/api/interpreter",
 )
 
 
@@ -6330,37 +6335,43 @@ def globe_earthquakes(since_hours=0):
     return _globe_cached(("earthquakes", feed), build)
 
 
+def _overpass_race(query, timeout=12):
+    """The first mirror that answers wins; a slow one must not hold the layer."""
+    body = urlencode({"data": query})
+    pool = ThreadPoolExecutor(max_workers=len(OVERPASS_ENDPOINTS))
+    pending = {
+        pool.submit(_globe_request, endpoint, body, timeout): endpoint
+        for endpoint in OVERPASS_ENDPOINTS
+    }
+    try:
+        for future in as_completed(pending):
+            try:
+                return json.loads(future.result())
+            except Exception:  # noqa: BLE001 - the next mirror may answer
+                continue
+    finally:
+        for future in pending:
+            future.cancel()
+        # No wait: the mirror that is still thinking must not delay the answer.
+        pool.shutdown(wait=False)
+    raise RuntimeError("La mappa delle telecamere non risponde.")
+
+
 def globe_cameras(lat, lon, radius_km):
-    # Overpass answers in seconds for a city-sized box and times out on a
-    # country-sized one, so this layer stays around the point even when the
-    # slider asks for a wider radius.
-    delta = max(0.05, min(0.3, min(radius_km, 35.0) / 111.0))
+    # A node-only query in a city-sized box: asking for ways and relations over
+    # a wider area is what made every public mirror answer 502 or time out, and
+    # the layer stayed empty.
+    delta = max(0.05, min(0.2, min(radius_km, 22.0) / 111.0))
     bbox = f"{lat - delta:.4f},{lon - delta:.4f},{lat + delta:.4f},{lon + delta:.4f}"
     query = (
-        '[out:json][timeout:25];'
+        '[out:json][timeout:15];'
         f'node["man_made"="surveillance"]({bbox});'
-        "out center 150;"
+        "out 150;"
     )
-    body = urlencode({"data": query})
+    key = ("cameras", round(lat, 2), round(lon, 2))
 
     def build():
-        payload = None
-        # Public Overpass instances are busy and often answer 502 for one
-        # mirror while another is fine, so try each one twice before giving up.
-        for attempt in range(2):
-            for endpoint in OVERPASS_ENDPOINTS:
-                try:
-                    payload = json.loads(
-                        _globe_request(endpoint, data=body, timeout=45)
-                    )
-                    break
-                except (HTTPError, URLError, OSError, TimeoutError, json.JSONDecodeError):
-                    continue
-            if payload is not None:
-                break
-            time.sleep(0.6)
-        if payload is None:
-            raise RuntimeError("La mappa delle telecamere non risponde.")
+        payload = _overpass_race(query)
         items = []
         for element in payload.get("elements") or []:
             if not isinstance(element, dict):
@@ -6379,9 +6390,14 @@ def globe_cameras(lat, lon, radius_km):
             })
         return items
 
-    return _globe_cached(
-        ("cameras", round(lat, 2), round(lon, 2)), build, seconds=300
-    )
+    try:
+        return _globe_cached(key, build, seconds=600)
+    except RuntimeError:
+        # A busy mirror must not empty the layer once it has an answer.
+        stale = _globe_stale(key)
+        if stale is not None:
+            return stale
+        raise
 
 
 def globe_radio(lat, lon):

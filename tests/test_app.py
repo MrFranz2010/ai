@@ -600,6 +600,44 @@ class AppRouteTests(unittest.TestCase):
         self.assertEqual(data["action"], "cameras")
         self.assertEqual(data["count"], 0)
 
+    def test_the_globe_races_the_overpass_mirrors_for_cameras(self):
+        payload = {"elements": [
+            {"type": "node", "lat": 45.4, "lon": 9.1,
+             "tags": {"man_made": "surveillance", "name": "Duomo",
+                       "surveillance:type": "webcam"}},
+        ]}
+        asked = []
+
+        def feed(url, data=None, timeout=None):
+            asked.append(url)
+            if "openstreetmap.fr" in url:
+                raise RuntimeError("Il servizio ha rifiutato la richiesta (HTTP 502).")
+            return json.dumps(payload)
+
+        app.globe_cache.clear()
+        with patch("app._globe_request", side_effect=feed):
+            items = app.globe_cameras(45.46, 9.19, 180)
+        self.assertEqual(items[0]["title"], "Duomo")
+        self.assertEqual(items[0]["meta"], "webcam")
+        self.assertEqual(items[0]["kind"], "camera")
+        self.assertGreaterEqual(len(asked), 2)
+
+    def test_the_globe_keeps_the_last_cameras_when_overpass_is_down(self):
+        payload = {"elements": [
+            {"type": "node", "lat": 45.4, "lon": 9.1,
+             "tags": {"man_made": "surveillance", "name": "Duomo"}},
+        ]}
+        app.globe_cache.clear()
+        with patch("app._globe_request", return_value=json.dumps(payload)):
+            first = app.globe_cameras(45.46, 9.19, 180)
+        with app.globe_cache_lock:
+            for entry in app.globe_cache.values():
+                entry["at"] -= 3600
+        with patch("app._globe_request", side_effect=RuntimeError("HTTP 504")):
+            again = app.globe_cameras(45.46, 9.19, 180)
+        self.assertEqual([item["title"] for item in again],
+                         [item["title"] for item in first])
+
     def test_the_globe_endpoint_rejects_an_unknown_layer(self):
         with self.assertRaises(HTTPError) as raised:
             urlopen(f"{self.base_url}/api/globe?action=boh")
