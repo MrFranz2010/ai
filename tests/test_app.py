@@ -20,6 +20,7 @@ from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 import app
+import support
 
 
 class FakeResponse:
@@ -431,11 +432,78 @@ class AppRouteTests(unittest.TestCase):
         self.assertIn("GROUP=starlink", feed.call_args[0][0])
 
     def test_the_globe_follows_a_chosen_satellite(self):
-        with urlopen(f"{self.base_url}/globe.js") as response:
-            script = response.read().decode("utf-8")
-        self.assertIn("focusSatellite", script)
-        self.assertIn("globe-satellite-focus", script)
-        self.assertIn("Tocca un nome per seguirlo", script)
+        support.assert_globe_features(self, self.base_url)
+
+    def test_the_radar_offers_its_frames(self):
+        payload = {
+            "host": "https://tilecache.rainviewer.com",
+            "radar": {"past": [
+                {"path": "/v2/radar/aaa", "time": 1764500000},
+                {"path": "/v2/radar/bbb", "time": 1764500600},
+            ]},
+        }
+        app.globe_cache.clear()
+        with patch("app._globe_request", return_value=json.dumps(payload)):
+            data = app.globe_data({"action": "radar", "lat": "45.4", "lon": "9.1"})
+        self.assertEqual(len(data["steps"]), 2)
+        self.assertIn("/v2/radar/bbb/256/", data["steps"][-1]["tiles"])
+
+    def test_the_globe_filters_events_by_time_window(self):
+        fresh = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+        payload = {"events": [
+            {
+                "title": "Incendio vecchio",
+                "categories": [{"title": "Wildfires"}],
+                "geometry": [{"date": "2020-01-01T00:00:00Z", "type": "Point", "coordinates": [14.4, 40.8]}],
+            },
+            {
+                "title": "Tempesta di oggi",
+                "categories": [{"title": "Severe Storms"}],
+                "geometry": [{"date": fresh, "type": "Point", "coordinates": [9.2, 45.5]}],
+            },
+        ]}
+        app.globe_cache.clear()
+        with patch("app._globe_request", return_value=json.dumps(payload)):
+            data = app.globe_data({
+                "action": "events", "since": "1", "lat": "45.4", "lon": "9.1",
+            })
+        self.assertEqual([item["title"] for item in data["items"]], ["Tempesta di oggi"])
+
+    def test_the_globe_lists_what_is_nearby(self):
+        app.globe_cache.clear()
+        with patch("app.load_config_file", return_value={"weather_city": ""}):
+            empty = app.globe_data({"action": "nearby"})
+        self.assertFalse(empty["configured"])
+
+        app.globe_cache.clear()
+        with patch("app.load_config_file", return_value={"weather_city": "Milano"}),                 patch("app.world_city", return_value={
+                    "latitude": 45.46, "longitude": 9.19, "name": "Milano",
+                }),                 patch("app.globe_flights", return_value=[
+                    {"lat": 45.5, "lon": 9.2, "title": "AEE855"},
+                ]),                 patch("app.globe_earthquakes", return_value=[]),                 patch("app.globe_events", return_value=[]):
+            data = app.globe_data({"action": "nearby"})
+        self.assertTrue(data["configured"])
+        self.assertEqual(data["center"]["name"], "Milano")
+        self.assertEqual(data["items"][0]["title"], "Aerei")
+        self.assertEqual(data["items"][0]["count"], 1)
+
+    def test_the_globe_hands_a_point_to_the_chat(self):
+        support.assert_globe_features(self, self.base_url)
+        script = support.fetch_text(self.base_url, "/app.js")
+        self.assertIn("applyAskLink", script)
+        self.assertIn('params.get("ask")', script)
+
+    def test_the_chat_shows_a_reply_while_it_streams(self):
+        script = support.fetch_text(self.base_url, "/app.js")
+        self.assertIn("partial_reply", script)
+        self.assertIn("message-streaming", script)
+        self.assertIn("waitForChatJob(result.job_id, pending)", script)
+
+    def test_the_hub_has_the_nearby_widget(self):
+        script = support.fetch_text(self.base_url, "/hub.js")
+        self.assertIn("mountNearby", script)
+        self.assertIn("Intorno a me", script)
+        self.assertIn("/api/globe?action=nearby", script)
 
     def test_the_app_ships_the_theme_registry(self):
         with urlopen(f"{self.base_url}/theme.js") as response:
@@ -445,12 +513,17 @@ class AppRouteTests(unittest.TestCase):
         self.assertIn("nokkTheme", script)
 
     def test_every_page_offers_the_same_themes(self):
-        for path in ("/", "/hub", "/globe"):
-            with self.subTest(path=path), urlopen(f"{self.base_url}{path}") as response:
-                page = response.read().decode("utf-8")
-            self.assertIn("/theme.js", page)
-            for theme in ("nuclear", "midnight", "sand"):
-                self.assertIn(f'value="{theme}"', page)
+        support.assert_theme_pages(self, self.base_url)
+
+    def test_the_app_ships_the_theme_registry(self):
+        with urlopen(f"{self.base_url}/theme.js") as response:
+            script = response.read().decode("utf-8")
+        for theme in ("nuclear", "midnight", "sand"):
+            self.assertIn(f'"{theme}"', script)
+        self.assertIn("nokkTheme", script)
+
+    def test_every_page_offers_the_same_themes(self):
+        support.assert_theme_pages(self, self.base_url)
 
     def test_the_globe_endpoint_answers_with_the_layer(self):
         app.globe_cache.clear()

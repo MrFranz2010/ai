@@ -16,11 +16,13 @@ const WIDGETS = [
   { id: "reminders", label: "Promemoria" },
   { id: "tasks", label: "Attività" },
   { id: "media", label: "In riproduzione" },
+  { id: "nearby", label: "Intorno a me" },
 ];
 
 const DEFAULT_LAYOUT = [
   { id: "clock", side: "left", enabled: true },
   { id: "weather", side: "left", enabled: true },
+  { id: "nearby", side: "left", enabled: true },
   { id: "reminders", side: "right", enabled: true },
   { id: "tasks", side: "right", enabled: true },
   { id: "media", side: "right", enabled: true },
@@ -259,7 +261,60 @@ function mountWidget(id, body) {
   if (id === "reminders") return mountReminders(body);
   if (id === "tasks") return mountTasks(body);
   if (id === "media") return mountMedia(body);
+  if (id === "nearby") return mountNearby(body);
   return null;
+}
+
+function mountNearby(body) {
+  const note = element("p", "widget-empty", "Guardo intorno a te…");
+  const list = element("div", "nearby-list");
+  body.append(note, list);
+  let active = true;
+
+  const refresh = async () => {
+    try {
+      const response = await fetch("/api/globe?action=nearby", { cache: "no-store" });
+      const data = await response.json();
+      if (!active) return;
+      if (!response.ok || data.error) {
+        note.textContent = data.error || "Dati non disponibili.";
+        list.replaceChildren();
+        return;
+      }
+      if (data.configured === false) {
+        note.textContent = "Imposta città e meteo nelle impostazioni di NOKK";
+        list.replaceChildren();
+        return;
+      }
+      const items = Array.isArray(data.items) ? data.items : [];
+      if (!items.length) {
+        note.textContent = "Nessun dato adesso.";
+        list.replaceChildren();
+        return;
+      }
+      const name = (data.center && data.center.name) || "";
+      const distance = Math.round(Number(data.radius_km) || 0);
+      note.textContent = name
+        ? `Entro ${distance} km da ${name}`
+        : `Entro ${distance} km`;
+      list.replaceChildren();
+      for (const item of items) {
+        const row = element("a", "nearby-row");
+        row.href = "/globe";
+        row.title = item.sample ? String(item.sample) : "Apri il globo";
+        row.append(element("span", "nearby-label", String(item.title || "")));
+        row.append(element("span", "nearby-count", String(item.count ?? 0)));
+        list.append(row);
+      }
+    } catch {
+      if (!active) return;
+      note.textContent = "Dati non disponibili.";
+    }
+  };
+
+  void refresh();
+  const timer = setInterval(refresh, 60 * 1000);
+  return { refresh, destroy: () => { active = false; clearInterval(timer); } };
 }
 
 function mountClock(body) {

@@ -3031,13 +3031,38 @@ async function readJsonResponse(response, fallbackMessage) {
   throw new Error(`${fallbackMessage} (HTTP ${response.status}${detail ? `: ${detail}` : ""})`);
 }
 
-async function waitForChatJob(jobId) {
+function renderStreamingText(pending, text) {
+  const body = pending.querySelector(".message-body");
+  if (!body) return;
+  let node = body.querySelector(".message-streaming");
+  if (!node) {
+    node = document.createElement("p");
+    node.className = "message-streaming";
+    body.replaceChildren(node);
+    pending.classList.remove("pending");
+    pending.classList.add("streaming");
+  }
+  node.textContent = text;
+  if (conversation.scrollHeight - conversation.scrollTop - conversation.clientHeight < 160) {
+    conversation.scrollTop = conversation.scrollHeight;
+  }
+}
+
+async function waitForChatJob(jobId, pending = null) {
   let renderedEvents = 0;
+  let streamingText = "";
   const deadline = Date.now() + 5 * 60 * 1000;
   while (true) {
     const response = await fetch(`/api/jobs/${jobId}`);
     const job = await readJsonResponse(response, "Attività non disponibile.");
     if (!response.ok) throw new Error(job.error || "Attività non disponibile.");
+    if (pending) {
+      const partial = typeof job.partial_reply === "string" ? job.partial_reply : "";
+      if (partial && partial !== streamingText && job.status !== "complete") {
+        streamingText = partial;
+        renderStreamingText(pending, partial);
+      }
+    }
     if (job.action && job.status === "awaiting_approval") {
       showApproval(jobId, job.action);
     }
@@ -3914,7 +3939,7 @@ async function requestReply(payloadMessages, mode) {
     });
     const result = await readJsonResponse(response, "La richiesta non è riuscita.");
     if (!response.ok) throw new Error(result.error || "La richiesta non è riuscita.");
-    const job = await waitForChatJob(result.job_id);
+    const job = await waitForChatJob(result.job_id, pending);
     const reply = job.reply || "";
     const artifacts = Array.isArray(job.artifacts) ? job.artifacts : [];
     pending.remove();
@@ -3973,6 +3998,25 @@ async function sendChatMessage(messageText, attachments = [], mode = null) {
     () => editMessage(userMessage),
   );
   await requestReply(messages, mode);
+}
+
+function applyAskLink() {
+  const params = new URLSearchParams(window.location.search);
+  const ask = params.get("ask");
+  if (!ask) return;
+  params.delete("ask");
+  const query = params.toString();
+  history.replaceState(
+    null,
+    "",
+    `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`,
+  );
+  if (!input) return;
+  input.value = ask.slice(0, 4000);
+  resizeComposer();
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+  welcome.hidden = true;
 }
 
 function editMessage(message) {
@@ -4100,3 +4144,6 @@ loadGoogleCalendarStatus().catch((error) => {
   googleCalendarStatus.textContent = `Errore: ${error.message}`;
 });
 handleGoogleCalendarReturn();
+
+/* Last, so a prompt handed over by the globe survives the first render. */
+applyAskLink();

@@ -6083,7 +6083,7 @@ globe_cache = {}
 globe_cache_lock = threading.Lock()
 GLOBE_ACTIONS = (
     "flights", "military", "satellites", "cameras",
-    "earthquakes", "radio", "events", "radar", "starlink",
+    "earthquakes", "radio", "events", "radar", "starlink", "nearby",
 )
 OVERPASS_ENDPOINTS = (
     "https://overpass-api.de/api/interpreter",
@@ -6119,6 +6119,15 @@ def _globe_cached(key, builder, seconds=GLOBE_CACHE_SECONDS):
     with globe_cache_lock:
         globe_cache[key] = {"at": time.time(), "value": value}
     return value
+
+
+def _globe_since_hours(value):
+    """Time window for the dated layers: 1, 24 or 168 hours; 0 means all."""
+    try:
+        hours = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return hours if hours in (0, 1, 24, 168) else 0
 
 
 def _globe_radius(value):
@@ -6217,11 +6226,14 @@ def globe_military(lat, lon, radius_km):
     return _globe_cached(("military", round(lat, 2), round(lon, 2)), build)
 
 
-def globe_earthquakes():
+def globe_earthquakes(since_hours=0):
+    hours = _globe_since_hours(since_hours)
+    feed = "2.5_hour" if hours == 1 else ("2.5_week" if hours >= 168 else "2.5_day")
+
     def build():
         payload = json.loads(_globe_request(
             "https://earthquake.usgs.gov/earthquakes/feed/v1.0/"
-            "summary/2.5_day.geojson"
+            f"summary/{feed}.geojson"
         ))
         items = []
         for feature in payload.get("features") or []:
@@ -6245,7 +6257,7 @@ def globe_earthquakes():
             })
         return items
 
-    return _globe_cached(("earthquakes",), build)
+    return _globe_cached(("earthquakes", feed), build)
 
 
 def globe_cameras(lat, lon, radius_km):
@@ -6360,8 +6372,13 @@ def globe_satellites(group="stations"):
     )
 
 
-def globe_events():
+def globe_events(since_hours=0):
     """Natural events worldwide, from NASA EONET (no key needed)."""
+    hours = _globe_since_hours(since_hours)
+    cutoff = None
+    if hours:
+        cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=hours)
+
     def build():
         payload = json.loads(_globe_request(
             "https://eonet.gsfc.nasa.gov/api/v3/events?status=open&limit=400"
@@ -6389,7 +6406,15 @@ def globe_events():
             category = ""
             if categories and isinstance(categories[0], dict):
                 category = str(categories[0].get("title") or "")
-            date = str(geometry.get("date") or "")[:10]
+            raw_date = str(geometry.get("date") or "")
+            if cutoff is not None:
+                try:
+                    seen = datetime.datetime.fromisoformat(raw_date.replace("Z", "+00:00"))
+                except ValueError:
+                    continue
+                if seen < cutoff:
+                    continue
+            date = raw_date[:10]
             meta = " · ".join(filter(None, (category, date)))
             items.append({
                 "lat": float(lat), "lon": float(lon), "kind": "event",
@@ -6400,7 +6425,7 @@ def globe_events():
                 break
         return items
 
-    return _globe_cached(("events",), build, seconds=300)
+    return _globe_cached(("events", hours), build, seconds=300)
 
 
 def globe_radar():
@@ -6417,13 +6442,90 @@ def globe_radar():
         path = str(frame.get("path") or "")
         if not host.startswith("https://") or not path.startswith("/"):
             raise RuntimeError("Il radar meteo ha risposto in modo inatteso.")
+        steps = []
+        for entry in past[-13:]:
+            entry = entry if isinstance(entry, dict) else {}
+            entry_path = str(entry.get("path") or "")
+            if not entry_path.startswith("/"):
+                continue
+            steps.append({
+                "time": entry.get("time"),
+                "tiles": f"{host}{entry_path}/256/{{z}}/{{x}}/{{y}}/2/1_1.png",
+            })
         return {
             "tiles": f"{host}{path}/256/{{z}}/{{x}}/{{y}}/2/1_1.png",
             "time": frame.get("time"),
             "frames": len(past),
+            "steps": steps,
         }
 
     return _globe_cached(("radar",), build, seconds=300)
+
+
+def globe_nearby(values):
+    """What is happening around home: one answer for the hub widget."""
+    saved = load_config_file()
+    city = str(values.get("city") or saved.get("weather_city") or "").strip()
+    raw_lat, raw_lon = values.get("lat"), values.get("lon")
+    if raw_lat in (None, "") or raw_lon in (None, ""):
+        if not city:
+            return {
+                "action": "nearby",
+                "configured": False,
+                "center": {"lat": None, "lon": None, "name": ""},
+                "radius_km": 0,
+                "count": 0,
+                "items": [],
+                "viewport": "city",
+            }
+        lat, lon, name = _globe_center({"city": city})
+    else:
+        lat, lon, name = _globe_center(values)
+    radius = _globe_radius(values.get("radius") or GLOBE_DEFAULT_RADIUS_KM)
+
+    def near(entries):
+        return [
+            item for item in entries
+            if _globe_distance_km(lat, lon, item["lat"], item["lon"]) <= radius
+        ]
+
+    def build():
+        rows = []
+        for kind, label in (
+            ("flights", "Aerei"),
+            ("earthquakes", "Terremoti"),
+            ("events", "Eventi"),
+        ):
+            try:
+                if kind == "flights":
+                    entries = globe_flights(lat, lon, radius)
+                elif kind == "earthquakes":
+                    entries = near(globe_earthquakes(168))
+                else:
+                    entries = near(globe_events(168))
+            except Exception:  # noqa: BLE001 - one broken feed must not hide the others
+                continue
+            rows.append({
+                "kind": kind,
+                "title": label,
+                "meta": str(len(entries)),
+                "count": len(entries),
+                "sample": str(entries[0].get("title") or "") if entries else "",
+            })
+        return rows
+
+    items = _globe_cached(
+        ("nearby", round(lat, 2), round(lon, 2), int(radius)), build, seconds=120,
+    )
+    return {
+        "action": "nearby",
+        "configured": True,
+        "center": {"lat": lat, "lon": lon, "name": name},
+        "radius_km": radius,
+        "count": len(items),
+        "items": items,
+        "viewport": "city",
+    }
 
 
 def globe_data(values):
@@ -6433,6 +6535,9 @@ def globe_data(values):
         raise ValueError(
             "Scegli aerei, militari, satelliti, telecamere, terremoti o radio."
         )
+    if action == "nearby":
+        return globe_nearby(values)
+    since = _globe_since_hours(values.get("since"))
     lat, lon, name = _globe_center(values)
     radius = _globe_radius(values.get("radius"))
     world_wide = action in ("satellites", "starlink", "earthquakes", "events", "radar")
@@ -6441,9 +6546,9 @@ def globe_data(values):
     elif action == "military":
         items = globe_military(lat, lon, radius)
     elif action == "earthquakes":
-        items = globe_earthquakes()
+        items = globe_earthquakes(since)
     elif action == "events":
-        items = globe_events()
+        items = globe_events(since)
     elif action == "cameras":
         items = globe_cameras(lat, lon, radius)
     elif action == "radio":
@@ -6464,7 +6569,12 @@ def globe_data(values):
     }
     if action == "radar":
         radar = globe_radar()
-        result.update(tiles=radar["tiles"], time=radar["time"], frames=radar["frames"])
+        result.update(
+            tiles=radar["tiles"],
+            time=radar["time"],
+            frames=radar["frames"],
+            steps=radar["steps"],
+        )
         result["count"] = radar["frames"]
     return result
 
@@ -8014,7 +8124,9 @@ class AppHandler(BaseHTTPRequestHandler):
                 "text/javascript; charset=utf-8",
             ),
         }
-        asset = static_files.get(self.path)
+        # The chat accepts a prompt in the query string (a point handed over by
+        # the globe), so pages are matched without it.
+        asset = static_files.get(self.path.split("?", 1)[0])
         if asset is None:
             self._send_json(404, {"error": "Pagina non trovata."})
             return

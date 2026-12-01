@@ -63,6 +63,8 @@ const LAYERS = [
 ];
 
 const SATELLITE_ACTIONS = ["satellites", "starlink"];
+const DATED_ACTIONS = ["events", "earthquakes"];
+const CLUSTER_ACTIONS = ["events", "earthquakes"];
 const REFRESH_ACTIONS = ["flights", "military", "events"];
 const REFRESH_MS = 60 * 1000;
 let refreshTimer = null;
@@ -81,6 +83,12 @@ const els = {
   hint: document.getElementById("globe-hint"),
   city: document.getElementById("globe-city"),
   radius: document.getElementById("globe-radius"),
+  since: document.getElementById("globe-since"),
+  sinceField: document.getElementById("globe-since-field"),
+  radarBar: document.getElementById("radar-bar"),
+  radarPlay: document.getElementById("radar-play"),
+  radarRange: document.getElementById("radar-range"),
+  radarTime: document.getElementById("radar-time"),
   show: document.getElementById("globe-show"),
   here: document.getElementById("globe-here"),
   query: document.getElementById("globe-query"),
@@ -271,12 +279,39 @@ function buildGlobeLayers() {
     if (layer.raster) continue;
     const id = sourceId(layer.action);
     if (map.getSource(id)) continue;
-    map.addSource(id, { type: "geojson", data: emptyCollection() });
+    const clustered = CLUSTER_ACTIONS.includes(layer.action);
+    map.addSource(id, clustered
+      ? {
+        type: "geojson", data: emptyCollection(),
+        cluster: true, clusterRadius: 46, clusterMaxZoom: 5,
+      }
+      : { type: "geojson", data: emptyCollection() });
+    const visibility = layer.action === activeAction ? "visible" : "none";
+    if (clustered) {
+      map.addLayer({
+        id: `${id}-clusters`,
+        type: "circle",
+        source: id,
+        filter: ["has", "point_count"],
+        layout: { visibility },
+        paint: {
+          "circle-radius": [
+            "step", ["get", "point_count"],
+            10, 5, 14, 20, 18,
+          ],
+          "circle-color": cssVar(layer.color, "#9b8cff"),
+          "circle-opacity": 0.32,
+          "circle-stroke-width": 2,
+          "circle-stroke-color": cssVar(layer.color, "#9b8cff"),
+        },
+      });
+    }
     map.addLayer({
       id,
       type: "circle",
       source: id,
-      layout: { visibility: layer.action === activeAction ? "visible" : "none" },
+      ...(clustered ? { filter: ["!", ["has", "point_count"]] } : {}),
+      layout: { visibility },
       paint: {
         "circle-radius": circleRadius(layer.radius),
         "circle-color": cssVar(layer.color, "#9b8cff"),
@@ -316,11 +351,12 @@ function applyVisibility() {
   if (!map || !layersReady) return;
   for (const layer of LAYERS) {
     if (layer.raster) continue;
-    map.setLayoutProperty(
-      sourceId(layer.action),
-      "visibility",
-      layer.action === activeAction ? "visible" : "none",
-    );
+    const visibility = layer.action === activeAction ? "visible" : "none";
+    map.setLayoutProperty(sourceId(layer.action), "visibility", visibility);
+    const clusterLayer = `${sourceId(layer.action)}-clusters`;
+    if (map.getLayer(clusterLayer)) {
+      map.setLayoutProperty(clusterLayer, "visibility", visibility);
+    }
   }
   if (activeAction !== "radar") hideRadar();
 }
@@ -329,12 +365,13 @@ function applyLayerColors() {
   if (!map || !layersReady) return;
   for (const layer of LAYERS) {
     if (layer.raster) continue;
-    if (!map.getLayer(sourceId(layer.action))) continue;
-    map.setPaintProperty(
-      sourceId(layer.action),
-      "circle-color",
-      cssVar(layer.color, "#9b8cff"),
-    );
+    const id = sourceId(layer.action);
+    const color = cssVar(layer.color, "#9b8cff");
+    if (map.getLayer(id)) map.setPaintProperty(id, "circle-color", color);
+    if (map.getLayer(`${id}-clusters`)) {
+      map.setPaintProperty(`${id}-clusters`, "circle-color", color);
+      map.setPaintProperty(`${id}-clusters`, "circle-stroke-color", color);
+    }
   }
   if (map.getLayer("globe-satellite-focus")) {
     map.setPaintProperty(
@@ -347,10 +384,25 @@ function applyLayerColors() {
 
 function handleMapClick(event) {
   if (!map || !layersReady) return;
-  const features = map.queryRenderedFeatures(event.point, {
-    layers: [sourceId(activeAction)],
-  });
+  const layers = [sourceId(activeAction)];
+  if (CLUSTER_ACTIONS.includes(activeAction)) {
+    layers.push(`${sourceId(activeAction)}-clusters`);
+  }
+  const features = map.queryRenderedFeatures(event.point, { layers });
   if (!features.length) return;
+  const cluster = features[0].properties || {};
+  if (cluster.cluster && Number.isFinite(cluster.cluster_id)) {
+    const source = map.getSource(sourceId(activeAction));
+    source.getClusterExpansionZoom(cluster.cluster_id, (error, zoom) => {
+      if (error) return;
+      map.easeTo({
+        center: features[0].geometry.coordinates,
+        zoom: Math.max(zoom || map.getZoom() + 1, map.getZoom() + 1),
+        duration: 600,
+      });
+    });
+    return;
+  }
   const { title, meta } = features[0].properties || {};
   if (!title) return;
   if (SATELLITE_ACTIONS.includes(activeAction)) {
@@ -509,6 +561,7 @@ function markRail() {
     button.removeAttribute("aria-pressed");
   }
   els.queryField.hidden = activeAction !== "images";
+  els.sinceField.hidden = !DATED_ACTIONS.includes(activeAction);
 }
 
 function setLayer(action, { run = true } = {}) {
@@ -551,6 +604,7 @@ async function loadLayer(action) {
     params.set("lon", center.lng.toFixed(4));
   }
   if (els.radius.value) params.set("radius", els.radius.value);
+  if (DATED_ACTIONS.includes(action) && els.since.value) params.set("since", els.since.value);
   try {
     const response = await fetch(`/api/globe?${params.toString()}`, { cache: "no-store" });
     const data = await response.json().catch(() => ({}));
@@ -633,11 +687,68 @@ function focusOn(data, items, action) {
 
 /* Radar, conteggi, posizione e aggiornamento automatico */
 
+let radarSteps = [];
+let radarIndex = 0;
+let radarTimer = null;
+
+function radarLabel(index) {
+  const step = radarSteps[index];
+  if (!step || !step.time) return "—";
+  return new Date(step.time * 1000).toLocaleTimeString("it-IT", {
+    hour: "2-digit", minute: "2-digit",
+  });
+}
+
+function setRadarFrame(index) {
+  if (!radarSteps.length || !map) return;
+  const source = map.getSource("globe-radar");
+  if (!source) return;
+  const next = Math.min(Math.max(index, 0), radarSteps.length - 1);
+  radarIndex = next;
+  source.setTiles([radarSteps[next].tiles]);
+  if (els.radarRange) els.radarRange.value = String(next);
+  if (els.radarTime) els.radarTime.textContent = radarLabel(next);
+}
+
+function stopRadarPlay() {
+  if (radarTimer) window.clearInterval(radarTimer);
+  radarTimer = null;
+  if (els.radarPlay) {
+    els.radarPlay.textContent = "Riproduci";
+    els.radarPlay.setAttribute("aria-pressed", "false");
+  }
+}
+
+function toggleRadarPlay() {
+  if (radarTimer) {
+    stopRadarPlay();
+    return;
+  }
+  if (radarSteps.length < 2) return;
+  if (els.radarPlay) {
+    els.radarPlay.textContent = "Pausa";
+    els.radarPlay.setAttribute("aria-pressed", "true");
+  }
+  radarTimer = window.setInterval(() => {
+    setRadarFrame((radarIndex + 1) % radarSteps.length);
+  }, 700);
+}
+
 function showRadar(data) {
   if (!map || !layersReady || !data || typeof data.tiles !== "string") return;
+  radarSteps = Array.isArray(data.steps) && data.steps.length
+    ? data.steps.filter((step) => step && typeof step.tiles === "string")
+    : [{ tiles: data.tiles, time: data.time }];
+  if (!radarSteps.length) return;
+  if (els.radarBar) {
+    els.radarBar.hidden = false;
+    els.radarRange.min = "0";
+    els.radarRange.max = String(Math.max(0, radarSteps.length - 1));
+  }
+  stopRadarPlay();
   const id = "globe-radar";
   if (map.getSource(id)) {
-    map.getSource(id).setTiles([data.tiles]);
+    map.getSource(id).setTiles([radarSteps[radarSteps.length - 1].tiles]);
   } else {
     map.addSource(id, {
       type: "raster",
@@ -653,9 +764,12 @@ function showRadar(data) {
     });
   }
   map.setLayoutProperty(id, "visibility", "visible");
+  setRadarFrame(radarSteps.length - 1);
 }
 
 function hideRadar() {
+  stopRadarPlay();
+  if (els.radarBar) els.radarBar.hidden = true;
   if (map && map.getLayer("globe-radar")) {
     map.setLayoutProperty("globe-radar", "visibility", "none");
   }
@@ -737,6 +851,31 @@ function itemRow(item, onClick) {
   return row;
 }
 
+function askForPoint(action, data, items) {
+  const center = data.center || {};
+  if (action === "radar") return null;
+  if (!Number.isFinite(center.lat) || !Number.isFinite(center.lon)) return null;
+  const layer = layerFor(action);
+  const names = items
+    .map((item) => item.title)
+    .filter(Boolean)
+    .slice(0, 3);
+  const place = center.name ? `intorno a ${center.name}` : "in questo punto";
+  let prompt = `Cosa devo sapere su quello che succede ${place}`
+    + ` (${center.lat.toFixed(2)}, ${center.lon.toFixed(2)})?`;
+  if (layer) prompt += ` Ho aperto il livello «${layer.label}» sul globo`;
+  if (names.length) prompt += `: ${names.join(", ")}`;
+  prompt += ".";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "globe-panel-ask";
+  button.textContent = "Chiedi a NOKK di questo punto";
+  button.addEventListener("click", () => {
+    window.location.href = `/?ask=${encodeURIComponent(prompt)}`;
+  });
+  return button;
+}
+
 function renderPanel(action, data) {
   const layer = layerFor(action);
   const items = SATELLITE_ACTIONS.includes(action) && satelliteItems.length
@@ -744,6 +883,8 @@ function renderPanel(action, data) {
     : (Array.isArray(data.items) ? data.items : []);
   openPanel(`${layer.label} · ${items.length}`);
   els.panelBody.replaceChildren();
+  const ask = askForPoint(action, data, items);
+  if (ask) els.panelBody.append(ask);
   if (action === "radio") {
     if (!items.length) {
       els.panelBody.append(element("p", "globe-empty", layer.empty));
@@ -1193,6 +1334,14 @@ function init() {
 }
 
 els.here.addEventListener("click", locateMe);
+els.radarPlay.addEventListener("click", toggleRadarPlay);
+els.radarRange.addEventListener("input", () => {
+  stopRadarPlay();
+  setRadarFrame(Number(els.radarRange.value));
+});
+els.since.addEventListener("change", () => {
+  if (DATED_ACTIONS.includes(activeAction)) loadLayer(activeAction);
+});
 els.show.addEventListener("click", () => {
   here = null;
   savePrefs();
