@@ -1072,6 +1072,13 @@ function stopCameraStream() {
   cameraTimer = null;
 }
 
+/* The camera's own address is often a site, not a picture: an <img> pointed at
+   it fails, and an http:// picture is blocked by the page's CSP. The hub fetches
+   it and hands back the frame it found. */
+function cameraImageUrl(address, stamp) {
+  return `/api/camera?url=${encodeURIComponent(address)}&t=${stamp}`;
+}
+
 function showCameraStream(camera) {
   if (!camera || typeof camera.stream !== "string") return;
   stopCameraStream();
@@ -1085,20 +1092,38 @@ function showCameraStream(camera) {
   const frame = element("div", "globe-camera-frame");
   const image = element("img", "globe-camera-image");
   image.alt = camera.title || "Telecamera";
-  image.loading = "lazy";
+  image.decoding = "async";
+  const note = element("p", "globe-note", "Carico la foto…");
   const refresh = () => {
-    const separator = camera.stream.includes("?") ? "&" : "?";
-    image.src = `${camera.stream}${separator}nokk=${Date.now()}`;
+    image.src = cameraImageUrl(camera.stream, Date.now());
   };
+  /* A roundshot panorama can be 14 000 pixels wide and a few megabytes: asking
+     for one every fifteen seconds on an iPad is wasteful, so it waits longer. */
+  const schedule = (delay) => {
+    stopCameraStream();
+    cameraTimer = window.setInterval(refresh, delay);
+  };
+  image.addEventListener("load", () => {
+    const wide = image.naturalWidth > 4096;
+    note.textContent = wide
+      ? "Panorama grande: la foto si aggiorna ogni minuto."
+      : "La foto si aggiorna da sola ogni 15 secondi.";
+    schedule(wide ? 60000 : 15000);
+  });
   image.addEventListener("error", () => {
     stopCameraStream();
-    frame.replaceChildren(element(
-      "p", "globe-empty",
-      "Questa telecamera non manda un'immagine: aprila dal suo sito.",
-    ));
+    const retry = element("button", "globe-secondary", "Riprova");
+    retry.type = "button";
+    retry.addEventListener("click", () => showCameraStream(camera));
+    frame.replaceChildren(
+      element("p", "globe-empty",
+        "Questa telecamera non manda una foto adesso: aprila dal suo sito."),
+      retry,
+    );
+    note.textContent = "";
   });
   frame.append(image);
-  els.panelBody.append(back, frame);
+  els.panelBody.append(back, frame, note);
   if (camera.meta) {
     els.panelBody.append(element("p", "globe-note", camera.meta));
   }
@@ -1110,7 +1135,7 @@ function showCameraStream(camera) {
   link.textContent = "Apri lo stream nel sito";
   els.panelBody.append(link);
   refresh();
-  cameraTimer = window.setInterval(refresh, 15000);
+  schedule(15000);
   setStatus(`Telecamera: ${camera.title || "senza nome"}.`);
 }
 
