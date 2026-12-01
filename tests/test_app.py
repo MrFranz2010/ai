@@ -387,6 +387,68 @@ class AppRouteTests(unittest.TestCase):
         self.assertEqual(data["items"][0]["title"], "ISS (ZARYA)")
         self.assertTrue(data["items"][0]["line1"].startswith("1 "))
 
+    def test_the_globe_reads_natural_events(self):
+        payload = {
+            "events": [{
+                "title": "Incendio sul Vesuvio",
+                "categories": [{"title": "Wildfires"}],
+                "geometry": [{
+                    "date": "2026-11-30T10:00:00Z",
+                    "type": "Point",
+                    "coordinates": [14.43, 40.82],
+                }],
+            }]
+        }
+        app.globe_cache.clear()
+        with patch("app._globe_request", return_value=json.dumps(payload)):
+            data = app.globe_data({"action": "events", "lat": "40.8", "lon": "14.4"})
+        self.assertEqual(data["count"], 1)
+        self.assertEqual(data["items"][0]["lat"], 40.82)
+        self.assertIn("Wildfires", data["items"][0]["meta"])
+        self.assertEqual(data["viewport"], "world")
+
+    def test_the_globe_returns_radar_tiles(self):
+        payload = {
+            "host": "https://tilecache.rainviewer.com",
+            "radar": {"past": [{"path": "/v2/radar/123", "time": 1764500000}]},
+        }
+        app.globe_cache.clear()
+        with patch("app._globe_request", return_value=json.dumps(payload)):
+            data = app.globe_data({"action": "radar", "lat": "45.4", "lon": "9.1"})
+        self.assertEqual(
+            data["tiles"],
+            "https://tilecache.rainviewer.com/v2/radar/123/256/{z}/{x}/{y}/2/1_1.png",
+        )
+        self.assertEqual(data["count"], 1)
+        self.assertEqual(data["items"], [])
+
+    def test_the_globe_reads_the_starlink_catalogue(self):
+        text = (
+            "STARLINK-1007\n"
+            "1 44713U 19074A   24001.00000000  .00000000  00000-0  00000-0 0  9999\n"
+            "2 44713  53.0000  10.0000 0001000  90.0000 270.0000 15.06000000 10000\n"
+        )
+        app.globe_cache.clear()
+        with patch("app._globe_request", return_value=text) as feed:
+            data = app.globe_data({"action": "starlink", "lat": "0", "lon": "0"})
+        self.assertEqual(data["count"], 1)
+        self.assertIn("GROUP=starlink", feed.call_args[0][0])
+
+    def test_the_app_ships_the_theme_registry(self):
+        with urlopen(f"{self.base_url}/theme.js") as response:
+            script = response.read().decode("utf-8")
+        for theme in ("nuclear", "midnight", "sand"):
+            self.assertIn(f'"{theme}"', script)
+        self.assertIn("nokkTheme", script)
+
+    def test_every_page_offers_the_same_themes(self):
+        for path in ("/", "/hub", "/globe"):
+            with self.subTest(path=path), urlopen(f"{self.base_url}{path}") as response:
+                page = response.read().decode("utf-8")
+            self.assertIn("/theme.js", page)
+            for theme in ("nuclear", "midnight", "sand"):
+                self.assertIn(f'value="{theme}"', page)
+
     def test_the_globe_endpoint_answers_with_the_layer(self):
         app.globe_cache.clear()
         with patch("app._globe_request", return_value=json.dumps({"elements": []})):
@@ -735,7 +797,7 @@ class AppRouteTests(unittest.TestCase):
         self.assertIn(".world-frame", assets["/hub.css"])
         self.assertIn('localStorage.getItem("nokk-theme")', assets["/hub"])
         self.assertIn("function applyTheme", assets["/hub.js"])
-        self.assertIn("nokk-theme", assets["/hub.js"])
+        self.assertIn("nokkTheme", assets["/hub.js"])
         self.assertIn("var(--accent)", assets["/hub.css"])
         self.assertIn('id="rotate-button"', assets["/hub"])
         self.assertIn("function applyRotation", assets["/hub.js"])

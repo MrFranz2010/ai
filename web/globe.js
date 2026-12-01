@@ -45,7 +45,28 @@ const LAYERS = [
     color: "--accent", radius: 4,
     empty: "Nessuna stazione trovata.",
   },
+  {
+    action: "events", label: "Eventi", source: "NASA EONET",
+    color: "--hub-danger", radius: 5,
+    empty: "Nessun evento naturale aperto.",
+  },
+  {
+    action: "radar", label: "Radar meteo", source: "RainViewer",
+    color: "--accent", radius: 0, raster: true,
+    empty: "Radar non disponibile.",
+  },
+  {
+    action: "starlink", label: "Starlink", source: "CelesTrak",
+    color: "--text", radius: 2,
+    empty: "Nessun satellite Starlink.",
+  },
 ];
+
+const SATELLITE_ACTIONS = ["satellites", "starlink"];
+const REFRESH_ACTIONS = ["flights", "military", "events"];
+const REFRESH_MS = 60 * 1000;
+let refreshTimer = null;
+let here = null;
 
 const TOOLS = [
   { action: "images", label: "Immagini", source: "Wikipedia" },
@@ -61,6 +82,7 @@ const els = {
   city: document.getElementById("globe-city"),
   radius: document.getElementById("globe-radius"),
   show: document.getElementById("globe-show"),
+  here: document.getElementById("globe-here"),
   query: document.getElementById("globe-query"),
   queryField: document.getElementById("globe-query-field"),
   layerList: document.getElementById("layer-list"),
@@ -243,6 +265,7 @@ function buildGlobeLayers() {
   if (!map.isStyleLoaded()) return;
   layersReady = true;
   for (const layer of LAYERS) {
+    if (layer.raster) continue;
     const id = sourceId(layer.action);
     if (map.getSource(id)) continue;
     map.addSource(id, { type: "geojson", data: emptyCollection() });
@@ -277,17 +300,20 @@ function applyData(action, items, { queue = true } = {}) {
 function applyVisibility() {
   if (!map || !layersReady) return;
   for (const layer of LAYERS) {
+    if (layer.raster) continue;
     map.setLayoutProperty(
       sourceId(layer.action),
       "visibility",
       layer.action === activeAction ? "visible" : "none",
     );
   }
+  if (activeAction !== "radar") hideRadar();
 }
 
 function applyLayerColors() {
   if (!map || !layersReady) return;
   for (const layer of LAYERS) {
+    if (layer.raster) continue;
     if (!map.getLayer(sourceId(layer.action))) continue;
     map.setPaintProperty(
       sourceId(layer.action),
@@ -320,8 +346,10 @@ function focusPoint(lat, lon, zoom = 12) {
 
 /* Satellites: SGP4 in the browser, on a timer that owns its layer. */
 
+let satelliteAction = "satellites";
+
 function satelliteTick() {
-  if (!map || !layersReady || activeAction !== "satellites") return;
+  if (!map || !layersReady || !SATELLITE_ACTIONS.includes(activeAction)) return;
   if (typeof satellite === "undefined") return;
   const now = new Date();
   const gmst = satellite.gstime(now);
@@ -343,11 +371,12 @@ function satelliteTick() {
       /* a bad TLE must not stop the layer */
     }
   }
-  applyData("satellites", items);
+  applyData(satelliteAction, items);
 }
 
-function startSatellites(tles) {
+function startSatellites(tles, action = "satellites") {
   stopSatellites({ clear: false });
+  satelliteAction = SATELLITE_ACTIONS.includes(action) ? action : "satellites";
   satelliteTles = Array.isArray(tles) ? tles : [];
   satelliteTick();
   satelliteTimer = window.setInterval(satelliteTick, SATELLITE_REFRESH_MS);
@@ -357,7 +386,7 @@ function stopSatellites({ clear = true } = {}) {
   if (satelliteTimer) window.clearInterval(satelliteTimer);
   satelliteTimer = null;
   satelliteTles = [];
-  if (clear) applyData("satellites", []);
+  if (clear) applyData(satelliteAction, []);
 }
 
 /* Selecting a layer */
@@ -383,8 +412,10 @@ function setLayer(action, { run = true } = {}) {
   /* Leaving a layer takes its points with it: the satellites stop ticking and
      their last positions are removed instead of hanging over the new view. */
   if (previous !== action) {
-    if (previous === "satellites") stopSatellites();
+    if (SATELLITE_ACTIONS.includes(previous)) stopSatellites();
+    else if (previous === "radar") hideRadar();
     else applyData(previous, []);
+    stopRefresh();
   }
   applyVisibility();
   markRail();
@@ -399,7 +430,10 @@ async function loadLayer(action) {
   setStatus(`Cerco ${layer.label.toLowerCase()}…`);
   const params = new URLSearchParams({ action });
   const city = els.city.value.trim();
-  if (city) {
+  if (here) {
+    params.set("lat", here.lat.toFixed(4));
+    params.set("lon", here.lon.toFixed(4));
+  } else if (city) {
     params.set("city", city);
   } else if (map) {
     const center = map.getCenter();
@@ -413,11 +447,24 @@ async function loadLayer(action) {
     if (token !== loadToken) return;
     if (!response.ok) throw new Error(data.error || "Dati non disponibili.");
     const items = Array.isArray(data.items) ? data.items : [];
-    if (action === "satellites") startSatellites(items);
+    if (action === "radar") {
+      showRadar(data);
+      closePanel();
+      setStatus(
+        data.time
+          ? `Radar meteo: ultimo frame delle ${new Date(data.time * 1000).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })}.`
+          : "Radar meteo aggiornato.",
+      );
+      setLayerCount(action, "");
+      return;
+    }
+    if (SATELLITE_ACTIONS.includes(action)) startSatellites(items, action);
     else applyData(action, items);
     focusOn(data, items, action);
     renderPanel(action, data);
     setStatus(summary(data, layer));
+    setLayerCount(action, items.length);
+    scheduleRefresh(action);
   } catch (error) {
     if (token !== loadToken) return;
     const message = error.message || "Dati non disponibili.";
@@ -437,7 +484,7 @@ function focusOn(data, items, action) {
   const points = items.filter(
     (item) => Number.isFinite(item.lat) && Number.isFinite(item.lon),
   );
-  if (action === "radio" || action === "satellites") {
+  if (action === "radio" || SATELLITE_ACTIONS.includes(action)) {
     if (Number.isFinite(center.lat) && Number.isFinite(center.lon)) {
       map.flyTo({
         center: [center.lon, center.lat],
@@ -471,6 +518,87 @@ function focusOn(data, items, action) {
     maxZoom: 12,
     duration: 800,
   });
+}
+
+/* Radar, conteggi, posizione e aggiornamento automatico */
+
+function showRadar(data) {
+  if (!map || !layersReady || !data || typeof data.tiles !== "string") return;
+  const id = "globe-radar";
+  if (map.getSource(id)) {
+    map.getSource(id).setTiles([data.tiles]);
+  } else {
+    map.addSource(id, {
+      type: "raster",
+      tiles: [data.tiles],
+      tileSize: 256,
+      attribution: "Radar © RainViewer",
+    });
+    map.addLayer({
+      id,
+      type: "raster",
+      source: id,
+      paint: { "raster-opacity": 0.72 },
+    });
+  }
+  map.setLayoutProperty(id, "visibility", "visible");
+}
+
+function hideRadar() {
+  if (map && map.getLayer("globe-radar")) {
+    map.setLayoutProperty("globe-radar", "visibility", "none");
+  }
+}
+
+function setLayerCount(action, count) {
+  const node = els.layerList.querySelector(
+    `[data-action="${action}"] .globe-layer-count`,
+  );
+  if (!node) return;
+  const text = count === "" || count === null || count === undefined
+    ? ""
+    : String(count);
+  node.textContent = text;
+  node.hidden = !text;
+}
+
+function stopRefresh() {
+  if (refreshTimer) window.clearTimeout(refreshTimer);
+  refreshTimer = null;
+}
+
+function scheduleRefresh(action) {
+  stopRefresh();
+  if (!REFRESH_ACTIONS.includes(action)) return;
+  refreshTimer = window.setTimeout(() => {
+    if (activeAction === action && !document.hidden) loadLayer(action);
+  }, REFRESH_MS);
+}
+
+function locateMe() {
+  if (!navigator.geolocation) {
+    setStatus("Questo browser non fornisce la posizione.");
+    return;
+  }
+  setStatus("Cerco la tua posizione…");
+  els.here.disabled = true;
+  navigator.geolocation.getCurrentPosition(
+    (position) => {
+      here = {
+        lat: position.coords.latitude,
+        lon: position.coords.longitude,
+      };
+      els.city.value = "";
+      els.here.disabled = false;
+      setStatus("Posizione trovata.");
+      loadLayer(activeAction);
+    },
+    () => {
+      els.here.disabled = false;
+      setStatus("Posizione non disponibile: scrivi la città.");
+    },
+    { timeout: 10000, maximumAge: 60000 },
+  );
 }
 
 /* Results panel */
@@ -695,7 +823,9 @@ function buildRail() {
     const dot = element("span", "globe-layer-dot");
     dot.style.background = `var(${layer.color})`;
     button.append(dot, element("span", "globe-layer-label", layer.label));
-    button.append(element("span", "globe-layer-source", layer.source));
+    const count = element("span", "globe-layer-count");
+    count.hidden = true;
+    button.append(count, element("span", "globe-layer-source", layer.source));
     button.addEventListener("click", () => setLayer(layer.action));
     els.layerList.append(button);
   }
@@ -762,16 +892,16 @@ async function checkSources() {
 /* Settings: God's Eye View address, shared audio, theme. */
 
 function applyTheme(value) {
-  const theme = value === "light" ? "light" : "dark";
-  document.documentElement.dataset.theme = theme;
-  const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = theme === "light" ? "#f4f8fa" : "#191817";
-  els.themeSelect.value = theme;
-  try {
-    localStorage.setItem("nokk-theme", theme);
-  } catch {
-    /* private mode */
+  if (window.nokkTheme) {
+    window.nokkTheme.apply(value);
+  } else {
+    const theme = value === "light" ? "light" : "dark";
+    document.documentElement.dataset.theme = theme;
   }
+  const meta = document.querySelector('meta[name="theme-color"]');
+  const isLight = document.documentElement.dataset.theme === "light";
+  if (meta && !window.nokkTheme) meta.content = isLight ? "#f4f8fa" : "#191817";
+  els.themeSelect.value = window.nokkTheme ? window.nokkTheme.current().id : value;
   applyLayerColors();
 }
 
@@ -933,9 +1063,9 @@ function init() {
   if (LAYERS.some((layer) => layer.action === prefs.action)) {
     activeAction = prefs.action;
   }
-  els.themeSelect.value = document.documentElement.dataset.theme === "light"
-    ? "light"
-    : "dark";
+  els.themeSelect.value = window.nokkTheme
+    ? window.nokkTheme.current().id
+    : (document.documentElement.dataset.theme === "light" ? "light" : "dark");
   buildRail();
   markRail();
   createMap();
@@ -944,13 +1074,16 @@ function init() {
   loadLayer(activeAction);
 }
 
+els.here.addEventListener("click", locateMe);
 els.show.addEventListener("click", () => {
+  here = null;
   savePrefs();
   loadLayer(activeAction);
 });
 els.city.addEventListener("keydown", (event) => {
   if (event.key !== "Enter") return;
   event.preventDefault();
+  here = null;
   savePrefs();
   loadLayer(activeAction);
 });

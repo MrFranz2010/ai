@@ -5,7 +5,22 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#191817">
   <title>NOKK · Assistente AI</title>
+  <script>
+    (function () {
+      var skins = {
+        dark: ["dark", ""], light: ["light", ""],
+        nuclear: ["dark", "nuclear"], midnight: ["dark", "midnight"],
+        sand: ["light", "sand"]
+      };
+      var stored = "dark";
+      try { stored = localStorage.getItem("nokk-theme") || "dark"; } catch (error) {}
+      var picked = skins[stored] || skins.dark;
+      document.documentElement.dataset.theme = picked[0];
+      if (picked[1]) document.documentElement.dataset.skin = picked[1];
+    })();
+  </script>
   <link rel="stylesheet" href="/style.css">
+  <script src="/theme.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -262,6 +277,9 @@
                 <button class="settings-tab" id="settings-tab-usage" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-usage" data-settings-tab="usage" tabindex="-1">
                   <span class="section-index">09</span><span>Consumi<small>Token e costo stimati</small></span>
                 </button>
+                <button class="settings-tab" id="settings-tab-appearance" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-appearance" data-settings-tab="appearance" tabindex="-1">
+                  <span class="section-index">10</span><span>Aspetto<small>Temi di chat, hub e globo</small></span>
+                </button>
               </div>
               <div class="settings-panels">
                 <section class="settings-panel" id="settings-panel-connection" role="tabpanel" aria-labelledby="settings-tab-connection" data-settings-panel="connection">
@@ -435,6 +453,22 @@
                     <div class="telegram-actions">
                       <button class="telegram-action" id="usage-reset" type="button">Azzera i consumi</button>
                     </div>
+                  </div>
+                </section>
+                <section class="settings-panel" id="settings-panel-appearance" role="tabpanel" aria-labelledby="settings-tab-appearance" data-settings-panel="appearance" hidden>
+                  <div class="appearance-settings">
+                    <p class="voice-settings-title">Tema</p>
+                    <label for="theme-select">Tema dell'interfaccia</label>
+                    <select id="theme-select" name="theme">
+                      <option value="dark">Notturno</option>
+                      <option value="light">Chiaro</option>
+                      <option value="nuclear">Nucleare</option>
+                      <option value="midnight">Mezzanotte</option>
+                      <option value="sand">Sabbia</option>
+                    </select>
+                    <p class="field-help">Vale per la chat, il hub e l'occhio di dio. Notturno e Chiaro sono i temi di sempre; Nucleare riprende i colori dell'omonimo player musicale.</p>
+                    <div class="theme-swatches" id="theme-swatches" role="group" aria-label="Anteprima temi"></div>
+                    <p class="field-help">La scelta resta su questo dispositivo.</p>
                   </div>
                 </section>
                 <section class="settings-panel" id="settings-panel-google-calendar" role="tabpanel" aria-labelledby="settings-tab-google-calendar" data-settings-panel="google-calendar" hidden>

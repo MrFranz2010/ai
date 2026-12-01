@@ -7,10 +7,17 @@
   <title>NOKK · Occhio di dio</title>
   <script>
     try {
-      document.documentElement.dataset.theme =
-        localStorage.getItem("nokk-theme") === "light" ? "light" : "dark";
+      var skins = {
+        dark: ["dark", ""], light: ["light", ""],
+        nuclear: ["dark", "nuclear"], midnight: ["dark", "midnight"],
+        sand: ["light", "sand"]
+      };
+      var stored = localStorage.getItem("nokk-theme") || "dark";
+      var picked = skins[stored] || skins.dark;
+      document.documentElement.dataset.theme = picked[0];
+      if (picked[1]) document.documentElement.dataset.skin = picked[1];
       document.querySelector('meta[name="theme-color"]').content =
-        document.documentElement.dataset.theme === "light" ? "#f4f8fa" : "#191817";
+        picked[0] === "light" ? "#f4f8fa" : "#191817";
     } catch (error) {
       document.documentElement.dataset.theme = "dark";
     }
@@ -20,6 +27,7 @@
   <link rel="stylesheet" href="/globe.css">
   <script src="/maplibre-gl.js" defer></script>
   <script src="/satellite.js" defer></script>
+  <script src="/theme.js" defer></script>
   <script src="/globe.js" defer></script>
 </head>
 <body class="globe-page">
@@ -55,6 +63,7 @@
           </select>
         </label>
         <button class="globe-primary" id="globe-show" type="button">Mostra</button>
+        <button class="globe-secondary" id="globe-here" type="button">Vicino a me</button>
       </div>
 
       <h2 class="globe-rail-title">Livelli</h2>
@@ -132,8 +141,11 @@
           <h3>Aspetto</h3>
           <label class="globe-field">Tema
             <select id="theme-select">
-              <option value="dark">Scuro</option>
+              <option value="dark">Notturno</option>
               <option value="light">Chiaro</option>
+              <option value="nuclear">Nucleare</option>
+              <option value="midnight">Mezzanotte</option>
+              <option value="sand">Sabbia</option>
             </select>
           </label>
         </section>

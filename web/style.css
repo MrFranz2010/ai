@@ -2692,3 +2692,159 @@ a.message-attachment:hover { border-color: var(--text); }
   :root[data-theme] .launcher-card,
   :root[data-theme] .app-window { border-radius: 6px; }
 }
+
+/* Temi aggiuntivi. `data-theme` resta la modalità (chiaro/scuro), `data-skin`
+   cambia la tavolozza: i due temi di base non hanno skin e restano identici. */
+
+:root[data-skin="nuclear"] {
+  color-scheme: dark;
+  --page: #120f14;
+  --sidebar: #171219;
+  --panel: #1e1721;
+  --panel-hover: #281d2c;
+  --border: #3a2a3f;
+  --muted: #b9a2b8;
+  --text: #f7ebf4;
+  --accent: #f2639f;
+  --accent-hover: #ff86b6;
+  --accent-contrast: #1a0e15;
+}
+
+:root[data-skin="midnight"] {
+  color-scheme: dark;
+  --page: #080d1a;
+  --sidebar: #0b1324;
+  --panel: #101a30;
+  --panel-hover: #16233f;
+  --border: #22304d;
+  --muted: #93a3c4;
+  --text: #e6ecf9;
+  --accent: #7aa2ff;
+  --accent-hover: #9dbaff;
+  --accent-contrast: #0a1020;
+}
+
+:root[data-skin="sand"] {
+  color-scheme: light;
+  --page: #f6f0e6;
+  --sidebar: #f1e8d9;
+  --panel: #fffaf2;
+  --panel-hover: #efe3d2;
+  --border: #e0d0ba;
+  --muted: #7b6a58;
+  --text: #241d16;
+  --accent: #b4632f;
+  --accent-hover: #964f22;
+  --accent-contrast: #fff8ef;
+}
+
+:root[data-skin="nuclear"] body {
+  background:
+    radial-gradient(ellipse at 70% 0%, rgba(242, 99, 159, .16), transparent 44%),
+    radial-gradient(ellipse at 20% 100%, rgba(129, 70, 160, .14), transparent 42%),
+    var(--page);
+}
+:root[data-skin="midnight"] body {
+  background:
+    radial-gradient(ellipse at 72% 0%, rgba(122, 162, 255, .16), transparent 44%),
+    radial-gradient(ellipse at 25% 100%, rgba(70, 120, 200, .12), transparent 40%),
+    var(--page);
+}
+:root[data-skin="sand"] body {
+  background:
+    radial-gradient(ellipse at 70% 0%, rgba(180, 99, 47, .10), transparent 44%),
+    var(--page);
+}
+
+:root[data-skin] .sidebar { background: var(--sidebar); border-right-color: var(--border); }
+:root[data-skin] .brand,
+:root[data-skin] .topbar h1,
+:root[data-skin] .welcome h2,
+:root[data-skin] .settings-heading h2 { color: var(--text); }
+:root[data-skin] .topbar { border-bottom-color: var(--border); }
+:root[data-skin] .eyebrow,
+:root[data-skin] .settings-button span:first-child,
+:root[data-skin] .theme-button span:first-child { color: var(--accent); }
+:root[data-skin] .brand-icon,
+:root[data-skin] .welcome-mark {
+  color: var(--accent);
+  background: linear-gradient(145deg, var(--panel-hover), var(--page));
+  border: 1px solid var(--border);
+  box-shadow: none;
+  animation: none;
+}
+:root[data-skin] .settings-button,
+:root[data-skin] .theme-button,
+:root[data-skin] .launcher-trigger,
+:root[data-skin] .new-chat {
+  background: var(--panel);
+  border-color: var(--border);
+  color: var(--text);
+}
+:root[data-skin] .message-role,
+:root[data-skin] .message.user .message-role {
+  background: var(--panel-hover);
+  color: var(--text);
+}
+:root[data-skin] .settings-card,
+:root[data-skin] .launcher-card,
+:root[data-skin] .app-window { background: var(--panel); border-color: var(--border); }
+:root[data-skin] .settings-card textarea,
+:root[data-skin] .settings-card input,
+:root[data-skin] .settings-card select { background: var(--page); border-color: var(--border); }
+:root[data-skin] .app-window-titlebar { background: var(--panel-hover); }
+:root[data-skin] .launcher-overlay { background: rgba(3, 2, 6, .72); }
+:root[data-skin] .planner-submit,
+:root[data-skin] .user-memory-actions .user-memory-save,
+:root[data-skin] .welcome-setup,
+:root[data-skin] .save-button,
+:root[data-skin] .approve-command {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-contrast);
+}
+:root[data-skin] .system-pulse,
+:root[data-skin] .status-dot.connected { background: var(--accent); }
+:root[data-skin] .composer { background: var(--panel); border-color: var(--border); }
+
+/* Nucleare e Mezzanotte sono interfacce moderne: niente serif. */
+:root[data-skin="nuclear"] .brand,
+:root[data-skin="nuclear"] .topbar h1,
+:root[data-skin="nuclear"] .welcome h2,
+:root[data-skin="nuclear"] .settings-heading h2,
+:root[data-skin="nuclear"] .workflow-heading h2,
+:root[data-skin="midnight"] .brand,
+:root[data-skin="midnight"] .topbar h1,
+:root[data-skin="midnight"] .welcome h2,
+:root[data-skin="midnight"] .settings-heading h2,
+:root[data-skin="midnight"] .workflow-heading h2 {
+  font-family: "Segoe UI", system-ui, sans-serif;
+  letter-spacing: 0;
+}
+
+/* Anteprima dei temi nelle impostazioni */
+.theme-swatches { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 4px; }
+.theme-swatch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+.theme-swatch:hover { border-color: var(--accent); }
+.theme-swatch[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+.theme-swatch-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+}
