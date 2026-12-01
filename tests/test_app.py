@@ -703,10 +703,22 @@ class AppRouteTests(unittest.TestCase):
         script = (app.APP_DIR / "web" / "globe.js").read_text(encoding="utf-8")
         self.assertIn("showCameraStream", script)
         self.assertIn("globe-camera-image", script)
-        # The stream travels with the marker, or clicking it loses the camera.
-        self.assertIn('stream: item.stream || ""', script)
+        # The marker carries its own item, so a tap finds the stream.
+        self.assertIn("projectedPins", script)
         page = (app.APP_DIR / "web" / "globe.css").read_text(encoding="utf-8")
         self.assertIn(".globe-camera-image", page)
+
+    def test_the_globe_draws_its_pins_on_a_canvas_not_in_the_style(self):
+        page = (app.APP_DIR / "web" / "globe.html").read_text(encoding="utf-8")
+        self.assertIn('id="globe-pins"', page)
+        script = (app.APP_DIR / "web" / "globe.js").read_text(encoding="utf-8")
+        # A style layer only exists once the style has loaded: on iPad Safari
+        # that raced the load event and the globe stayed empty.
+        self.assertNotIn("buildGlobeLayers", script)
+        self.assertNotIn("queryRenderedFeatures", script)
+        self.assertIn("function drawPins", script)
+        self.assertIn("map.project([", script)
+        self.assertIn('map.on("render", schedulePins)', script)
 
     def test_the_camera_race_stops_at_its_deadline(self):
         def stalled(url, data=None, timeout=None):

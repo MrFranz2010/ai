@@ -63,7 +63,6 @@ const SATELLITE_ACTIONS = ["satellites", "starlink"];
    what they show, so their fields are hidden instead of lying to the user. */
 const WORLD_ACTIONS = ["satellites", "starlink", "earthquakes", "events", "radar"];
 const DATED_ACTIONS = ["events", "earthquakes"];
-const CLUSTER_ACTIONS = ["events", "earthquakes"];
 const REFRESH_ACTIONS = ["flights", "military", "events", "radar"];
 const REFRESH_MS = 60 * 1000;
 const RADAR_REFRESH_MS = 5 * 60 * 1000;
@@ -133,7 +132,6 @@ let lastView = null;
 let lastInsetKey = "";
 let resizeTimer = null;
 let stream = { url: "", name: "" };
-const pendingData = new Map();
 
 /* Settings kept on this device: the chosen layer, the city and the radius. */
 
@@ -181,46 +179,8 @@ function cssVar(name, fallback) {
   return value || fallback;
 }
 
-function sourceId(action) {
-  return `globe-${action}`;
-}
-
 function layerFor(action) {
   return LAYERS.find((layer) => layer.action === action) || null;
-}
-
-/* GeoJSON from the server's flat items. */
-
-function emptyCollection() {
-  return { type: "FeatureCollection", features: [] };
-}
-
-function collection(items) {
-  return {
-    type: "FeatureCollection",
-    features: (items || [])
-      .filter((item) => Number.isFinite(item.lat) && Number.isFinite(item.lon))
-      .map((item) => ({
-        type: "Feature",
-        geometry: { type: "Point", coordinates: [item.lon, item.lat] },
-        properties: {
-          title: item.title || "",
-          meta: item.meta || "",
-          kind: item.kind || "",
-          stream: item.stream || "",
-        },
-      })),
-  };
-}
-
-function circleRadius(radius) {
-  return [
-    "interpolate", ["linear"], ["zoom"],
-    1, Math.max(4, radius * 0.9),
-    6, Math.max(5, radius * 1.4),
-    12, radius * 2.2,
-    16, radius * 2.8,
-  ];
 }
 
 /* Map: Esri imagery on a real globe, points on top. */
@@ -254,12 +214,31 @@ function createMap() {
   });
   map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
   map.addControl(new maplibregl.ScaleControl({ maxWidth: 110, unit: "metric" }), "bottom-right");
-  /* The style is not ready inside the constructor: sources and layers only go
-     in on load, or addLayer throws and the globe stays empty. */
+  /* The points never wait for the style: they live on the canvas above. Only
+     the radar tiles need a real style layer, and on iPad Safari the load event
+     can arrive before the style is ready, so it is watched instead. */
   map.on("load", () => {
     map.resize();
-    buildGlobeLayers();
+    schedulePins();
   });
+  const markStyleReady = () => {
+    if (layersReady || !map) return;
+    try {
+      if (!map.isStyleLoaded()) return;
+    } catch {
+      return;
+    }
+    layersReady = true;
+    map.resize();
+    if (activeAction === "radar" && lastView && lastView.data) {
+      showRadar(lastView.data);
+    }
+  };
+  const styleWatcher = window.setInterval(() => {
+    markStyleReady();
+    if (layersReady) window.clearInterval(styleWatcher);
+  }, 300);
+  map.on("render", schedulePins);
   /* The panel and the rail resize the stage: the canvas has to follow, or the
      points stay off the visible part of the map. */
   if (typeof ResizeObserver !== "undefined" && els.map.parentElement) {
@@ -280,139 +259,128 @@ function createMap() {
   return map;
 }
 
-function buildGlobeLayers() {
-  if (!map || layersReady) return;
-  if (!map.isStyleLoaded()) return;
-  layersReady = true;
-  for (const layer of LAYERS) {
-    if (layer.raster) continue;
-    const id = sourceId(layer.action);
-    if (map.getSource(id)) continue;
-    const clustered = CLUSTER_ACTIONS.includes(layer.action);
-    map.addSource(id, clustered
-      ? {
-        type: "geojson", data: emptyCollection(),
-        cluster: true, clusterRadius: 46, clusterMaxZoom: 5,
-      }
-      : { type: "geojson", data: emptyCollection() });
-    const visibility = layer.action === activeAction ? "visible" : "none";
-    if (clustered) {
-      map.addLayer({
-        id: `${id}-clusters`,
-        type: "circle",
-        source: id,
-        filter: ["has", "point_count"],
-        layout: { visibility },
-        paint: {
-          "circle-radius": [
-            "step", ["get", "point_count"],
-            13, 5, 17, 15, 21, 40, 26,
-          ],
-          "circle-color": cssVar(layer.color, "#9b8cff"),
-          "circle-opacity": 0.9,
-          "circle-stroke-width": 2.4,
-          "circle-stroke-color": "rgba(6, 8, 12, .92)",
-        },
-      });
-    }
-    map.addLayer({
-      id,
-      type: "circle",
-      source: id,
-      ...(clustered ? { filter: ["!", ["has", "point_count"]] } : {}),
-      layout: { visibility },
-      paint: {
-        "circle-radius": circleRadius(layer.radius),
-        "circle-color": cssVar(layer.color, "#9b8cff"),
-        "circle-opacity": 1,
-        "circle-stroke-width": 1.6,
-        "circle-stroke-color": "rgba(6, 8, 12, .9)",
-      },
-    });
-  }
-  map.addSource("globe-satellite-focus", { type: "geojson", data: emptyCollection() });
-  map.addLayer({
-    id: "globe-satellite-focus",
-    type: "circle",
-    source: "globe-satellite-focus",
-    paint: {
-      "circle-radius": 15,
-      "circle-color": "rgba(0, 0, 0, 0)",
-      "circle-stroke-width": 2,
-      "circle-stroke-color": cssVar("--accent", "#f2639f"),
-    },
+/* The points are drawn on a 2D canvas over the map, not as MapLibre layers.
+   A style layer only exists once the style has loaded, and on iPad Safari the
+   load event can arrive before that: the layers were never built, so the globe
+   stayed empty while the panel listed every point. A canvas has no such
+   dependency: it follows the map and draws whatever the last answer was. */
+
+const pinCanvas = document.getElementById("globe-pins");
+const pinItems = new Map();
+let pinFrame = 0;
+let projectedPins = [];
+
+function schedulePins() {
+  if (pinFrame) return;
+  pinFrame = window.requestAnimationFrame(() => {
+    pinFrame = 0;
+    drawPins();
   });
-  applyVisibility();
-  for (const [action, items] of pendingData) applyData(action, items, { queue: false });
-  pendingData.clear();
 }
 
-function applyData(action, items, { queue = true } = {}) {
-  const source = layersReady && map ? map.getSource(sourceId(action)) : null;
-  if (!source) {
-    if (queue) pendingData.set(action, items || []);
-    return;
+function angularDistance(lat1, lon1, lat2, lon2) {
+  const radians = Math.PI / 180;
+  const dLat = (lat2 - lat1) * radians;
+  const dLon = (lon2 - lon1) * radians;
+  const a = Math.sin(dLat / 2) ** 2
+    + Math.cos(lat1 * radians) * Math.cos(lat2 * radians) * Math.sin(dLon / 2) ** 2;
+  return 2 * Math.asin(Math.min(1, Math.sqrt(a))) / radians;
+}
+
+function pinRadius(radius) {
+  const zoom = map ? map.getZoom() : 3;
+  return Math.max(3.2, radius * Math.min(2, Math.max(1, zoom / 5)));
+}
+
+function drawPins() {
+  if (!pinCanvas || !map) return;
+  const stage = els.map.parentElement || els.map;
+  const box = stage.getBoundingClientRect();
+  const width = Math.round(box.width);
+  const height = Math.round(box.height);
+  if (!width || !height) return;
+  const ratio = Math.min(2, window.devicePixelRatio || 1);
+  const pixelsWide = Math.round(width * ratio);
+  const pixelsHigh = Math.round(height * ratio);
+  if (pinCanvas.width !== pixelsWide || pinCanvas.height !== pixelsHigh) {
+    pinCanvas.width = pixelsWide;
+    pinCanvas.height = pixelsHigh;
   }
-  source.setData(collection(items || []));
+  const context = pinCanvas.getContext("2d");
+  if (!context) return;
+  context.setTransform(ratio, 0, 0, ratio, 0, 0);
+  context.clearRect(0, 0, width, height);
+  projectedPins = [];
+  const layer = layerFor(activeAction);
+  const items = pinItems.get(activeAction) || [];
+  if (!layer || !items.length) return;
+  const color = cssVar(layer.color, "#9b8cff");
+  const centre = map.getCenter();
+  /* On the sphere the far half projects behind the near one: hide it. */
+  const onGlobe = map.getZoom() < 3.4;
+  for (const item of items) {
+    if (!Number.isFinite(item.lat) || !Number.isFinite(item.lon)) continue;
+    if (onGlobe && angularDistance(centre.lat, centre.lng, item.lat, item.lon) > 82) {
+      continue;
+    }
+    let point;
+    try {
+      point = map.project([item.lon, item.lat]);
+    } catch {
+      continue;
+    }
+    if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) continue;
+    if (point.x < -30 || point.y < -30 || point.x > width + 30 || point.y > height + 30) {
+      continue;
+    }
+    const radius = pinRadius(layer.radius || 4);
+    projectedPins.push({ x: point.x, y: point.y, item });
+    context.beginPath();
+    context.arc(point.x, point.y, radius, 0, Math.PI * 2);
+    context.fillStyle = color;
+    context.fill();
+    context.lineWidth = 1.6;
+    context.strokeStyle = "rgba(6, 8, 12, .9)";
+    context.stroke();
+    if (focusedSatellite && item.title === focusedSatellite) {
+      context.beginPath();
+      context.arc(point.x, point.y, radius + 7, 0, Math.PI * 2);
+      context.lineWidth = 2;
+      context.strokeStyle = cssVar("--accent", "#f2639f");
+      context.stroke();
+    }
+  }
+}
+
+function applyData(action, items) {
+  pinItems.set(action, Array.isArray(items) ? items : []);
+  schedulePins();
 }
 
 function applyVisibility() {
-  if (!map || !layersReady) return;
-  for (const layer of LAYERS) {
-    if (layer.raster) continue;
-    const visibility = layer.action === activeAction ? "visible" : "none";
-    map.setLayoutProperty(sourceId(layer.action), "visibility", visibility);
-    const clusterLayer = `${sourceId(layer.action)}-clusters`;
-    if (map.getLayer(clusterLayer)) {
-      map.setLayoutProperty(clusterLayer, "visibility", visibility);
-    }
-  }
+  schedulePins();
   if (activeAction !== "radar") hideRadar();
 }
 
+/* Kept for the theme switch: the pins read the colours on every draw. */
 function applyLayerColors() {
-  if (!map || !layersReady) return;
-  for (const layer of LAYERS) {
-    if (layer.raster) continue;
-    const id = sourceId(layer.action);
-    const color = cssVar(layer.color, "#9b8cff");
-    if (map.getLayer(id)) map.setPaintProperty(id, "circle-color", color);
-    if (map.getLayer(`${id}-clusters`)) {
-      map.setPaintProperty(`${id}-clusters`, "circle-color", color);
-      map.setPaintProperty(`${id}-clusters`, "circle-stroke-color", color);
-    }
-  }
-  if (map.getLayer("globe-satellite-focus")) {
-    map.setPaintProperty(
-      "globe-satellite-focus",
-      "circle-stroke-color",
-      cssVar("--accent", "#f2639f"),
-    );
-  }
+  schedulePins();
 }
 
+/* A tap finds the pin under the finger on the canvas, not a style feature. */
 function handleMapClick(event) {
-  if (!map || !layersReady) return;
-  const layers = [sourceId(activeAction)];
-  if (CLUSTER_ACTIONS.includes(activeAction)) {
-    layers.push(`${sourceId(activeAction)}-clusters`);
+  if (!map) return;
+  let nearest = null;
+  let nearestDistance = 20;
+  for (const pin of projectedPins) {
+    const distance = Math.hypot(pin.x - event.point.x, pin.y - event.point.y);
+    if (distance <= nearestDistance) {
+      nearest = pin;
+      nearestDistance = distance;
+    }
   }
-  const features = map.queryRenderedFeatures(event.point, { layers });
-  if (!features.length) return;
-  const cluster = features[0].properties || {};
-  if (cluster.cluster && Number.isFinite(cluster.cluster_id)) {
-    const source = map.getSource(sourceId(activeAction));
-    source.getClusterExpansionZoom(cluster.cluster_id, (error, zoom) => {
-      if (error) return;
-      map.easeTo({
-        center: features[0].geometry.coordinates,
-        zoom: Math.max(zoom || map.getZoom() + 1, map.getZoom() + 1),
-        duration: 600,
-      });
-    });
-    return;
-  }
-  const { title, meta, stream } = features[0].properties || {};
+  if (!nearest) return;
+  const { title, meta, lat, lon, stream } = nearest.item;
   if (!title) return;
   if (SATELLITE_ACTIONS.includes(activeAction)) {
     focusSatellite(title);
@@ -425,7 +393,7 @@ function handleMapClick(event) {
   const body = `<strong>${escapeHtml(title)}</strong>`
     + (meta ? `<br>${escapeHtml(meta)}` : "");
   new maplibregl.Popup({ closeButton: true, offset: 10, maxWidth: "260px" })
-    .setLngLat(event.lngLat)
+    .setLngLat([lon, lat])
     .setHTML(body)
     .addTo(map);
 }
@@ -440,7 +408,7 @@ function focusPoint(lat, lon, zoom = 12) {
 let satelliteAction = "satellites";
 
 function satelliteTick() {
-  if (!map || !layersReady || !SATELLITE_ACTIONS.includes(activeAction)) return;
+  if (!map || !SATELLITE_ACTIONS.includes(activeAction)) return;
   if (typeof satellite === "undefined") return;
   const now = new Date();
   const gmst = satellite.gstime(now);
@@ -514,10 +482,9 @@ function summaryText(action, summary) {
     : summary;
 }
 
-function setFocusPoint(item) {
-  const source = layersReady && map ? map.getSource("globe-satellite-focus") : null;
-  if (!source) return;
-  source.setData(item ? collection([item]) : emptyCollection());
+/* The ring around the followed satellite is drawn with the other pins. */
+function setFocusPoint() {
+  schedulePins();
 }
 
 function followFocusedSatellite() {
@@ -1559,8 +1526,6 @@ function init() {
   buildRail();
   markRail();
   createMap();
-  /* Both paths behave the same: on a slow style load addLayer waits for it and
-     the first fetch lands in pendingData until the layers exist. */
   loadLayer(activeAction).then(prefetchCameras);
 }
 

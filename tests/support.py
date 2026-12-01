@@ -31,10 +31,10 @@ def assert_globe_features(case, base_url):
     script = fetch_text(base_url, "/globe.js")
     for marker in (
         "focusSatellite",
-        "globe-satellite-focus",
+        "projectedPins",
         "Tocca un nome per seguirlo",
         "setRadarFrame",
-        "CLUSTER_ACTIONS",
+        "drawPins",
         "Chiedi a NOKK di questo punto",
         "maxzoom: 7",
         "RADAR_REFRESH_MS",
