@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="it" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#191817">
+  <title>NOKK · Occhio di dio</title>
+  <script>
+    try {
+      document.documentElement.dataset.theme =
+        localStorage.getItem("nokk-theme") === "light" ? "light" : "dark";
+      document.querySelector('meta[name="theme-color"]').content =
+        document.documentElement.dataset.theme === "light" ? "#f4f8fa" : "#191817";
+    } catch (error) {
+      document.documentElement.dataset.theme = "dark";
+    }
+  </script>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/maplibre-gl.css">
+  <link rel="stylesheet" href="/globe.css">
+  <script src="/maplibre-gl.js" defer></script>
+  <script src="/satellite.js" defer></script>
+  <script src="/globe.js" defer></script>
+</head>
+<body class="globe-page">
+  <header class="globe-top">
+    <p class="globe-brand">
+      <span class="globe-dot" aria-hidden="true"></span>
+      NOKK <span class="globe-brand-sub">· Occhio di dio</span>
+    </p>
+    <p class="globe-readout" id="globe-readout" role="status">pronto</p>
+    <div class="globe-actions">
+      <a class="globe-icon-button" id="hub-link" href="/hub" aria-label="Torna al hub" title="Torna al hub">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7"/><path d="M6 10v10h12V10"/></svg>
+      </a>
+      <button class="globe-icon-button" id="settings-button" type="button" aria-label="Impostazioni occhio di dio" title="Impostazioni" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1.08 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="globe-body">
+    <aside class="globe-rail" aria-label="Livelli e fonti">
+      <div class="globe-rail-head">
+        <label class="globe-field">Città
+          <input id="globe-city" type="text" maxlength="80" placeholder="Milano" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="globe-field">Raggio
+          <select id="globe-radius">
+            <option value="50">50 km</option>
+            <option value="100">100 km</option>
+            <option value="180" selected>180 km</option>
+            <option value="300">300 km</option>
+            <option value="600">600 km</option>
+          </select>
+        </label>
+        <button class="globe-primary" id="globe-show" type="button">Mostra</button>
+      </div>
+
+      <h2 class="globe-rail-title">Livelli</h2>
+      <div class="globe-layer-list" id="layer-list" role="group" aria-label="Livelli del globo"></div>
+
+      <h2 class="globe-rail-title">Strumenti</h2>
+      <label class="globe-field" id="globe-query-field" hidden>Cosa cercare
+        <input id="globe-query" type="text" maxlength="120" placeholder="duomo di milano" autocomplete="off">
+      </label>
+      <div class="globe-layer-list" id="tool-list" role="group" aria-label="Strumenti"></div>
+
+      <div class="globe-rail-block">
+        <h2 class="globe-rail-title">Integrazioni</h2>
+        <p class="globe-note">Fonti pubbliche, senza chiavi: lo stato si controlla quando vuoi.</p>
+        <ul class="globe-sources" id="source-list"></ul>
+        <button class="globe-secondary" id="source-check" type="button">Verifica fonti</button>
+      </div>
+    </aside>
+
+    <section class="globe-stage">
+      <div class="globe-map" id="globe-map"></div>
+      <p class="globe-hint" id="globe-hint">
+        Trascina per girare il globo, scorri per avvicinarti, tocca un punto per i dettagli.
+      </p>
+      <aside class="globe-panel" id="globe-panel" hidden aria-live="polite">
+        <header class="globe-panel-head">
+          <h2 id="panel-title">Risultati</h2>
+          <button class="globe-icon-button" id="panel-close" type="button" aria-label="Chiudi risultati">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+          </button>
+        </header>
+        <div class="globe-panel-body" id="panel-body"></div>
+      </aside>
+      <p class="globe-credit">Immagini © Esri · adsb.lol · CelesTrak · USGS · OpenStreetMap · Radio Browser</p>
+    </section>
+  </div>
+
+  <audio id="player" preload="none"></audio>
+
+  <div class="globe-drawer-backdrop" id="globe-settings" hidden>
+    <section class="globe-drawer" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <header class="globe-drawer-head">
+        <h2 id="settings-title">Impostazioni</h2>
+        <button class="globe-icon-button" id="settings-close" type="button" aria-label="Chiudi impostazioni">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </header>
+
+      <div class="globe-drawer-body">
+        <section class="globe-drawer-section">
+          <h3>God's Eye View</h3>
+          <p class="globe-note">Dove gira l'app del globo. Da un altro PC o dal telefono metti l'IP di questa macchina (es. 192.168.1.50:4173), non localhost: quello vale solo sul computer stesso.</p>
+          <label class="globe-field">IP o indirizzo
+            <input id="godseye-url" type="text" maxlength="300" placeholder="http://localhost:4173" autocomplete="off" spellcheck="false">
+          </label>
+          <button class="globe-primary" id="godseye-save" type="button">Salva indirizzo</button>
+          <p class="globe-note" id="godseye-status" role="status"></p>
+          <a class="globe-link" id="godseye-open" href="#" target="_blank" rel="noopener">Apri in God's Eye View</a>
+        </section>
+
+        <section class="globe-drawer-section">
+          <h3>Audio</h3>
+          <p class="globe-note">Il flusso audio condiviso del hub: resta sul server NOKK e vale per tutti i dispositivi.</p>
+          <label class="globe-field">Indirizzo del flusso
+            <input id="stream-url" type="url" inputmode="url" placeholder="https://…" autocomplete="off">
+          </label>
+          <label class="globe-field">Nome del flusso
+            <input id="stream-name" type="text" maxlength="60" placeholder="Radio o Music Assistant" autocomplete="off">
+          </label>
+          <button class="globe-secondary" id="stream-play" type="button" aria-pressed="false">Riproduci flusso</button>
+          <p class="globe-note" id="stream-status" role="status"></p>
+        </section>
+
+        <section class="globe-drawer-section">
+          <h3>Aspetto</h3>
+          <label class="globe-field">Tema
+            <select id="theme-select">
+              <option value="dark">Scuro</option>
+              <option value="light">Chiaro</option>
+            </select>
+          </label>
+        </section>
+
+        <section class="globe-drawer-section">
+          <h3>Fonti</h3>
+          <p class="globe-note">Il globo legge direttamente le fonti pubbliche dal server NOKK. God's Eye View non è necessario: se lo avvii, qui puoi incorporarlo.</p>
+        </section>
+      </div>
+    </section>
+  </div>
+</body>
+</html>

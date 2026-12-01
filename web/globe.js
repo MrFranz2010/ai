@@ -1,0 +1,990 @@
+"use strict";
+
+/* Occhio di dio, pagina a sé: il globo è nativo (MapLibre + satellite.js
+   inclusi), i dati arrivano dalle fonti pubbliche lette dal server NOKK.
+   God's Eye View resta un'integrazione opzionale. */
+
+const STORAGE_KEY = "nokk-globe-v1";
+const IMAGERY_TILES =
+  "https://server.arcgisonline.com/ArcGIS/rest/services/"
+  + "World_Imagery/MapServer/tile/{z}/{y}/{x}";
+/* Esri serves its imagery down to z19 in most cities: the old z6 cap was what
+   made every zoom past the wide view pixelated. */
+const IMAGERY_MAX_ZOOM = 19;
+const SATELLITE_REFRESH_MS = 3000;
+const DEFAULT_VIEW = { center: [9.19, 45.46], zoom: 2.2 };
+
+const LAYERS = [
+  {
+    action: "flights", label: "Aerei", source: "adsb.lol",
+    color: "--accent", radius: 4,
+    empty: "Nessun aereo ricevuto adesso.",
+  },
+  {
+    action: "military", label: "Militari", source: "adsb.lol",
+    color: "--hub-danger", radius: 5,
+    empty: "Nessun traffico militare in zona.",
+  },
+  {
+    action: "satellites", label: "Satelliti", source: "CelesTrak",
+    color: "--text", radius: 3,
+    empty: "Nessun satellite dal catalogo.",
+  },
+  {
+    action: "cameras", label: "Telecamere", source: "OpenStreetMap",
+    color: "--muted", radius: 3,
+    empty: "Nessuna telecamera mappata qui.",
+  },
+  {
+    action: "earthquakes", label: "Terremoti", source: "USGS",
+    color: "--hub-danger", radius: 4,
+    empty: "Nessun terremoto nelle ultime 24 ore.",
+  },
+  {
+    action: "radio", label: "Radio", source: "Radio Browser",
+    color: "--accent", radius: 4,
+    empty: "Nessuna stazione trovata.",
+  },
+];
+
+const TOOLS = [
+  { action: "images", label: "Immagini", source: "Wikipedia" },
+  { action: "planes", label: "Aerei live", source: "OpenSky" },
+  { action: "webcams", label: "Webcam", source: "Windy" },
+  { action: "gev_embed", label: "God's Eye View", source: "MCP locale" },
+];
+
+const els = {
+  map: document.getElementById("globe-map"),
+  readout: document.getElementById("globe-readout"),
+  hint: document.getElementById("globe-hint"),
+  city: document.getElementById("globe-city"),
+  radius: document.getElementById("globe-radius"),
+  show: document.getElementById("globe-show"),
+  query: document.getElementById("globe-query"),
+  queryField: document.getElementById("globe-query-field"),
+  layerList: document.getElementById("layer-list"),
+  toolList: document.getElementById("tool-list"),
+  sourceList: document.getElementById("source-list"),
+  sourceCheck: document.getElementById("source-check"),
+  panel: document.getElementById("globe-panel"),
+  panelTitle: document.getElementById("panel-title"),
+  panelBody: document.getElementById("panel-body"),
+  panelClose: document.getElementById("panel-close"),
+  settings: document.getElementById("globe-settings"),
+  settingsButton: document.getElementById("settings-button"),
+  settingsClose: document.getElementById("settings-close"),
+  godseyeUrl: document.getElementById("godseye-url"),
+  godseyeSave: document.getElementById("godseye-save"),
+  godseyeStatus: document.getElementById("godseye-status"),
+  godseyeOpen: document.getElementById("godseye-open"),
+  streamUrl: document.getElementById("stream-url"),
+  streamName: document.getElementById("stream-name"),
+  streamPlay: document.getElementById("stream-play"),
+  streamStatus: document.getElementById("stream-status"),
+  themeSelect: document.getElementById("theme-select"),
+  audio: document.getElementById("player"),
+};
+
+let map = null;
+let layersReady = false;
+let activeAction = "flights";
+let loadToken = 0;
+let satelliteTles = [];
+let satelliteTimer = null;
+let stream = { url: "", name: "" };
+const pendingData = new Map();
+
+/* Settings kept on this device: the chosen layer, the city and the radius. */
+
+function loadPrefs() {
+  try {
+    const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
+    return stored && typeof stored === "object" ? stored : {};
+  } catch {
+    return {};
+  }
+}
+
+function savePrefs() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      action: activeAction,
+      city: els.city.value.trim(),
+      radius: els.radius.value,
+    }));
+  } catch {
+    /* private mode: the choice lasts for the session */
+  }
+}
+
+function element(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function setStatus(text) {
+  els.readout.textContent = text;
+}
+
+function escapeHtml(value) {
+  return String(value || "").replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  }[character]));
+}
+
+function cssVar(name, fallback) {
+  const value = getComputedStyle(document.documentElement)
+    .getPropertyValue(name).trim();
+  return value || fallback;
+}
+
+function sourceId(action) {
+  return `globe-${action}`;
+}
+
+function layerFor(action) {
+  return LAYERS.find((layer) => layer.action === action) || null;
+}
+
+/* GeoJSON from the server's flat items. */
+
+function emptyCollection() {
+  return { type: "FeatureCollection", features: [] };
+}
+
+function collection(items) {
+  return {
+    type: "FeatureCollection",
+    features: (items || [])
+      .filter((item) => Number.isFinite(item.lat) && Number.isFinite(item.lon))
+      .map((item) => ({
+        type: "Feature",
+        geometry: { type: "Point", coordinates: [item.lon, item.lat] },
+        properties: {
+          title: item.title || "",
+          meta: item.meta || "",
+          kind: item.kind || "",
+        },
+      })),
+  };
+}
+
+function circleRadius(radius) {
+  return [
+    "interpolate", ["linear"], ["zoom"],
+    1, Math.max(2, radius * 0.6),
+    6, radius,
+    12, radius * 1.7,
+    16, radius * 2.1,
+  ];
+}
+
+/* Map: Esri imagery on a real globe, points on top. */
+
+function createMap() {
+  if (map || typeof maplibregl === "undefined") return map;
+  map = new maplibregl.Map({
+    container: els.map,
+    style: {
+      version: 8,
+      projection: { type: "globe" },
+      sources: {
+        imagery: {
+          type: "raster",
+          tiles: [IMAGERY_TILES],
+          tileSize: 256,
+          minzoom: 0,
+          maxzoom: IMAGERY_MAX_ZOOM,
+          attribution: "Imagery © Esri",
+        },
+      },
+      layers: [{ id: "imagery", type: "raster", source: "imagery" }],
+    },
+    center: DEFAULT_VIEW.center,
+    zoom: DEFAULT_VIEW.zoom,
+    minZoom: 1,
+    maxZoom: IMAGERY_MAX_ZOOM,
+    maxPitch: 0,
+    dragRotate: false,
+    attributionControl: { compact: true },
+  });
+  map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
+  map.addControl(new maplibregl.ScaleControl({ maxWidth: 110, unit: "metric" }), "bottom-right");
+  /* The style is not ready inside the constructor: sources and layers only go
+     in on load, or addLayer throws and the globe stays empty. */
+  map.on("load", () => {
+    map.resize();
+    buildGlobeLayers();
+  });
+  /* The panel and the rail resize the stage: the canvas has to follow, or the
+     points stay off the visible part of the map. */
+  if (typeof ResizeObserver !== "undefined" && els.map.parentElement) {
+    new ResizeObserver(() => map.resize()).observe(els.map.parentElement);
+  }
+  map.on("click", handleMapClick);
+  map.on("idle", () => {
+    els.hint.hidden = true;
+  });
+  map.on("error", (event) => {
+    const message = String((event && event.error && event.error.message) || "");
+    if (!message || /abort/i.test(message)) return;
+    if (/tile|fetch|network/i.test(message)) {
+      setStatus("Immagini non raggiungibili: controllo la connessione.");
+    }
+  });
+  return map;
+}
+
+function buildGlobeLayers() {
+  if (!map || layersReady) return;
+  if (!map.isStyleLoaded()) return;
+  layersReady = true;
+  for (const layer of LAYERS) {
+    const id = sourceId(layer.action);
+    if (map.getSource(id)) continue;
+    map.addSource(id, { type: "geojson", data: emptyCollection() });
+    map.addLayer({
+      id,
+      type: "circle",
+      source: id,
+      layout: { visibility: layer.action === activeAction ? "visible" : "none" },
+      paint: {
+        "circle-radius": circleRadius(layer.radius),
+        "circle-color": cssVar(layer.color, "#9b8cff"),
+        "circle-opacity": 0.92,
+        "circle-stroke-width": 1,
+        "circle-stroke-color": "rgba(8, 10, 14, .8)",
+      },
+    });
+  }
+  applyVisibility();
+  for (const [action, items] of pendingData) applyData(action, items, { queue: false });
+  pendingData.clear();
+}
+
+function applyData(action, items, { queue = true } = {}) {
+  const source = layersReady && map ? map.getSource(sourceId(action)) : null;
+  if (!source) {
+    if (queue) pendingData.set(action, items || []);
+    return;
+  }
+  source.setData(collection(items || []));
+}
+
+function applyVisibility() {
+  if (!map || !layersReady) return;
+  for (const layer of LAYERS) {
+    map.setLayoutProperty(
+      sourceId(layer.action),
+      "visibility",
+      layer.action === activeAction ? "visible" : "none",
+    );
+  }
+}
+
+function applyLayerColors() {
+  if (!map || !layersReady) return;
+  for (const layer of LAYERS) {
+    if (!map.getLayer(sourceId(layer.action))) continue;
+    map.setPaintProperty(
+      sourceId(layer.action),
+      "circle-color",
+      cssVar(layer.color, "#9b8cff"),
+    );
+  }
+}
+
+function handleMapClick(event) {
+  if (!map || !layersReady) return;
+  const features = map.queryRenderedFeatures(event.point, {
+    layers: [sourceId(activeAction)],
+  });
+  if (!features.length) return;
+  const { title, meta } = features[0].properties || {};
+  if (!title) return;
+  const body = `<strong>${escapeHtml(title)}</strong>`
+    + (meta ? `<br>${escapeHtml(meta)}` : "");
+  new maplibregl.Popup({ closeButton: true, offset: 10, maxWidth: "260px" })
+    .setLngLat(event.lngLat)
+    .setHTML(body)
+    .addTo(map);
+}
+
+function focusPoint(lat, lon, zoom = 12) {
+  if (!map) return;
+  map.flyTo({ center: [lon, lat], zoom: Math.max(map.getZoom(), zoom), duration: 800 });
+}
+
+/* Satellites: SGP4 in the browser, on a timer that owns its layer. */
+
+function satelliteTick() {
+  if (!map || !layersReady || activeAction !== "satellites") return;
+  if (typeof satellite === "undefined") return;
+  const now = new Date();
+  const gmst = satellite.gstime(now);
+  const items = [];
+  for (const tle of satelliteTles) {
+    try {
+      const record = satellite.twoline2satrec(tle.line1, tle.line2);
+      const position = satellite.propagate(record, now).position;
+      if (!position) continue;
+      const point = satellite.eciToGeodetic(position, gmst);
+      items.push({
+        lat: satellite.degreesLat(point.latitude),
+        lon: satellite.degreesLong(point.longitude),
+        title: tle.title,
+        meta: "Satellite",
+        kind: "satellite",
+      });
+    } catch {
+      /* a bad TLE must not stop the layer */
+    }
+  }
+  applyData("satellites", items);
+}
+
+function startSatellites(tles) {
+  stopSatellites({ clear: false });
+  satelliteTles = Array.isArray(tles) ? tles : [];
+  satelliteTick();
+  satelliteTimer = window.setInterval(satelliteTick, SATELLITE_REFRESH_MS);
+}
+
+function stopSatellites({ clear = true } = {}) {
+  if (satelliteTimer) window.clearInterval(satelliteTimer);
+  satelliteTimer = null;
+  satelliteTles = [];
+  if (clear) applyData("satellites", []);
+}
+
+/* Selecting a layer */
+
+function markRail() {
+  for (const button of els.layerList.querySelectorAll("[data-action]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.action === activeAction));
+  }
+  for (const button of els.toolList.querySelectorAll("[data-action]")) {
+    button.removeAttribute("aria-pressed");
+  }
+  els.queryField.hidden = activeAction !== "images";
+}
+
+function setLayer(action, { run = true } = {}) {
+  if (!layerFor(action)) return;
+  const previous = activeAction;
+  if (previous === action && run) {
+    loadLayer(action);
+    return;
+  }
+  activeAction = action;
+  /* Leaving a layer takes its points with it: the satellites stop ticking and
+     their last positions are removed instead of hanging over the new view. */
+  if (previous !== action) {
+    if (previous === "satellites") stopSatellites();
+    else applyData(previous, []);
+  }
+  applyVisibility();
+  markRail();
+  savePrefs();
+  if (run) loadLayer(action);
+}
+
+async function loadLayer(action) {
+  const layer = layerFor(action);
+  if (!layer) return;
+  const token = ++loadToken;
+  setStatus(`Cerco ${layer.label.toLowerCase()}…`);
+  const params = new URLSearchParams({ action });
+  const city = els.city.value.trim();
+  if (city) {
+    params.set("city", city);
+  } else if (map) {
+    const center = map.getCenter();
+    params.set("lat", center.lat.toFixed(4));
+    params.set("lon", center.lng.toFixed(4));
+  }
+  if (els.radius.value) params.set("radius", els.radius.value);
+  try {
+    const response = await fetch(`/api/globe?${params.toString()}`, { cache: "no-store" });
+    const data = await response.json().catch(() => ({}));
+    if (token !== loadToken) return;
+    if (!response.ok) throw new Error(data.error || "Dati non disponibili.");
+    const items = Array.isArray(data.items) ? data.items : [];
+    if (action === "satellites") startSatellites(items);
+    else applyData(action, items);
+    focusOn(data, items, action);
+    renderPanel(action, data);
+    setStatus(summary(data, layer));
+  } catch (error) {
+    if (token !== loadToken) return;
+    const message = error.message || "Dati non disponibili.";
+    setStatus(message);
+    renderPanelError(layer, message);
+  }
+}
+
+function summary(data, layer) {
+  const place = data.center && data.center.name ? ` intorno a ${data.center.name}` : "";
+  return `${data.count || 0} ${layer.label.toLowerCase()}${place}.`;
+}
+
+function focusOn(data, items, action) {
+  if (!map) return;
+  const center = data.center || {};
+  const points = items.filter(
+    (item) => Number.isFinite(item.lat) && Number.isFinite(item.lon),
+  );
+  if (action === "radio" || action === "satellites") {
+    if (Number.isFinite(center.lat) && Number.isFinite(center.lon)) {
+      map.flyTo({
+        center: [center.lon, center.lat],
+        zoom: data.viewport === "world" ? 2 : 8,
+        duration: 700,
+      });
+    }
+    return;
+  }
+  if (!points.length) {
+    if (Number.isFinite(center.lat) && Number.isFinite(center.lon)) {
+      map.flyTo({ center: [center.lon, center.lat], zoom: 7, duration: 700 });
+    }
+    return;
+  }
+  if (data.viewport === "world") {
+    const bounds = new maplibregl.LngLatBounds();
+    for (const point of points) bounds.extend([point.lon, point.lat]);
+    map.fitBounds(bounds, { padding: 80, maxZoom: 4, duration: 800 });
+    return;
+  }
+  if (points.length === 1) {
+    focusPoint(points[0].lat, points[0].lon, 11);
+    return;
+  }
+  const bounds = new maplibregl.LngLatBounds();
+  for (const point of points) bounds.extend([point.lon, point.lat]);
+  const wide = window.innerWidth > 960;
+  map.fitBounds(bounds, {
+    padding: { top: 90, bottom: 70, left: 70, right: wide ? 340 : 60 },
+    maxZoom: 12,
+    duration: 800,
+  });
+}
+
+/* Results panel */
+
+function openPanel(title) {
+  els.panelTitle.textContent = title;
+  els.panel.hidden = false;
+}
+
+function closePanel() {
+  els.panel.hidden = true;
+  els.panelBody.replaceChildren();
+}
+
+function itemRow(item, onClick) {
+  const row = document.createElement("button");
+  row.type = "button";
+  row.className = "globe-row";
+  const title = element("span", "globe-row-title", item.title || "—");
+  row.append(title);
+  if (item.meta) row.append(element("span", "globe-row-meta", item.meta));
+  if (onClick) row.addEventListener("click", onClick);
+  else row.disabled = true;
+  return row;
+}
+
+function renderPanel(action, data) {
+  const layer = layerFor(action);
+  const items = Array.isArray(data.items) ? data.items : [];
+  openPanel(`${layer.label} · ${items.length}`);
+  els.panelBody.replaceChildren();
+  if (action === "radio") {
+    if (!items.length) {
+      els.panelBody.append(element("p", "globe-empty", layer.empty));
+      return;
+    }
+    for (const station of items) {
+      const row = itemRow(station, () => playStation(station));
+      row.classList.add("globe-row-play");
+      els.panelBody.append(row);
+    }
+    return;
+  }
+  if (!items.length) {
+    els.panelBody.append(element("p", "globe-empty", layer.empty));
+    return;
+  }
+  for (const item of items) {
+    const clickable = Number.isFinite(item.lat) && Number.isFinite(item.lon);
+    els.panelBody.append(itemRow(item, clickable ? () => focusPoint(item.lat, item.lon) : null));
+  }
+}
+
+function renderPanelError(layer, message) {
+  openPanel(layer.label);
+  els.panelBody.replaceChildren(element("p", "globe-empty", message));
+}
+
+/* Radio: a station plays here; the hub's shared stream lives in the settings. */
+
+function playStation(station) {
+  if (!station || typeof station.url !== "string") return;
+  els.audio.src = station.url;
+  els.audio.play().catch(() => {
+    setStatus("Stazione non raggiungibile.");
+  });
+  setStatus(`In riproduzione: ${station.title}`);
+}
+
+function syncStreamButton() {
+  const playing = !els.audio.paused && Boolean(els.audio.src);
+  els.streamPlay.setAttribute("aria-pressed", String(playing));
+  els.streamPlay.textContent = playing ? "Ferma flusso" : "Riproduci flusso";
+}
+
+/* The optional God's Eye View embed and the other tools stay in this page. */
+
+function imageGrid(items) {
+  const grid = element("div", "globe-images");
+  for (const item of items.slice(0, 8)) {
+    if (!item || typeof item.url !== "string") continue;
+    const link = document.createElement("a");
+    link.className = "globe-image";
+    link.href = item.link || item.url;
+    link.target = "_blank";
+    link.rel = "noreferrer noopener";
+    const picture = document.createElement("img");
+    picture.loading = "lazy";
+    picture.src = item.url;
+    picture.alt = item.caption || "Immagine";
+    link.append(picture, element("span", "globe-caption", item.caption || ""));
+    grid.append(link);
+  }
+  return grid;
+}
+
+function mountEmbed(embed, title) {
+  const frame = document.createElement("iframe");
+  frame.className = "globe-embed";
+  frame.src = embed;
+  frame.title = title || "God's Eye View";
+  frame.loading = "eager";
+  frame.allow = "fullscreen";
+  return frame;
+}
+
+function renderWorldView(view) {
+  if (!view || typeof view !== "object") return;
+  const items = Array.isArray(view.items) ? view.items : [];
+  if (view.title) els.panelBody.append(element("p", "globe-sub", String(view.title)));
+  if (view.subtitle) els.panelBody.append(element("p", "globe-note", String(view.subtitle)));
+  if (view.kind === "images") {
+    if (items.length) els.panelBody.append(imageGrid(items));
+    else els.panelBody.append(element("p", "globe-empty", "Nessuna immagine."));
+    return;
+  }
+  if (view.kind === "planes") {
+    if (!items.length) {
+      els.panelBody.append(element("p", "globe-empty", "Nessun aereo adesso."));
+      return;
+    }
+    for (const plane of items) {
+      els.panelBody.append(itemRow(plane, null));
+    }
+    return;
+  }
+  if (view.kind === "godseye") {
+    const globe = view.globe;
+    if (globe && typeof globe.embed === "string") {
+      els.panelBody.append(mountEmbed(globe.embed, "God's Eye View"));
+    }
+    if (typeof view.url === "string" && view.url.startsWith("http")) {
+      const link = document.createElement("a");
+      link.className = "globe-link";
+      link.href = view.url;
+      link.target = "_blank";
+      link.rel = "noreferrer noopener";
+      link.textContent = "Apri in God's Eye View";
+      els.panelBody.append(link);
+    }
+    return;
+  }
+  if (view.kind === "webcams") {
+    if (typeof view.embed === "string" && view.embed.startsWith("https://")) {
+      els.panelBody.append(mountEmbed(view.embed, view.title || "Mappa live"));
+    }
+    if (items.length) els.panelBody.append(imageGrid(items));
+    if (typeof view.link === "string" && view.link.startsWith("https://")) {
+      const link = document.createElement("a");
+      link.className = "globe-link";
+      link.href = view.link;
+      link.target = "_blank";
+      link.rel = "noreferrer noopener";
+      link.textContent = "Apri le webcam sulla mappa";
+      els.panelBody.append(link);
+    }
+  }
+}
+
+async function runTool(action) {
+  const city = els.city.value.trim();
+  const query = els.query.value.trim();
+  if (action === "images" && !query && !city) {
+    setStatus("Scrivi cosa cercare.");
+    els.query.focus();
+    return;
+  }
+  const tool = TOOLS.find((item) => item.action === action);
+  setStatus(`Cerco ${tool ? tool.label.toLowerCase() : "strumento"}…`);
+  openPanel(tool ? tool.label : "Strumenti");
+  els.panelBody.replaceChildren(element("p", "globe-note", "Attendo i dati…"));
+  for (const button of els.toolList.querySelectorAll("[data-action]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.action === action));
+  }
+  try {
+    const response = await fetch("/api/world", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, city, query }),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || "Strumento non disponibile.");
+    setStatus(result.reply || "Pronto.");
+    els.panelBody.replaceChildren();
+    renderWorldView(result.view);
+  } catch (error) {
+    setStatus(error.message || "Strumento non disponibile.");
+    els.panelBody.replaceChildren(
+      element("p", "globe-empty", error.message || "Strumento non disponibile."),
+    );
+  }
+}
+
+async function mountGodsEye() {
+  openPanel("God's Eye View");
+  els.panelBody.replaceChildren(element("p", "globe-note", "Cerco God's Eye View…"));
+  try {
+    const response = await fetch("/api/godseye", { cache: "no-store" });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.reachable || typeof data.embed !== "string") {
+      throw new Error(data.error || "God's Eye View non raggiungibile.");
+    }
+    els.panelBody.replaceChildren(mountEmbed(data.embed, "God's Eye View"));
+    setStatus("God's Eye View incorporato.");
+  } catch (error) {
+    setStatus(error.message || "God's Eye View non raggiungibile.");
+    els.panelBody.replaceChildren(
+      element("p", "globe-empty", error.message || "God's Eye View non raggiungibile."),
+    );
+  }
+}
+
+/* Rail */
+
+function buildRail() {
+  for (const layer of LAYERS) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "globe-layer";
+    button.dataset.action = layer.action;
+    button.setAttribute("aria-pressed", "false");
+    const dot = element("span", "globe-layer-dot");
+    dot.style.background = `var(${layer.color})`;
+    button.append(dot, element("span", "globe-layer-label", layer.label));
+    button.append(element("span", "globe-layer-source", layer.source));
+    button.addEventListener("click", () => setLayer(layer.action));
+    els.layerList.append(button);
+  }
+  for (const tool of TOOLS) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "globe-layer globe-layer-tool";
+    button.dataset.action = tool.action;
+    button.append(element("span", "globe-layer-label", tool.label));
+    button.append(element("span", "globe-layer-source", tool.source));
+    button.addEventListener("click", () => {
+      if (tool.action === "gev_embed") {
+        mountGodsEye();
+        return;
+      }
+      activeAction = tool.action;
+      markRail();
+      els.queryField.hidden = tool.action !== "images";
+      runTool(tool.action);
+    });
+    els.toolList.append(button);
+  }
+  for (const source of [...LAYERS, ...TOOLS]) {
+    const row = document.createElement("li");
+    row.className = "globe-source";
+    row.dataset.action = source.action;
+    row.append(element("span", "globe-source-label", source.label));
+    row.append(element("span", "globe-source-state", source.source));
+    els.sourceList.append(row);
+  }
+}
+
+function setSourceState(action, text, state = "") {
+  const row = els.sourceList.querySelector(`[data-action="${action}"] .globe-source-state`);
+  if (!row) return;
+  row.textContent = text;
+  row.dataset.state = state;
+}
+
+async function checkSources() {
+  els.sourceCheck.disabled = true;
+  const center = map ? map.getCenter() : { lat: 45.46, lng: 9.19 };
+  for (const layer of LAYERS) {
+    setSourceState(layer.action, "verifico…", "waiting");
+    const params = new URLSearchParams({
+      action: layer.action,
+      lat: center.lat.toFixed(3),
+      lon: center.lng.toFixed(3),
+      radius: "60",
+    });
+    try {
+      const response = await fetch(`/api/globe?${params.toString()}`, { cache: "no-store" });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "non risponde");
+      setSourceState(layer.action, `${data.count || 0} elementi`, "ok");
+    } catch (error) {
+      setSourceState(layer.action, error.message || "non risponde", "error");
+    }
+  }
+  els.sourceCheck.disabled = false;
+  setStatus("Controllo fonti completato.");
+}
+
+/* Settings: God's Eye View address, shared audio, theme. */
+
+function applyTheme(value) {
+  const theme = value === "light" ? "light" : "dark";
+  document.documentElement.dataset.theme = theme;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.content = theme === "light" ? "#f4f8fa" : "#191817";
+  els.themeSelect.value = theme;
+  try {
+    localStorage.setItem("nokk-theme", theme);
+  } catch {
+    /* private mode */
+  }
+  applyLayerColors();
+}
+
+function openSettings() {
+  els.settings.hidden = false;
+  els.settingsButton.setAttribute("aria-expanded", "true");
+  refreshHubSettings();
+}
+
+function closeSettings() {
+  els.settings.hidden = true;
+  els.settingsButton.setAttribute("aria-expanded", "false");
+}
+
+function normalizeStreamUrl(value) {
+  const raw = String(value || "").trim();
+  if (!raw) return "";
+  try {
+    const url = new URL(raw, window.location.origin);
+    return url.protocol === "http:" || url.protocol === "https:" ? url.href : "";
+  } catch {
+    return "";
+  }
+}
+
+function normalizeGodseyeAddress(value) {
+  let address = String(value || "").trim().replace(/\/+$/, "");
+  if (address && !address.includes("://")) address = `http://${address}`;
+  if (!address) return "";
+  const parsed = new URL(address);
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("Scrivi l'IP (es. 192.168.1.50:4173) o un indirizzo http://…");
+  }
+  return address;
+}
+
+async function refreshGodseyeStatus() {
+  try {
+    const response = await fetch("/api/godseye", { cache: "no-store" });
+    const data = await response.json().catch(() => ({}));
+    if (document.activeElement !== els.godseyeUrl) {
+      els.godseyeUrl.value = data.address || "";
+      els.godseyeUrl.placeholder = data.url || "http://localhost:4173";
+    }
+    const openUrl = typeof data.browser_url === "string" && data.browser_url
+      ? data.browser_url
+      : data.url;
+    if (typeof openUrl === "string" && openUrl) els.godseyeOpen.href = openUrl;
+    els.godseyeStatus.textContent = data.reachable
+      ? `God's Eye View: ${data.url} · ${data.tools} strumenti`
+      : (data.error || "God's Eye View non raggiungibile");
+  } catch {
+    els.godseyeStatus.textContent = "God's Eye View non raggiungibile";
+  }
+}
+
+async function refreshHubSettings() {
+  try {
+    const response = await fetch("/api/hub", { cache: "no-store" });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) return;
+    stream.url = normalizeStreamUrl(data.stream_url);
+    stream.name = typeof data.stream_name === "string" ? data.stream_name : "";
+    if (document.activeElement !== els.streamUrl) els.streamUrl.value = stream.url;
+    if (document.activeElement !== els.streamName) els.streamName.value = stream.name;
+  } catch {
+    /* offline: keep the last known stream */
+  }
+  refreshGodseyeStatus();
+}
+
+async function saveHub(payload, statusNode) {
+  try {
+    const response = await fetch("/api/hub", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || "Non salvato.");
+    return result;
+  } catch (error) {
+    if (statusNode) statusNode.textContent = error.message || "Non salvato.";
+    return null;
+  }
+}
+
+async function saveGodseyeAddress() {
+  let address;
+  try {
+    address = normalizeGodseyeAddress(els.godseyeUrl.value);
+  } catch (error) {
+    els.godseyeStatus.textContent = error.message;
+    return;
+  }
+  els.godseyeSave.disabled = true;
+  els.godseyeStatus.textContent = "Salvo…";
+  const result = await saveHub({ gods_eye_url: address }, els.godseyeStatus);
+  els.godseyeSave.disabled = false;
+  if (!result) return;
+  els.godseyeUrl.value = typeof result.gods_eye_url === "string" ? result.gods_eye_url : "";
+  els.godseyeStatus.textContent = address
+    ? `Indirizzo salvato: ${address}`
+    : "Indirizzo salvato: torno a quello predefinito del server.";
+  await refreshGodseyeStatus();
+}
+
+async function saveStream() {
+  stream.url = normalizeStreamUrl(els.streamUrl.value);
+  stream.name = els.streamName.value.trim().slice(0, 60);
+  els.streamUrl.value = stream.url;
+  els.streamName.value = stream.name;
+  resetStream();
+  els.streamStatus.textContent = "Salvo…";
+  const result = await saveHub({
+    stream_url: stream.url,
+    stream_name: stream.name,
+  }, els.streamStatus);
+  if (!result) return;
+  els.streamStatus.textContent = stream.url
+    ? `Flusso salvato: ${stream.name || stream.url}`
+    : "Flusso salvato: nessun indirizzo.";
+}
+
+function resetStream() {
+  els.audio.pause();
+  els.audio.removeAttribute("src");
+  els.audio.load();
+  syncStreamButton();
+}
+
+function toggleStream() {
+  if (!stream.url) {
+    els.streamStatus.textContent = "Imposta prima un indirizzo del flusso.";
+    els.streamUrl.focus();
+    return;
+  }
+  if (!els.audio.paused) {
+    els.audio.pause();
+    return;
+  }
+  if (els.audio.src !== stream.url) els.audio.src = stream.url;
+  els.audio.volume = 0.7;
+  els.audio.play().then(() => {
+    els.streamStatus.textContent = `In riproduzione: ${stream.name || stream.url}`;
+  }).catch(() => {
+    els.streamStatus.textContent = "Il flusso non parte: controlla l'indirizzo.";
+  });
+}
+
+/* Boot */
+
+function init() {
+  const prefs = loadPrefs();
+  if (prefs.city) els.city.value = String(prefs.city).slice(0, 80);
+  if (prefs.radius && els.radius.querySelector(`option[value="${prefs.radius}"]`)) {
+    els.radius.value = String(prefs.radius);
+  }
+  if (LAYERS.some((layer) => layer.action === prefs.action)) {
+    activeAction = prefs.action;
+  }
+  els.themeSelect.value = document.documentElement.dataset.theme === "light"
+    ? "light"
+    : "dark";
+  buildRail();
+  markRail();
+  createMap();
+  /* Both paths behave the same: on a slow style load addLayer waits for it and
+     the first fetch lands in pendingData until the layers exist. */
+  loadLayer(activeAction);
+}
+
+els.show.addEventListener("click", () => {
+  savePrefs();
+  loadLayer(activeAction);
+});
+els.city.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter") return;
+  event.preventDefault();
+  savePrefs();
+  loadLayer(activeAction);
+});
+els.radius.addEventListener("change", () => {
+  savePrefs();
+  loadLayer(activeAction);
+});
+els.query.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter") return;
+  event.preventDefault();
+  runTool("images");
+});
+els.panelClose.addEventListener("click", closePanel);
+els.sourceCheck.addEventListener("click", checkSources);
+els.settingsButton.addEventListener("click", openSettings);
+els.settingsClose.addEventListener("click", closeSettings);
+els.settings.addEventListener("click", (event) => {
+  if (event.target === els.settings) closeSettings();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  if (!els.settings.hidden) closeSettings();
+  else if (!els.panel.hidden) closePanel();
+});
+els.godseyeSave.addEventListener("click", saveGodseyeAddress);
+els.godseyeUrl.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") saveGodseyeAddress();
+});
+els.streamUrl.addEventListener("change", saveStream);
+els.streamName.addEventListener("change", saveStream);
+els.streamPlay.addEventListener("click", toggleStream);
+els.audio.addEventListener("play", syncStreamButton);
+els.audio.addEventListener("pause", syncStreamButton);
+els.streamPlay.setAttribute("aria-pressed", "false");
+els.themeSelect.addEventListener("change", () => applyTheme(els.themeSelect.value));
+
+init();

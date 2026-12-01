@@ -398,8 +398,11 @@ class AppRouteTests(unittest.TestCase):
             urlopen(f"{self.base_url}/api/globe?action=boh")
         self.assertEqual(raised.exception.code, 400)
 
-    def test_the_hub_ships_its_own_globe(self):
+    def test_the_globe_is_its_own_page_with_the_native_assets(self):
         for path, content_type in (
+            ("/globe", "text/html"),
+            ("/globe.js", "text/javascript"),
+            ("/globe.css", "text/css"),
             ("/maplibre-gl.js", "text/javascript"),
             ("/maplibre-gl.css", "text/css"),
             ("/satellite.js", "text/javascript"),
@@ -408,6 +411,30 @@ class AppRouteTests(unittest.TestCase):
                 self.assertEqual(response.status, 200)
                 self.assertIn(content_type, response.headers["Content-Type"])
                 self.assertTrue(response.read())
+        with urlopen(f"{self.base_url}/globe") as response:
+            page = response.read().decode("utf-8")
+            policy = response.headers.get("Content-Security-Policy")
+        self.assertIn('id="globe-map"', page)
+        self.assertIn("/globe.js", page)
+        self.assertIn("/maplibre-gl.js", page)
+        self.assertIn("frame-src https://embed.windy.com", policy)
+
+    def test_the_hub_opens_the_globe_page_instead_of_its_own_panel(self):
+        with urlopen(f"{self.base_url}/hub") as response:
+            page = response.read().decode("utf-8")
+        self.assertIn('href="/globe"', page)
+        self.assertNotIn('id="world-map"', page)
+        self.assertNotIn('id="world-layers"', page)
+        self.assertNotIn("/maplibre-gl.js", page)
+        self.assertNotIn('id="godseye-url"', page)
+
+    def test_the_globe_builds_its_layers_after_the_style_loads(self):
+        script = (app.APP_DIR / "web" / "globe.js").read_text(encoding="utf-8")
+        self.assertIn('map.on("load"', script)
+        self.assertIn("maxZoom: IMAGERY_MAX_ZOOM", script)
+        self.assertIn("maxzoom: IMAGERY_MAX_ZOOM", script)
+        self.assertNotIn("maxzoom: 6", script)
+        self.assertIn("stopSatellites()", script)
 
     def test_hub_address_accepts_a_bare_ip(self):
         saved = self.request_json(
@@ -678,22 +705,13 @@ class AppRouteTests(unittest.TestCase):
         self.assertIn("function interrupt", assets["/hub.js"])
         self.assertIn("AbortController", assets["/hub.js"])
         self.assertIn(".hub-stop", assets["/hub.css"])
-        self.assertIn('id="godseye-status"', assets["/hub"])
-        self.assertIn('id="world-layers"', assets["/hub"])
-        self.assertIn('data-action="military"', assets["/hub"])
-        self.assertIn('data-action="earthquakes"', assets["/hub"])
-        self.assertIn('id="world-globe"', assets["/hub"])
-        self.assertIn('id="world-map"', assets["/hub"])
-        self.assertIn('data-action="flights"', assets["/hub"])
-        self.assertIn('data-action="radio"', assets["/hub"])
-        self.assertIn("/maplibre-gl.js", assets["/hub"])
-        self.assertIn("/satellite.js", assets["/hub"])
-        self.assertIn("/api/globe", assets["/hub.js"])
-        self.assertIn('id="world-radio"', assets["/hub"])
-        self.assertIn(".world-chip", assets["/hub.css"])
-        self.assertIn("hub-world-stage", assets["/hub.css"])
-        self.assertIn('id="godseye-url"', assets["/hub"])
-        self.assertIn("IP o indirizzo", assets["/hub"])
+        self.assertIn('id="world-button"', assets["/hub"])
+        self.assertIn('href="/globe"', assets["/hub"])
+        self.assertIn("function renderWorldView", assets["/hub.js"])
+        self.assertIn("function mountGlobe", assets["/hub.js"])
+        self.assertIn("gev:view", assets["/hub.js"])
+        self.assertIn(".world-images", assets["/hub.css"])
+        self.assertIn(".world-frame", assets["/hub.css"])
         self.assertIn('id="rail-left"', assets["/hub"])
         self.assertIn('id="rail-right"', assets["/hub"])
         self.assertIn('id="widget-list"', assets["/hub"])
