@@ -13,7 +13,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, unquote_plus, urlsplit
 from urllib.request import Request, urlopen
 
 from pypdf import PdfWriter
@@ -648,6 +648,34 @@ class AppRouteTests(unittest.TestCase):
         # in the background, so picking them does not wait for Overpass.
         self.assertIn("layerCache", script)
         self.assertIn("prefetchCameras", script)
+
+    def test_the_camera_patch_grows_with_the_rail_radius(self):
+        asked = []
+
+        def feed(url, data=None, timeout=None):
+            asked.append(unquote_plus(data or ""))
+            return json.dumps({"elements": []})
+
+        app.globe_cache.clear()
+        with patch("app._globe_request", side_effect=feed):
+            app.globe_cameras(45.46, 9.19, 50)
+            app.globe_cameras(45.46, 9.19, 600)
+        # 50 km keeps the small patch, 600 km a wider one: the radius used to
+        # be ignored and every option showed the same cameras.
+        small = next(entry for entry in asked if "out 150;" in entry)
+        big = next(entry for entry in asked if "out 400;" in entry)
+        self.assertIn("45.7100", small)
+        self.assertIn("46.3600", big)
+
+    def test_the_city_and_radius_hide_when_the_layer_is_worldwide(self):
+        page = (app.APP_DIR / "web" / "globe.html").read_text(encoding="utf-8")
+        self.assertIn('id="globe-city-field"', page)
+        self.assertIn('id="globe-radius-field"', page)
+        # Satelliti, terremoti, eventi e radar leggono un feed mondiale: città e
+        # raggio non li cambierebbero, quindi spariscono dalla barra.
+        script = (app.APP_DIR / "web" / "globe.js").read_text(encoding="utf-8")
+        self.assertIn("WORLD_ACTIONS", script)
+        self.assertIn("els.cityField.hidden", script)
 
     def test_the_camera_race_stops_at_its_deadline(self):
         def stalled(url, data=None, timeout=None):

@@ -4,7 +4,11 @@ NOKK esiste in due varianti volutamente separate, una per il desktop/locale e un
 per l'hosting web. Non sono due copie dello stesso ramo: hanno entrypoint,
 persistenza, dipendenze e file di deploy diversi.
 
-## I due rami
+## I due rami dell'app web
+
+I rami del repository sono **quattro in tutto** e sono elencati qui sotto e più
+avanti: i due dell'app web, il client da terminale e il dock. Qualsiasi altro
+ramo è un residuo da rimuovere, non un posto dove lavorare.
 
 | Ramo | Variante | Entrypoint | Persistenza |
 | --- | --- | --- | --- |
@@ -44,10 +48,11 @@ Non eseguire **mai** merge, rebase, cherry-pick o pull request che uniscano
 `main` e `copilot/supabase-config-storage`, in nessuna direzione. Non usare
 `git merge` per "allineare" i rami e non risolvere a mano un merge tra loro.
 
-Quando lavori su un ramo, crea un branch a partire dal remoto corrispondente:
-`origin/main` per il desktop, `origin/copilot/supabase-config-storage` per
-l'hosting e `origin/nokk-cli-unified` per il client CLI/TUI. Non cambiare ramo
-dentro un worktree già aperto da altri.
+Si lavora **direttamente** sul ramo di destinazione, aggiornato dal remoto:
+`main` per il desktop, `copilot/supabase-config-storage` per l'hosting,
+`nokk-cli-unified` per il client CLI/TUI e `nokk-dock` per il dock. Non
+esistono rami di lavoro, di prova o "dedicati a una richiesta", né in locale né
+sul remoto. Non cambiare ramo dentro un worktree già aperto da altri.
 
 ## Due commit separati, stesso comportamento
 
@@ -59,10 +64,10 @@ Fanno eccezione le richieste che riguardano solo il client CLI/TUI: vanno sempre
 e solo su `nokk-cli-unified`, come descritto sopra, e non richiedono i due
 commit desktop/hosting.
 
-1. Crea un ramo dedicato da `origin/main`, implementa lì e committa: è il ramo
-   desktop della modifica.
-2. Crea un ramo dedicato da `origin/copilot/supabase-config-storage`, implementa
-   la stessa funzionalità adattandola al suo entrypoint e al suo storage, e
+1. Su `main`, aggiornato dal remoto, implementa e committa: è il commit desktop
+   della modifica.
+2. Su `copilot/supabase-config-storage`, aggiornato dal remoto, implementa la
+   stessa funzionalità adattandola al suo entrypoint e al suo storage, e
    committa con un messaggio separato.
 3. Verifica ogni ramo sul proprio codice, con il proprio comando di avvio e la
    propria suite di test.
@@ -101,33 +106,32 @@ applicare una patch pensata per l'altro ramo senza adattarla.
 Lo stesso vale per questo file: `AGENTS.md` è versionato su entrambi i rami e ogni
 sua modifica richiede due commit separati, senza merge.
 
-## Ogni modifica ha il suo ramo
+## Solo quattro rami, nient'altro
 
-Nessun lavoro si committa direttamente su un ramo condiviso. Ogni richiesta —
-funzionalità, correzione, documentazione — vive su un **ramo dedicato**, creato
-dal ramo di destinazione aggiornato, e resta lì finché non viene revisionata.
+Il repository ha **solo** questi quattro rami. Non crearne altri, né in locale né
+sul remoto: niente rami di lavoro, di prova o intestati a una singola richiesta.
 
-| Ramo | Contenuto |
-| --- | --- |
-| `main` | app desktop/locale (variante desktop dell'app web) |
-| `copilot/supabase-config-storage` | hosting web su Supabase |
-| `nokk-cli-unified` | solo client CLI/TUI |
-| `nokk-dock` | dock da scrivania (programma desktop separato) |
+| Ramo | Contenuto | Che cosa ci va |
+| --- | --- | --- |
+| `main` | app desktop/locale (variante desktop dell'app web) | modifiche a `app.py`, `web/`, ai test desktop |
+| `copilot/supabase-config-storage` | hosting web su Supabase | le stesse modifiche, adattate a `render_start.py`/`fly_start.py` e allo storage Supabase |
+| `nokk-cli-unified` | solo client CLI/TUI | `nokk_cli.py`, `nokk_tui.py`, `nokk-ink/`, test e documentazione del client |
+| `nokk-dock` | dock da scrivania (programma desktop separato) | solo il dock |
 
 Regole:
 
-- Un ramo per richiesta: non mescolare nello stesso ramo lavori non correlati e
-  non riusare un ramo già chiuso per una modifica nuova.
-- Il ramo si crea dal ramo di destinazione aggiornato (`origin/main`,
-  `origin/copilot/supabase-config-storage`, `origin/nokk-cli-unified`) e non si
-  cambia ramo dentro un worktree aperto da altri.
-- Il nome descrive il lavoro (`nokk-dock`, `nokk-cli-unified`, `fix-…`,
-  `docs-…`), non la persona che lo scrive.
-- Restano valide le regole di consegna qui sopra: una modifica all'app web vive
-  su due rami dedicati (uno derivato da `main`, uno da
-  `copilot/supabase-config-storage`) con due commit separati; una modifica
-  CLI/TUI sul suo ramo derivato da `nokk-cli-unified`; il dock sul ramo
-  `nokk-dock`. Nessun ramo si fonde con un altro, in nessuna direzione.
+- Ogni modifica si applica **direttamente** sul ramo che le compete, scelto tra
+  questi quattro: mai su un ramo temporaneo da unire poi.
+- Una modifica all'app web va su `main` **e** su
+  `copilot/supabase-config-storage`, con **due commit separati** (vedi sopra).
+  Una modifica CLI/TUI va solo su `nokk-cli-unified`; il dock va solo su
+  `nokk-dock`.
+- Prima di lavorare, aggiorna il ramo dal remoto (`git pull --ff-only`) e lavora
+  lì. Non cambiare ramo dentro un worktree aperto da altri.
+- Se compare un ramo oltre a questi quattro, è un residuo: segnalalo e rimuovilo
+  invece di lavorarci.
+- Le regole di consegna restano quelle: nessun ramo si fonde con un altro, in
+  nessuna direzione.
 - Il dock è un programma desktop a sé: non tocca `web/`, non tocca `app.py`, non
   viene pubblicato dall'hosting e vive solo su `nokk-dock`.
 

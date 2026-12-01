@@ -6706,18 +6706,37 @@ def _overpass_race(query, timeout=8):
     raise RuntimeError("La mappa delle telecamere non risponde.")
 
 
+# A camera patch is a city-sized square of nodes only. The rail's radius picks
+# its size, so 50 km and 600 km no longer show the same patch, while the widest
+# box stays a query the public mirrors answer in a few seconds.
+CAMERA_BOXES = (
+    (60.0, 0.25, 150),
+    (120.0, 0.35, 250),
+    (250.0, 0.5, 300),
+    (400.0, 0.7, 350),
+    (GLOBE_MAX_RADIUS_KM, 0.9, 400),
+)
+
+
+def _camera_box(radius_km):
+    for limit, delta, nodes in CAMERA_BOXES:
+        if radius_km <= limit:
+            return delta, nodes
+    return CAMERA_BOXES[-1][1], CAMERA_BOXES[-1][2]
+
+
 def globe_cameras(lat, lon, radius_km):
     # A node-only query in a city-sized box: asking for ways and relations over
     # a wider area is what made every public mirror answer 502 or time out, and
     # the layer stayed empty.
-    delta = max(0.05, min(0.2, min(radius_km, 22.0) / 111.0))
+    delta, limit = _camera_box(radius_km)
     bbox = f"{lat - delta:.4f},{lon - delta:.4f},{lat + delta:.4f},{lon + delta:.4f}"
     query = (
         '[out:json][timeout:10];'
         f'node["man_made"="surveillance"]({bbox});'
-        "out 150;"
+        f"out {limit};"
     )
-    key = ("cameras", round(lat, 2), round(lon, 2))
+    key = ("cameras", round(lat, 2), round(lon, 2), delta, limit)
 
     def build():
         payload = _overpass_race(query)
