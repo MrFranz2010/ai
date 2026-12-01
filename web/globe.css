@@ -259,6 +259,15 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 }
 #globe-map { position: absolute; inset: 0; }
 .globe-map .maplibregl-canvas { outline: none; }
+/* Points are painted here, above the map: no WebGL layer to wait for. */
+.globe-pins {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 2;
+  pointer-events: none;
+}
 .globe-hint {
   position: absolute;
   left: 50%;
