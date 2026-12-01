@@ -1,9 +1,12 @@
 :root {
   --hub-danger: #b93b3b;
+  /* Cameras sit on satellite imagery, which is dark in every theme. */
+  --globe-camera: #f4b23c;
 }
 
 :root[data-theme="dark"] {
   --hub-danger: #ff9c9c;
+  --globe-camera: #ffc861;
 }
 
 * { box-sizing: border-box; }

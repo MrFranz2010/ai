@@ -32,7 +32,8 @@ const LAYERS = [
   },
   {
     action: "cameras", label: "Telecamere", source: "OpenStreetMap",
-    color: "--muted", radius: 3,
+    /* Amber on purpose: grey 3px dots disappear on satellite imagery. */
+    color: "--globe-camera", radius: 4,
     empty: "Nessuna telecamera mappata qui.",
   },
   {
