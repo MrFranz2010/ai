@@ -484,6 +484,56 @@ class AppRouteTests(unittest.TestCase):
         self.assertEqual(items[0]["title"], "TEST123")
         self.assertIn("10000 m", items[0]["meta"])
 
+    def test_the_globe_reads_flights_from_adsb_fi_when_adsb_lol_refuses(self):
+        payload = {"ac": [
+            {"hex": "def456", "flight": "ITY456", "lat": 45.5, "lon": 9.2,
+             "alt_baro": 32000, "gs": 420, "t": "A319"},
+        ]}
+        asked = []
+
+        def feed(url, *args, **kwargs):
+            asked.append(url)
+            if "adsb.lol" in url:
+                raise RuntimeError("Il servizio ha rifiutato la richiesta (HTTP 429).")
+            return json.dumps(payload)
+
+        app.globe_cache.clear()
+        with patch("app._globe_request", side_effect=feed):
+            items = app.globe_flights(45.46, 9.19, 180)
+        self.assertEqual(items[0]["title"], "ITY456")
+        self.assertTrue(any("opendata.adsb.fi" in url for url in asked))
+
+    def test_the_globe_keeps_the_last_flights_when_every_source_is_out(self):
+        payload = {"ac": [
+            {"hex": "abc123", "flight": "ITA123", "lat": 45.4, "lon": 9.1,
+             "alt_baro": 30000, "gs": 400, "t": "A320"},
+        ]}
+        app.globe_cache.clear()
+        with patch("app._globe_request", return_value=json.dumps(payload)):
+            first = app.globe_flights(45.46, 9.19, 180)
+        # The cached answer is older than the cache window: the next call has
+        # to ask the sources again.
+        with app.globe_cache_lock:
+            for entry in app.globe_cache.values():
+                entry["at"] -= app.GLOBE_CACHE_SECONDS * 2
+        with patch(
+            "app._globe_request",
+            side_effect=RuntimeError("Il servizio ha rifiutato la richiesta (HTTP 429)."),
+        ):
+            again = app.globe_flights(45.46, 9.19, 180)
+        self.assertEqual([item["title"] for item in again],
+                         [item["title"] for item in first])
+
+    def test_the_globe_refits_the_view_when_the_window_changes(self):
+        support.assert_globe_features(self, self.base_url)
+        script = support.fetch_text(self.base_url, "/globe.js")
+        self.assertIn('window.addEventListener("resize", scheduleResize)', script)
+        self.assertIn("syncMapPadding({ refit: true })", script)
+        # fitBounds throws on the globe projection as soon as the panel leaves
+        # little room: that is what kept the points out of sight.
+        self.assertIn("globeCamera(", script)
+        self.assertNotIn("maplibregl.LngLatBounds", script)
+
     def test_the_globe_lists_what_is_nearby(self):
         app.globe_cache.clear()
         with patch("app.load_config_file", return_value={"weather_city": ""}):
