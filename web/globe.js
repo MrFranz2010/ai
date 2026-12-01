@@ -127,6 +127,9 @@ let satelliteTimer = null;
 let satelliteItems = [];
 let focusedSatellite = null;
 let layerSummary = "";
+let lastView = null;
+let lastInsetKey = "";
+let resizeTimer = null;
 let stream = { url: "", name: "" };
 const pendingData = new Map();
 
@@ -257,8 +260,9 @@ function createMap() {
   /* The panel and the rail resize the stage: the canvas has to follow, or the
      points stay off the visible part of the map. */
   if (typeof ResizeObserver !== "undefined" && els.map.parentElement) {
-    new ResizeObserver(() => map.resize()).observe(els.map.parentElement);
+    new ResizeObserver(() => scheduleResize()).observe(els.map.parentElement);
   }
+  window.addEventListener("resize", scheduleResize);
   map.on("click", handleMapClick);
   map.on("idle", () => {
     els.hint.hidden = true;
@@ -635,6 +639,9 @@ async function loadLayer(action) {
     /* The panel opens first: the points are then fitted in the space it leaves. */
     renderPanel(action, data);
     focusOn(data, items, action);
+    if (!SATELLITE_ACTIONS.includes(action)) {
+      lastView = { action, data, items };
+    }
     if (data.center && Number.isFinite(data.center.lat) && Number.isFinite(data.center.lon)) {
       lastCenter = { lat: data.center.lat, lon: data.center.lon };
     }
@@ -667,10 +674,23 @@ function panelInset() {
   return { right: Math.round(box.width) + 24, bottom: 0 };
 }
 
+/* The inset the map really gets: the panel may never eat more than half of
+   the stage, or the centre lands outside the canvas and every point with it. */
+function mapInset() {
+  const inset = panelInset();
+  if (!map) return inset;
+  const stage = map.getContainer().getBoundingClientRect();
+  if (!stage.width || !stage.height) return inset;
+  return {
+    right: Math.min(inset.right, Math.round(stage.width * 0.45)),
+    bottom: Math.min(inset.bottom, Math.round(stage.height * 0.55)),
+  };
+}
+
 function focusOn(data, items, action) {
   if (!map) return;
   const center = data.center || {};
-  const inset = panelInset();
+  const inset = mapInset();
   const points = items.filter(
     (item) => Number.isFinite(item.lat) && Number.isFinite(item.lon),
   );
@@ -715,13 +735,43 @@ function focusOn(data, items, action) {
     focusPoint(points[0].lat, points[0].lon, 11);
     return;
   }
-  const bounds = new maplibregl.LngLatBounds();
-  for (const point of points) bounds.extend([point.lon, point.lat]);
-  map.fitBounds(bounds, {
-    padding: { top: 90, bottom: 70, left: 70, right: 60 },
-    maxZoom: 12,
-    duration: 800,
-  });
+  map.flyTo({ ...globeCamera(points, inset, 12), duration: 800 });
+}
+
+/* MapLibre's fitBounds throws on the globe projection as soon as the panel
+   leaves little room ("Cannot read properties of undefined (reading
+   'center')"), so the camera is computed here: the sphere is centred on the
+   points and sized to the part of the stage the panel does not cover. */
+function globeCamera(points, inset, maxZoom) {
+  let sin = 0;
+  let cos = 0;
+  let latSum = 0;
+  for (const point of points) {
+    const rad = (point.lon * Math.PI) / 180;
+    sin += Math.sin(rad);
+    cos += Math.cos(rad);
+    latSum += point.lat;
+  }
+  const lon = (Math.atan2(sin / points.length, cos / points.length) * 180) / Math.PI;
+  const lat = latSum / points.length;
+  let spread = 0;
+  for (const point of points) {
+    const dLat = Math.abs(point.lat - lat);
+    const dLon = Math.abs(((point.lon - lon + 540) % 360) - 180);
+    const km = Math.max(dLat, dLon * Math.cos((lat * Math.PI) / 180)) * 111.32;
+    if (km > spread) spread = km;
+  }
+  const stage = map.getContainer().getBoundingClientRect();
+  const free = Math.max(
+    80,
+    Math.min(stage.width - inset.right - 40, stage.height - inset.bottom - 40),
+  );
+  const perPixel = Math.max(1, (spread * 1000 * 1.15) / (free / 2));
+  const mercator = (78271.517 * Math.cos((lat * Math.PI) / 180)) / perPixel;
+  return {
+    center: [lon, lat],
+    zoom: Math.max(1, Math.min(maxZoom, Math.log2(mercator))),
+  };
 }
 
 /* Radar, conteggi, posizione e aggiornamento automatico */
@@ -882,10 +932,27 @@ function locateMe() {
 
 /* The map keeps its centre in the space the panel leaves free, so the
    markers are never hidden behind it. */
-function syncMapPadding() {
+function syncMapPadding({ refit = false } = {}) {
   if (!map) return;
-  const inset = panelInset();
+  const inset = mapInset();
   map.setPadding({ top: 0, bottom: inset.bottom, left: 0, right: inset.right });
+  const key = `${inset.right}/${inset.bottom}`;
+  const changed = key !== lastInsetKey;
+  lastInsetKey = key;
+  /* A new window size moves the panel: the layer is fitted again, otherwise
+     the points keep the centre of the old layout. */
+  if (refit && changed && lastView) {
+    focusOn(lastView.data, lastView.items, lastView.action);
+  }
+}
+
+function scheduleResize() {
+  window.clearTimeout(resizeTimer);
+  resizeTimer = window.setTimeout(() => {
+    if (!map) return;
+    map.resize();
+    syncMapPadding({ refit: true });
+  }, 180);
 }
 
 function openPanel(title) {

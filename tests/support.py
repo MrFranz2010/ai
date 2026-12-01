@@ -39,6 +39,8 @@ def assert_globe_features(case, base_url):
         "maxzoom: 7",
         "RADAR_REFRESH_MS",
         "syncMapPadding",
+        "mapInset",
+        "scheduleResize",
         "lastCenter",
     ):
         case.assertIn(marker, script)

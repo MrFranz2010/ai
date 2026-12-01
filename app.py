@@ -6465,6 +6465,13 @@ def _globe_cached(key, builder, seconds=GLOBE_CACHE_SECONDS):
     return value
 
 
+def _globe_stale(key):
+    """The last answer kept for this key, however old: a quota is not an outage."""
+    with globe_cache_lock:
+        cached = globe_cache.get(key)
+    return cached["value"] if cached else None
+
+
 def _globe_since_hours(value):
     """Time window for the dated layers: 1, 24 or 168 hours; 0 means all."""
     try:
@@ -6576,29 +6583,48 @@ def _globe_opensky_aircraft(lat, lon, radius_km):
     return _globe_aircraft(rows, "plane")
 
 
+# adsb.lol and adsb.fi answer with the same readsb rows. Both cap the calls per
+# day, so one of them running out is the normal case, not an outage.
+GLOBE_PLANE_SOURCES = (
+    ("adsb.lol", "https://api.adsb.lol/v2/point/{lat:.4f}/{lon:.4f}/{nm}"),
+    (
+        "adsb.fi",
+        "https://opendata.adsb.fi/api/v3/lat/{lat:.4f}/lon/{lon:.4f}/dist/{nm}",
+    ),
+)
+
+
 def globe_flights(lat, lon, radius_km):
     nm = max(10, min(250, int(round(radius_km / 1.852))))
     key = ("flights", round(lat, 2), round(lon, 2), nm)
 
     def build():
         failures = []
-        try:
-            payload = json.loads(_globe_request(
-                f"https://api.adsb.lol/v2/point/{lat:.4f}/{lon:.4f}/{nm}"
-            ))
-            items = _globe_aircraft(payload.get("ac"), "plane")
-            if items:
-                return items
-            failures.append("adsb.lol non ha aerei in zona")
-        except Exception as error:  # noqa: BLE001 - the next source may answer
-            failures.append(f"adsb.lol: {error}")
+        for name, template in GLOBE_PLANE_SOURCES:
+            try:
+                payload = json.loads(_globe_request(template.format(
+                    lat=lat, lon=lon, nm=nm,
+                )))
+                items = _globe_aircraft(payload.get("ac"), "plane")
+                if items:
+                    return items
+                failures.append(f"{name} non ha aerei in zona")
+            except Exception as error:  # noqa: BLE001 - the next source may answer
+                failures.append(f"{name}: {error}")
         try:
             return _globe_opensky_aircraft(lat, lon, radius_km)
         except Exception as error:  # noqa: BLE001 - report the reason instead
             failures.append(f"OpenSky: {error}")
         raise RuntimeError("Aerei non disponibili: " + "; ".join(failures))
 
-    return _globe_cached(key, build)
+    try:
+        return _globe_cached(key, build)
+    except RuntimeError:
+        # A quota that ran out must not empty the globe: keep the last answer.
+        stale = _globe_stale(key)
+        if stale is not None:
+            return stale
+        raise
 
 
 def globe_military(lat, lon, radius_km):
