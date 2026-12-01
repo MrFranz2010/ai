@@ -56,11 +56,6 @@ const LAYERS = [
     color: "--accent", radius: 0, raster: true,
     empty: "Radar non disponibile.",
   },
-  {
-    action: "starlink", label: "Starlink", source: "CelesTrak",
-    color: "--text", radius: 2,
-    empty: "Nessun satellite Starlink.",
-  },
 ];
 
 const SATELLITE_ACTIONS = ["satellites", "starlink"];
@@ -73,10 +68,10 @@ let refreshTimer = null;
 let here = null;
 let lastCenter = null;
 
+/* One entry per thing: the planes are the "Aerei" layer and the cameras are
+   the "Telecamere" layer, so they are not repeated here as tools. */
 const TOOLS = [
   { action: "images", label: "Immagini", source: "Wikipedia" },
-  { action: "planes", label: "Aerei live", source: "OpenSky" },
-  { action: "webcams", label: "Webcam", source: "Windy" },
   { action: "gev_embed", label: "God's Eye View", source: "MCP locale" },
 ];
 
@@ -593,11 +588,13 @@ function setLayer(action, { run = true } = {}) {
   if (run) loadLayer(action);
 }
 
-async function loadLayer(action) {
-  const layer = layerFor(action);
-  if (!layer) return;
-  const token = ++loadToken;
-  setStatus(`Cerco ${layer.label.toLowerCase()}…`);
+/* The rail asks the server for a layer every time it is picked. A camera list
+   costs an Overpass round trip, so an answer already seen in this session is
+   drawn at once instead of asking again. */
+const LAYER_CACHE_MS = 5 * 60 * 1000;
+const layerCache = new Map();
+
+function layerParams(action) {
   const params = new URLSearchParams({ action });
   const city = els.city.value.trim();
   if (here) {
@@ -617,11 +614,28 @@ async function loadLayer(action) {
   }
   if (els.radius.value) params.set("radius", els.radius.value);
   if (DATED_ACTIONS.includes(action) && els.since.value) params.set("since", els.since.value);
+  return params;
+}
+
+async function loadLayer(action) {
+  const layer = layerFor(action);
+  if (!layer) return;
+  const token = ++loadToken;
+  const url = `/api/globe?${layerParams(action).toString()}`;
+  const saved = layerCache.get(url);
+  const cached = Boolean(saved && Date.now() - saved.at < LAYER_CACHE_MS);
+  if (!cached) setStatus(`Cerco ${layer.label.toLowerCase()}…`);
   try {
-    const response = await fetch(`/api/globe?${params.toString()}`, { cache: "no-store" });
-    const data = await response.json().catch(() => ({}));
-    if (token !== loadToken) return;
-    if (!response.ok) throw new Error(data.error || "Dati non disponibili.");
+    let data;
+    if (cached) {
+      data = saved.data;
+    } else {
+      const response = await fetch(url, { cache: "no-store" });
+      data = await response.json().catch(() => ({}));
+      if (token !== loadToken) return;
+      if (!response.ok) throw new Error(data.error || "Dati non disponibili.");
+      layerCache.set(url, { at: Date.now(), data });
+    }
     const items = Array.isArray(data.items) ? data.items : [];
     if (action === "radar") {
       showRadar(data);
@@ -655,6 +669,21 @@ async function loadLayer(action) {
     const message = error.message || "Dati non disponibili.";
     setStatus(message);
     renderPanelError(layer, message);
+  }
+}
+
+/* Overpass is the slow source of the rail: asked once in the background after
+   the first layer is on screen, the cameras open instantly when picked. */
+async function prefetchCameras() {
+  if (!layerFor("cameras")) return;
+  const url = `/api/globe?${layerParams("cameras").toString()}`;
+  if (layerCache.has(url)) return;
+  try {
+    const response = await fetch(url, { cache: "no-store" });
+    if (!response.ok) return;
+    layerCache.set(url, { at: Date.now(), data: await response.json() });
+  } catch {
+    /* the layer asks again when it is picked */
   }
 }
 
@@ -1460,7 +1489,7 @@ function init() {
   createMap();
   /* Both paths behave the same: on a slow style load addLayer waits for it and
      the first fetch lands in pendingData until the layers exist. */
-  loadLayer(activeAction);
+  loadLayer(activeAction).then(prefetchCameras);
 }
 
 els.here.addEventListener("click", locateMe);

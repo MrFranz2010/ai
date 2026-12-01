@@ -638,6 +638,34 @@ class AppRouteTests(unittest.TestCase):
         self.assertEqual([item["title"] for item in again],
                          [item["title"] for item in first])
 
+    def test_the_rail_lists_each_source_only_once(self):
+        script = (app.APP_DIR / "web" / "globe.js").read_text(encoding="utf-8")
+        # Aerei and Telecamere were in both sections, and Starlink was a second
+        # satellite button: the rail must show one entry per thing.
+        self.assertNotIn('{ action: "planes"', script)
+        self.assertNotIn('{ action: "webcams"', script)
+        self.assertNotIn('{ action: "starlink"', script)
+        for label in ('label: "Aerei"', 'label: "Telecamere"', 'label: "Satelliti"'):
+            self.assertEqual(script.count(label), 1, label)
+
+    def test_the_globe_draws_a_camera_layer_it_already_has(self):
+        script = (app.APP_DIR / "web" / "globe.js").read_text(encoding="utf-8")
+        # The client keeps the last answer per URL and asks for the cameras once
+        # in the background, so picking them does not wait for Overpass.
+        self.assertIn("layerCache", script)
+        self.assertIn("prefetchCameras", script)
+
+    def test_the_camera_race_stops_at_its_deadline(self):
+        def stalled(url, data=None, timeout=None):
+            time.sleep(3)
+            raise RuntimeError("Il servizio non risponde.")
+
+        with patch("app._globe_request", side_effect=stalled):
+            started = time.monotonic()
+            with self.assertRaises(RuntimeError):
+                app._overpass_race("query", timeout=0.4)
+        self.assertLess(time.monotonic() - started, 2.0)
+
     def test_the_globe_endpoint_rejects_an_unknown_layer(self):
         with self.assertRaises(HTTPError) as raised:
             urlopen(f"{self.base_url}/api/globe?action=boh")
