@@ -65,8 +65,9 @@ const LAYERS = [
 const SATELLITE_ACTIONS = ["satellites", "starlink"];
 const DATED_ACTIONS = ["events", "earthquakes"];
 const CLUSTER_ACTIONS = ["events", "earthquakes"];
-const REFRESH_ACTIONS = ["flights", "military", "events"];
+const REFRESH_ACTIONS = ["flights", "military", "events", "radar"];
 const REFRESH_MS = 60 * 1000;
+const RADAR_REFRESH_MS = 5 * 60 * 1000;
 let refreshTimer = null;
 let here = null;
 
@@ -616,10 +617,11 @@ async function loadLayer(action) {
       closePanel();
       setStatus(
         data.time
-          ? `Radar meteo: ultimo frame delle ${new Date(data.time * 1000).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })}.`
-          : "Radar meteo aggiornato.",
+          ? `Radar meteo: ultimo frame delle ${new Date(data.time * 1000).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })}. Le macchie compaiono dove piove.`
+          : "Radar meteo aggiornato. Le macchie compaiono dove piove.",
       );
       setLayerCount(action, "");
+      scheduleRefresh(action);
       return;
     }
     if (SATELLITE_ACTIONS.includes(action)) startSatellites(items, action);
@@ -747,13 +749,19 @@ function showRadar(data) {
   }
   stopRadarPlay();
   const id = "globe-radar";
-  if (map.getSource(id)) {
-    map.getSource(id).setTiles([radarSteps[radarSteps.length - 1].tiles]);
+  /* RainViewer stops at zoom 7 and answers blank tiles above it: without this
+     cap the radar disappears as soon as you zoom into a city. */
+  const existing = map.getSource(id);
+  if (existing && existing.maxzoom === 7) {
+    existing.setTiles([radarSteps[radarSteps.length - 1].tiles]);
   } else {
+    if (map.getLayer(id)) map.removeLayer(id);
+    if (existing) map.removeSource(id);
     map.addSource(id, {
       type: "raster",
-      tiles: [data.tiles],
+      tiles: [radarSteps[radarSteps.length - 1].tiles],
       tileSize: 256,
+      maxzoom: 7,
       attribution: "Radar © RainViewer",
     });
     map.addLayer({
@@ -795,9 +803,16 @@ function stopRefresh() {
 function scheduleRefresh(action) {
   stopRefresh();
   if (!REFRESH_ACTIONS.includes(action)) return;
+  const delay = action === "radar" ? RADAR_REFRESH_MS : REFRESH_MS;
   refreshTimer = window.setTimeout(() => {
-    if (activeAction === action && !document.hidden) loadLayer(action);
-  }, REFRESH_MS);
+    if (activeAction !== action || document.hidden) return;
+    /* A new frame list must not cut the animation the person is watching. */
+    if (action === "radar" && radarTimer) {
+      scheduleRefresh(action);
+      return;
+    }
+    loadLayer(action);
+  }, delay);
 }
 
 function locateMe() {
