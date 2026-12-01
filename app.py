@@ -22,7 +22,9 @@ import unicodedata
 import uuid
 import xml.etree.ElementTree as ET
 import zipfile
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import (
+    ThreadPoolExecutor, TimeoutError as FuturesTimeout, as_completed,
+)
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -6679,8 +6681,9 @@ def globe_earthquakes(since_hours=0):
     return _globe_cached(("earthquakes", feed), build)
 
 
-def _overpass_race(query, timeout=12):
-    """The first mirror that answers wins; a slow one must not hold the layer."""
+def _overpass_race(query, timeout=8):
+    """The first mirror that answers wins, but never later than the deadline:
+    a mirror that trickles for half a minute must not hold the whole layer."""
     body = urlencode({"data": query})
     pool = ThreadPoolExecutor(max_workers=len(OVERPASS_ENDPOINTS))
     pending = {
@@ -6688,11 +6691,13 @@ def _overpass_race(query, timeout=12):
         for endpoint in OVERPASS_ENDPOINTS
     }
     try:
-        for future in as_completed(pending):
+        for future in as_completed(pending, timeout=timeout):
             try:
                 return json.loads(future.result())
             except Exception:  # noqa: BLE001 - the next mirror may answer
                 continue
+    except FuturesTimeout:
+        pass
     finally:
         for future in pending:
             future.cancel()
@@ -6708,7 +6713,7 @@ def globe_cameras(lat, lon, radius_km):
     delta = max(0.05, min(0.2, min(radius_km, 22.0) / 111.0))
     bbox = f"{lat - delta:.4f},{lon - delta:.4f},{lat + delta:.4f},{lon + delta:.4f}"
     query = (
-        '[out:json][timeout:15];'
+        '[out:json][timeout:10];'
         f'node["man_made"="surveillance"]({bbox});'
         "out 150;"
     )
@@ -6735,7 +6740,9 @@ def globe_cameras(lat, lon, radius_km):
         return items
 
     try:
-        return _globe_cached(key, build, seconds=600)
+        # OSM changes slowly: ten minutes meant a cold Overpass call every few
+        # minutes of clicking, and every cold call is a slow one.
+        return _globe_cached(key, build, seconds=1800)
     except RuntimeError:
         # A busy mirror must not empty the layer once it has an answer.
         stale = _globe_stale(key)
