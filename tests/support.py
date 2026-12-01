@@ -38,5 +38,7 @@ def assert_globe_features(case, base_url):
         "Chiedi a NOKK di questo punto",
         "maxzoom: 7",
         "RADAR_REFRESH_MS",
+        "syncMapPadding",
+        "lastCenter",
     ):
         case.assertIn(marker, script)
