@@ -1099,23 +1099,25 @@ els.speakReplies.addEventListener("change", () => {
 });
 
 function currentTheme() {
+  if (window.nokkTheme) return window.nokkTheme.current().id;
   return document.documentElement.dataset.theme === "light" ? "light" : "dark";
 }
 
 function applyTheme(value) {
-  const theme = value === "light" ? "light" : "dark";
-  document.documentElement.dataset.theme = theme;
+  if (window.nokkTheme) {
+    window.nokkTheme.apply(value);
+  } else {
+    const theme = value === "light" ? "light" : "dark";
+    document.documentElement.dataset.theme = theme;
+  }
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = theme === "light" ? "#f4f8fa" : "#191817";
+  const isLight = document.documentElement.dataset.theme === "light";
+  if (meta && !window.nokkTheme) meta.content = isLight ? "#f4f8fa" : "#191817";
+  if (els.themeSelect) els.themeSelect.value = currentTheme();
 }
 
 els.themeSelect.addEventListener("change", () => {
   applyTheme(els.themeSelect.value);
-  try {
-    localStorage.setItem("nokk-theme", currentTheme());
-  } catch {
-    /* private mode */
-  }
 });
 
 /* Buttons, wake lock and connectivity */
@@ -1185,7 +1187,7 @@ window.addEventListener("offline", updateConnection);
 
 /* Boot */
 
-applyTheme(document.documentElement.dataset.theme);
+applyTheme(window.nokkTheme ? window.nokkTheme.stored() : document.documentElement.dataset.theme);
 renderRails();
 pullSharedStream();
 loadPlanner();

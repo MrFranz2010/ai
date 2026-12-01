@@ -193,6 +193,8 @@ const weatherEnabledInput = document.querySelector("#weather-enabled");
 const weatherCityInput = document.querySelector("#weather-city");
 const exportDataButton = document.querySelector("#export-data");
 const themeToggle = document.querySelector("#theme-toggle");
+const themeSelect = document.querySelector("#theme-select");
+const themeSwatches = document.querySelector("#theme-swatches");
 const launcherOverlay = document.querySelector("#launcher-overlay");
 const launcherInput = document.querySelector("#launcher-input");
 const launcherResults = document.querySelector("#launcher-results");
@@ -1560,17 +1562,50 @@ function setAiMuted(muted, announce = true) {
 }
 
 function setTheme(theme) {
-  const isDark = theme !== "light";
+  const chosen = window.nokkTheme ? window.nokkTheme.apply(theme) : null;
+  const isDark = chosen ? chosen.mode === "dark" : theme !== "light";
+  const id = chosen ? chosen.id : (isDark ? "dark" : "light");
   document.documentElement.dataset.theme = isDark ? "dark" : "light";
-  themeToggle.querySelector("span:last-child").textContent = isDark ? "Tema scuro" : "Tema chiaro";
+  const label = chosen ? chosen.label : (isDark ? "Notturno" : "Chiaro");
+  themeToggle.querySelector("span:last-child").textContent = label;
   setIcon(themeToggle.querySelector("span:first-child"), isDark ? "moon" : "sun");
-  themeToggle.setAttribute("aria-label", isDark ? "Attiva tema chiaro" : "Attiva tema scuro");
-  themeToggle.title = isDark ? "Attiva tema chiaro" : "Attiva tema scuro";
-  document.querySelector('meta[name="theme-color"]').content = isDark ? "#191817" : "#f4f8fa";
+  themeToggle.setAttribute("aria-label", "Cambia tema");
+  themeToggle.title = `Tema: ${label}`;
+  if (!chosen) {
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.content = isDark ? "#191817" : "#f4f8fa";
+  }
+  if (themeSelect) themeSelect.value = id;
+  if (themeSwatches) {
+    for (const button of themeSwatches.querySelectorAll("[data-theme-id]")) {
+      button.setAttribute("aria-pressed", String(button.dataset.themeId === id));
+    }
+  }
   try {
-    localStorage.setItem("nokk-theme", isDark ? "dark" : "light");
+    localStorage.setItem("nokk-theme", id);
   } catch (error) {
     console.warn("Preferenza tema non salvata:", error);
+  }
+}
+
+function renderThemeSwatches() {
+  if (!themeSwatches || !window.nokkTheme) return;
+  themeSwatches.replaceChildren();
+  const active = window.nokkTheme.current().id;
+  for (const theme of window.nokkTheme.THEMES) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "theme-swatch";
+    button.dataset.themeId = theme.id;
+    button.setAttribute("aria-pressed", String(theme.id === active));
+    button.setAttribute("aria-label", `Tema ${theme.label}`);
+    button.title = theme.label;
+    const dot = document.createElement("span");
+    dot.className = "theme-swatch-dot";
+    dot.style.background = theme.color;
+    button.append(dot, document.createTextNode(theme.label));
+    button.addEventListener("click", () => setTheme(theme.id));
+    themeSwatches.append(button);
   }
 }
 
@@ -3249,10 +3284,15 @@ document.addEventListener("keydown", (event) => {
   }
 });
 themeToggle.addEventListener("click", () => {
-  setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+  const current = window.nokkTheme ? window.nokkTheme.current() : null;
+  setTheme(current && current.mode === "light" ? "dark" : "light");
 });
+if (themeSelect) {
+  themeSelect.addEventListener("change", () => setTheme(themeSelect.value));
+}
 try {
-  setTheme(localStorage.getItem("nokk-theme") || "dark");
+  setTheme(window.nokkTheme ? window.nokkTheme.stored() : (localStorage.getItem("nokk-theme") || "dark"));
+  renderThemeSwatches();
 } catch (error) {
   console.warn("Preferenza tema non disponibile:", error);
   setTheme("dark");

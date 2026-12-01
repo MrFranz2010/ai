@@ -461,3 +461,16 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   .globe-credit { display: none; }
   .globe-brand-sub { display: none; }
 }
+
+/* Conteggio per livello e pulsante "Vicino a me" */
+.globe-layer-count {
+  min-width: 18px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--panel-hover);
+  color: var(--muted);
+  font-size: 10px;
+  text-align: center;
+}
+.globe-layer-count[hidden] { display: none; }
+#globe-here { width: 100%; }

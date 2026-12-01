@@ -6083,7 +6083,7 @@ globe_cache = {}
 globe_cache_lock = threading.Lock()
 GLOBE_ACTIONS = (
     "flights", "military", "satellites", "cameras",
-    "earthquakes", "radio",
+    "earthquakes", "radio", "events", "radar", "starlink",
 )
 OVERPASS_ENDPOINTS = (
     "https://overpass-api.de/api/interpreter",
@@ -6333,15 +6333,20 @@ def globe_radio(lat, lon):
     return _globe_cached(("radio", round(lat, 1), round(lon, 1)), build)
 
 
-def globe_satellites():
+def globe_satellites(group="stations"):
+    """TLE from CelesTrak: the station catalogue or the Starlink shell."""
+    group = "starlink" if group == "starlink" else "stations"
+    limit = 160 if group == "starlink" else 80
+
     def build():
         text = _globe_request(
-            "https://celestrak.org/NORAD/elements/gp.php?GROUP=stations&FORMAT=tle"
+            "https://celestrak.org/NORAD/elements/gp.php"
+            f"?GROUP={group}&FORMAT=tle"
         )
         lines = [line.strip() for line in text.splitlines() if line.strip()]
         items = []
         index = 0
-        while index + 2 < len(lines) and len(items) < 80:
+        while index + 2 < len(lines) and len(items) < limit:
             name, line1, line2 = lines[index:index + 3]
             if line1.startswith("1 ") and line2.startswith("2 "):
                 items.append({"title": name, "line1": line1, "line2": line2})
@@ -6350,7 +6355,75 @@ def globe_satellites():
                 index += 1
         return items
 
-    return _globe_cached(("satellites",), build, seconds=GLOBE_CACHE_SECONDS * 10)
+    return _globe_cached(
+        ("satellites", group), build, seconds=GLOBE_CACHE_SECONDS * 10
+    )
+
+
+def globe_events():
+    """Natural events worldwide, from NASA EONET (no key needed)."""
+    def build():
+        payload = json.loads(_globe_request(
+            "https://eonet.gsfc.nasa.gov/api/v3/events?status=open&limit=400"
+        ))
+        items = []
+        for event in payload.get("events") or []:
+            if not isinstance(event, dict):
+                continue
+            geometry = (event.get("geometry") or [{}])[-1]
+            if not isinstance(geometry, dict):
+                continue
+            coordinates = geometry.get("coordinates") or []
+            lat = lon = None
+            if geometry.get("type") == "Point":
+                if len(coordinates) >= 2:
+                    lon, lat = coordinates[0], coordinates[1]
+            elif geometry.get("type") == "Polygon":
+                ring = coordinates[0] if coordinates else []
+                point = ring[0] if ring else []
+                if len(point) >= 2:
+                    lon, lat = point[0], point[1]
+            if not isinstance(lat, (int, float)) or not isinstance(lon, (int, float)):
+                continue
+            categories = event.get("categories") or []
+            category = ""
+            if categories and isinstance(categories[0], dict):
+                category = str(categories[0].get("title") or "")
+            date = str(geometry.get("date") or "")[:10]
+            meta = " · ".join(filter(None, (category, date)))
+            items.append({
+                "lat": float(lat), "lon": float(lon), "kind": "event",
+                "title": str(event.get("title") or "Evento naturale"),
+                "meta": meta,
+            })
+            if len(items) >= 400:
+                break
+        return items
+
+    return _globe_cached(("events",), build, seconds=300)
+
+
+def globe_radar():
+    """The latest RainViewer radar frame: a raster overlay, not points."""
+    def build():
+        payload = json.loads(_globe_request(
+            "https://api.rainviewer.com/public/weather-maps.json"
+        ))
+        past = ((payload.get("radar") or {}).get("past")) or []
+        if not past:
+            raise RuntimeError("Il radar meteo non ha frame disponibili.")
+        frame = past[-1] or {}
+        host = str(payload.get("host") or "https://tilecache.rainviewer.com").rstrip("/")
+        path = str(frame.get("path") or "")
+        if not host.startswith("https://") or not path.startswith("/"):
+            raise RuntimeError("Il radar meteo ha risposto in modo inatteso.")
+        return {
+            "tiles": f"{host}{path}/256/{{z}}/{{x}}/{{y}}/2/1_1.png",
+            "time": frame.get("time"),
+            "frames": len(past),
+        }
+
+    return _globe_cached(("radar",), build, seconds=300)
 
 
 def globe_data(values):
@@ -6362,20 +6435,26 @@ def globe_data(values):
         )
     lat, lon, name = _globe_center(values)
     radius = _globe_radius(values.get("radius"))
-    world_wide = action in ("satellites", "earthquakes")
+    world_wide = action in ("satellites", "starlink", "earthquakes", "events", "radar")
     if action == "flights":
         items = globe_flights(lat, lon, radius)
     elif action == "military":
         items = globe_military(lat, lon, radius)
     elif action == "earthquakes":
         items = globe_earthquakes()
+    elif action == "events":
+        items = globe_events()
     elif action == "cameras":
         items = globe_cameras(lat, lon, radius)
     elif action == "radio":
         items = globe_radio(lat, lon)
+    elif action == "starlink":
+        items = globe_satellites("starlink")
+    elif action == "radar":
+        items = []
     else:
         items = globe_satellites()
-    return {
+    result = {
         "action": action,
         "center": {"lat": lat, "lon": lon, "name": name},
         "radius_km": radius,
@@ -6383,6 +6462,11 @@ def globe_data(values):
         "count": len(items),
         "items": items,
     }
+    if action == "radar":
+        radar = globe_radar()
+        result.update(tiles=radar["tiles"], time=radar["time"], frames=radar["frames"])
+        result["count"] = radar["frames"]
+    return result
 
 
 # God's Eye View (github.com/bilawalsidhu/gods-eye-view) runs on the same
@@ -7914,6 +7998,7 @@ class AppHandler(BaseHTTPRequestHandler):
             "/globe/": (APP_DIR / "web" / "globe.html", "text/html; charset=utf-8"),
             "/globe.js": (APP_DIR / "web" / "globe.js", "text/javascript; charset=utf-8"),
             "/globe.css": (APP_DIR / "web" / "globe.css", "text/css; charset=utf-8"),
+            "/theme.js": (APP_DIR / "web" / "theme.js", "text/javascript; charset=utf-8"),
             "/app.js": (APP_DIR / "web" / "app.js", "text/javascript; charset=utf-8"),
             "/style.css": (APP_DIR / "web" / "style.css", "text/css; charset=utf-8"),
             "/maplibre-gl.js": (
