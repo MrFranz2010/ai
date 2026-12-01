@@ -576,3 +576,31 @@ html[data-hub-layout="compact"] .clock-time { font-size: 30px; }
 /* Occhio di dio a schermo pieno: su telefono il globo sta sopra i risultati. */
 @media (max-width: 860px) {
 }
+
+/* What is happening around home: the hub's window on the globe. */
+
+.nearby-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+.nearby-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  text-decoration: none;
+  font-size: 13px;
+}
+.nearby-row:hover { background: var(--panel-hover); }
+.nearby-count {
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+  font-weight: 600;
+}

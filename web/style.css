@@ -2848,3 +2848,6 @@ a.message-attachment:hover { border-color: var(--text); }
   border-radius: 50%;
   border: 1px solid var(--border);
 }
+
+.message.streaming .message-body { color: var(--text); }
+.message-streaming { margin: 0; white-space: pre-wrap; }

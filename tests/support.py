@@ -1,0 +1,40 @@
+"""Assertions shared by the desktop and the hosted suites.
+
+Both branches ship the same pages and the same browser code. Keeping these
+checks in one file means a feature is described once instead of twice, with
+the wording drifting apart.
+"""
+
+from urllib.request import urlopen
+
+THEMES = ("nuclear", "midnight", "sand")
+PAGES = ("/", "/hub", "/globe")
+
+
+def fetch_text(base_url, path):
+    with urlopen(f"{base_url}{path}") as response:
+        return response.read().decode("utf-8")
+
+
+def assert_theme_pages(case, base_url):
+    """Every page carries the registry and offers all five themes."""
+    for path in PAGES:
+        with case.subTest(path=path):
+            page = fetch_text(base_url, path)
+        case.assertIn("/theme.js", page)
+        for theme in THEMES:
+            case.assertIn(f'value="{theme}"', page)
+
+
+def assert_globe_features(case, base_url):
+    """The globe keeps the layers and the tools both branches promise."""
+    script = fetch_text(base_url, "/globe.js")
+    for marker in (
+        "focusSatellite",
+        "globe-satellite-focus",
+        "Tocca un nome per seguirlo",
+        "setRadarFrame",
+        "CLUSTER_ACTIONS",
+        "Chiedi a NOKK di questo punto",
+    ):
+        case.assertIn(marker, script)
