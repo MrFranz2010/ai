@@ -70,6 +70,7 @@ const REFRESH_MS = 60 * 1000;
 const RADAR_REFRESH_MS = 5 * 60 * 1000;
 let refreshTimer = null;
 let here = null;
+let lastCenter = null;
 
 const TOOLS = [
   { action: "images", label: "Immagini", source: "Wikipedia" },
@@ -209,10 +210,10 @@ function collection(items) {
 function circleRadius(radius) {
   return [
     "interpolate", ["linear"], ["zoom"],
-    1, Math.max(2, radius * 0.6),
-    6, radius,
-    12, radius * 1.7,
-    16, radius * 2.1,
+    1, Math.max(4, radius * 0.9),
+    6, Math.max(5, radius * 1.4),
+    12, radius * 2.2,
+    16, radius * 2.8,
   ];
 }
 
@@ -298,12 +299,12 @@ function buildGlobeLayers() {
         paint: {
           "circle-radius": [
             "step", ["get", "point_count"],
-            10, 5, 14, 20, 18,
+            13, 5, 17, 15, 21, 40, 26,
           ],
           "circle-color": cssVar(layer.color, "#9b8cff"),
-          "circle-opacity": 0.32,
-          "circle-stroke-width": 2,
-          "circle-stroke-color": cssVar(layer.color, "#9b8cff"),
+          "circle-opacity": 0.9,
+          "circle-stroke-width": 2.4,
+          "circle-stroke-color": "rgba(6, 8, 12, .92)",
         },
       });
     }
@@ -316,9 +317,9 @@ function buildGlobeLayers() {
       paint: {
         "circle-radius": circleRadius(layer.radius),
         "circle-color": cssVar(layer.color, "#9b8cff"),
-        "circle-opacity": 0.92,
-        "circle-stroke-width": 1,
-        "circle-stroke-color": "rgba(8, 10, 14, .8)",
+        "circle-opacity": 1,
+        "circle-stroke-width": 1.6,
+        "circle-stroke-color": "rgba(6, 8, 12, .9)",
       },
     });
   }
@@ -599,6 +600,11 @@ async function loadLayer(action) {
     params.set("lon", here.lon.toFixed(4));
   } else if (city) {
     params.set("city", city);
+  } else if (lastCenter) {
+    /* Switching layer keeps looking where the last result was, not where a
+       world layer happened to move the globe. */
+    params.set("lat", lastCenter.lat.toFixed(4));
+    params.set("lon", lastCenter.lon.toFixed(4));
   } else if (map) {
     const center = map.getCenter();
     params.set("lat", center.lat.toFixed(4));
@@ -626,8 +632,12 @@ async function loadLayer(action) {
     }
     if (SATELLITE_ACTIONS.includes(action)) startSatellites(items, action);
     else applyData(action, items);
-    focusOn(data, items, action);
+    /* The panel opens first: the points are then fitted in the space it leaves. */
     renderPanel(action, data);
+    focusOn(data, items, action);
+    if (data.center && Number.isFinite(data.center.lat) && Number.isFinite(data.center.lon)) {
+      lastCenter = { lat: data.center.lat, lon: data.center.lon };
+    }
     layerSummary = summary(data, layer);
     setStatus(summaryText(action, layerSummary));
     setLayerCount(action, items.length);
@@ -645,9 +655,22 @@ function summary(data, layer) {
   return `${data.count || 0} ${layer.label.toLowerCase()}${place}.`;
 }
 
+function panelInset() {
+  const none = { right: 0, bottom: 0 };
+  if (!els.panel || els.panel.hidden) return none;
+  const box = els.panel.getBoundingClientRect();
+  if (!box.width || !box.height) return none;
+  /* On a phone the panel is a bottom sheet, not a column on the right. */
+  if (box.width > window.innerWidth * 0.6) {
+    return { right: 0, bottom: Math.min(Math.round(box.height) + 24, Math.round(window.innerHeight * 0.45)) };
+  }
+  return { right: Math.round(box.width) + 24, bottom: 0 };
+}
+
 function focusOn(data, items, action) {
   if (!map) return;
   const center = data.center || {};
+  const inset = panelInset();
   const points = items.filter(
     (item) => Number.isFinite(item.lat) && Number.isFinite(item.lon),
   );
@@ -668,9 +691,24 @@ function focusOn(data, items, action) {
     return;
   }
   if (data.viewport === "world") {
-    const bounds = new maplibregl.LngLatBounds();
-    for (const point of points) bounds.extend([point.lon, point.lat]);
-    map.fitBounds(bounds, { padding: 80, maxZoom: 4, duration: 800 });
+    /* fitBounds is unreliable on the globe projection, so the sphere is
+       centred on the data and sized to the space the panel leaves free. */
+    let sin = 0;
+    let cos = 0;
+    for (const point of points) {
+      const rad = (point.lon * Math.PI) / 180;
+      sin += Math.sin(rad);
+      cos += Math.cos(rad);
+    }
+    const lon = (Math.atan2(sin / points.length, cos / points.length) * 180) / Math.PI;
+    const lat = points.reduce((sum, point) => sum + point.lat, 0) / points.length;
+    const stage = map.getContainer().getBoundingClientRect();
+    const free = Math.max(
+      200,
+      Math.min(stage.width - inset.right - 80, stage.height - inset.bottom - 100),
+    );
+    const zoom = Math.max(0.8, Math.min(4, Math.log2((free * 0.82) / 81.5)));
+    map.flyTo({ center: [lon, lat], zoom, duration: 800 });
     return;
   }
   if (points.length === 1) {
@@ -679,9 +717,8 @@ function focusOn(data, items, action) {
   }
   const bounds = new maplibregl.LngLatBounds();
   for (const point of points) bounds.extend([point.lon, point.lat]);
-  const wide = window.innerWidth > 960;
   map.fitBounds(bounds, {
-    padding: { top: 90, bottom: 70, left: 70, right: wide ? 340 : 60 },
+    padding: { top: 90, bottom: 70, left: 70, right: 60 },
     maxZoom: 12,
     duration: 800,
   });
@@ -843,15 +880,25 @@ function locateMe() {
 
 /* Results panel */
 
+/* The map keeps its centre in the space the panel leaves free, so the
+   markers are never hidden behind it. */
+function syncMapPadding() {
+  if (!map) return;
+  const inset = panelInset();
+  map.setPadding({ top: 0, bottom: inset.bottom, left: 0, right: inset.right });
+}
+
 function openPanel(title) {
   els.panelTitle.textContent = title;
   els.panel.hidden = false;
+  syncMapPadding();
 }
 
 function closePanel() {
   stopSatelliteFocus();
   els.panel.hidden = true;
   els.panelBody.replaceChildren();
+  syncMapPadding();
 }
 
 function itemRow(item, onClick) {
