@@ -6544,15 +6544,59 @@ def _globe_aircraft(rows, kind, limit=800):
     return items
 
 
+def _globe_opensky_aircraft(lat, lon, radius_km):
+    """OpenSky as the second source: readsb-style rows from its states."""
+    span = max(0.05, radius_km / 111.0)
+    lon_span = span / max(0.1, math.cos(math.radians(lat)))
+    payload = json.loads(_globe_request(
+        "https://opensky-network.org/api/states/all"
+        f"?lamin={lat - span:.4f}&lamax={lat + span:.4f}"
+        f"&lomin={lon - lon_span:.4f}&lomax={lon + lon_span:.4f}",
+        timeout=20,
+    ))
+    rows = []
+    for state in payload.get("states") or []:
+        if not isinstance(state, list) or len(state) < 14:
+            continue
+        state_lon, state_lat = state[5], state[6]
+        if not isinstance(state_lat, (int, float)) or not isinstance(state_lon, (int, float)):
+            continue
+        if _globe_distance_km(lat, lon, state_lat, state_lon) > radius_km:
+            continue
+        altitude = state[13] if isinstance(state[13], (int, float)) else state[7]
+        speed = state[9]
+        rows.append({
+            "lat": float(state_lat),
+            "lon": float(state_lon),
+            "flight": str(state[1] or "").strip() or str(state[0] or "").upper(),
+            "hex": str(state[0] or ""),
+            "alt_baro": altitude * 3.28084 if isinstance(altitude, (int, float)) else None,
+            "gs": speed * 1.94384 if isinstance(speed, (int, float)) else None,
+        })
+    return _globe_aircraft(rows, "plane")
+
+
 def globe_flights(lat, lon, radius_km):
     nm = max(10, min(250, int(round(radius_km / 1.852))))
     key = ("flights", round(lat, 2), round(lon, 2), nm)
 
     def build():
-        payload = json.loads(_globe_request(
-            f"https://api.adsb.lol/v2/point/{lat:.4f}/{lon:.4f}/{nm}"
-        ))
-        return _globe_aircraft(payload.get("ac"), "plane")
+        failures = []
+        try:
+            payload = json.loads(_globe_request(
+                f"https://api.adsb.lol/v2/point/{lat:.4f}/{lon:.4f}/{nm}"
+            ))
+            items = _globe_aircraft(payload.get("ac"), "plane")
+            if items:
+                return items
+            failures.append("adsb.lol non ha aerei in zona")
+        except Exception as error:  # noqa: BLE001 - the next source may answer
+            failures.append(f"adsb.lol: {error}")
+        try:
+            return _globe_opensky_aircraft(lat, lon, radius_km)
+        except Exception as error:  # noqa: BLE001 - report the reason instead
+            failures.append(f"OpenSky: {error}")
+        raise RuntimeError("Aerei non disponibili: " + "; ".join(failures))
 
     return _globe_cached(key, build)
 

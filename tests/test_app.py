@@ -473,6 +473,21 @@ class AppRouteTests(unittest.TestCase):
             })
         self.assertEqual([item["title"] for item in data["items"]], ["Tempesta di oggi"])
 
+    def test_the_globe_falls_back_to_opensky_for_flights(self):
+        def feed(url, *args, **kwargs):
+            if "adsb.lol" in url:
+                raise RuntimeError("adsb.lol non raggiungibile")
+            return json.dumps({"states": [[
+                "abc123", "TEST123", "Italy", 1, 1, 9.19, 45.46, 10000,
+                False, 200, 90, 0, None, 10000, "1234", False, 0,
+            ]]})
+
+        app.globe_cache.clear()
+        with patch("app._globe_request", side_effect=feed):
+            items = app.globe_flights(45.46, 9.19, 180)
+        self.assertEqual(items[0]["title"], "TEST123")
+        self.assertIn("10000 m", items[0]["meta"])
+
     def test_the_globe_lists_what_is_nearby(self):
         app.globe_cache.clear()
         with patch("app.load_config_file", return_value={"weather_city": ""}):
