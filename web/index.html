@@ -384,6 +384,20 @@
                       <span>Leggi automaticamente le risposte</span>
                     </label>
                     <p class="field-help">La sintesi vocale usa le voci disponibili nel browser.</p>
+                    <label for="tts-voice">Voce della sintesi</label>
+                    <select id="tts-voice">
+                      <option value="">Voce predefinita del browser</option>
+                    </select>
+                    <div class="voice-tuning">
+                      <label for="tts-rate">Velocità <output id="tts-rate-value">1.00×</output></label>
+                      <input id="tts-rate" type="range" min="0.5" max="2" step="0.05" value="1">
+                      <label for="tts-pitch">Tono <output id="tts-pitch-value">1.00</output></label>
+                      <input id="tts-pitch" type="range" min="0.5" max="2" step="0.05" value="1">
+                    </div>
+                    <div class="telegram-actions">
+                      <button class="telegram-action" id="tts-test" type="button">Prova voce</button>
+                    </div>
+                    <p class="field-help" id="tts-test-status" role="status"></p>
                     <p class="field-help voice-privacy">Il riconoscimento vocale usa il servizio del browser e può inviare l’audio a terzi. L’indicatore nella chat mostra quando il microfono è attivo.</p>
                   </div>
                 </section>
