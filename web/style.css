@@ -1179,8 +1179,8 @@ a.message-attachment:hover { border-color: var(--text); }
 .settings-card select option { color: #202428; background: #fff; }
 :root[data-theme="dark"] .settings-card select { color-scheme: dark; }
 :root[data-theme="dark"] .settings-card select option {
-  color: #e9e7e1;
-  background: #1a1a18;
+  color: #e3f1f1;
+  background: #08161d;
 }
 
 .task-app-heading {
@@ -3268,4 +3268,20 @@ a:focus-visible {
 :root[data-skin="studio"] .welcome-copy {
   font-family: "Segoe UI", system-ui, sans-serif;
   font-style: normal;
+}
+
+/* Le tendine seguono la tavolozza della pagina, voci comprese. */
+:root[data-theme] select option {
+  color: var(--text);
+  background-color: var(--panel);
+}
+:root[data-theme="dark"] #settings-form select option {
+  color: #e3f1f1;
+  background-color: #08161d;
+}
+:root[data-skin] .settings-card select option,
+:root[data-skin] .hub-settings-field select option,
+:root[data-skin] .globe-field select option {
+  color: var(--text);
+  background-color: var(--page);
 }
