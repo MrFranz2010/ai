@@ -132,6 +132,11 @@ let lastView = null;
 let lastInsetKey = "";
 let resizeTimer = null;
 let stream = { url: "", name: "" };
+let inspectedPoint = null;
+let panelPinned = false;
+let measuring = false;
+let measureFrom = null;
+let measureTo = null;
 
 /* Settings kept on this device: the chosen layer, the city and the radius. */
 
@@ -292,6 +297,170 @@ function pinRadius(radius) {
   return Math.max(3.2, radius * Math.min(2, Math.max(1, zoom / 5)));
 }
 
+/* Where a point really is on this screen, or nothing.
+
+   On a globe the far half of the world is hidden by the sphere, but it still
+   projects onto the very same pixels as the near half. Only the angular
+   distance was checked, and only while zoomed out, so zooming in made pins on
+   the other side of the planet clickable over empty ocean. Unprojecting the
+   pixel tells which place MapLibre thinks it is drawing there: when it is not
+   the point's own place, the point is behind the horizon. */
+function projectVisible(item, width, height) {
+  if (!map || !item || !Number.isFinite(item.lat) || !Number.isFinite(item.lon)) {
+    return null;
+  }
+  const centre = map.getCenter();
+  if (angularDistance(centre.lat, centre.lng, item.lat, item.lon) > 86) return null;
+  let point;
+  try {
+    point = map.project([item.lon, item.lat]);
+  } catch {
+    return null;
+  }
+  if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return null;
+  if (point.x < -30 || point.y < -30 || point.x > width + 30 || point.y > height + 30) {
+    return null;
+  }
+  let under;
+  try {
+    under = map.unproject(point);
+  } catch {
+    return null;
+  }
+  if (!under || !Number.isFinite(under.lat) || !Number.isFinite(under.lng)) return null;
+  if (angularDistance(under.lat, under.lng, item.lat, item.lon) > 5) return null;
+  return point;
+}
+
+/* Aircraft trails, like the fading line God's Eye View leaves behind a plane.
+   The feed only says where a plane is now, so the line is the path this page
+   has seen it fly: it grows while the layer stays open and it is dropped after
+   ten minutes without a sighting. */
+const PLANE_TRAIL_POINTS = 24;
+const PLANE_TRAIL_STALE_MS = 10 * 60 * 1000;
+const PLANE_TRAIL_LAYERS = ["flights", "military"];
+const planeTrails = new Map();
+
+function trackPlanes(action, items) {
+  if (!PLANE_TRAIL_LAYERS.includes(action)) return;
+  const now = Date.now();
+  const seen = new Set();
+  for (const item of items) {
+    if (!Number.isFinite(item.lat) || !Number.isFinite(item.lon)) continue;
+    const id = String(item.hex || item.title || "").trim();
+    if (!id) continue;
+    seen.add(id);
+    let trail = planeTrails.get(id);
+    if (!trail) {
+      trail = [];
+      planeTrails.set(id, trail);
+    }
+    const last = trail[trail.length - 1];
+    /* A fix that did not move is the same sighting, not a new point. */
+    if (!last || angularDistance(last.lat, last.lon, item.lat, item.lon) > 0.03) {
+      trail.push({ lat: item.lat, lon: item.lon, at: now });
+      if (trail.length > PLANE_TRAIL_POINTS) trail.shift();
+    }
+  }
+  for (const [id, trail] of planeTrails) {
+    if (seen.has(id)) continue;
+    const last = trail[trail.length - 1];
+    if (!last || now - last.at > PLANE_TRAIL_STALE_MS) planeTrails.delete(id);
+  }
+}
+
+function drawTrails(context, width, height) {
+  if (!PLANE_TRAIL_LAYERS.includes(activeAction) || !planeTrails.size) return;
+  const color = cssVar("--globe-plane", "#7fd4ff");
+  context.save();
+  context.lineCap = "round";
+  for (const trail of planeTrails.values()) {
+    if (trail.length < 2) continue;
+    for (let index = 1; index < trail.length; index += 1) {
+      const from = trail[index - 1];
+      const to = trail[index];
+      /* A trail that jumps across an ocean is two sightings, not a route. */
+      if (angularDistance(from.lat, from.lon, to.lat, to.lon) > 4) continue;
+      const start = projectVisible(from, width, height);
+      const end = projectVisible(to, width, height);
+      if (!start || !end) continue;
+      const fade = index / trail.length;
+      context.globalAlpha = 0.1 + 0.65 * fade;
+      context.strokeStyle = color;
+      context.lineWidth = 0.8 + 1.6 * fade;
+      context.beginPath();
+      context.moveTo(start.x, start.y);
+      context.lineTo(end.x, end.y);
+      context.stroke();
+    }
+  }
+  context.restore();
+}
+
+function drawArrow(context, point, radius, heading, color) {
+  if (!Number.isFinite(heading)) return;
+  const length = radius * 2.6;
+  const radians = (heading - 90) * (Math.PI / 180);
+  context.save();
+  context.translate(point.x, point.y);
+  context.rotate(radians);
+  context.beginPath();
+  context.moveTo(length, 0);
+  context.lineTo(length * 0.35, -length * 0.42);
+  context.lineTo(length * 0.35, length * 0.42);
+  context.closePath();
+  context.fillStyle = color;
+  context.globalAlpha = 0.9;
+  context.fill();
+  context.restore();
+}
+
+/* The ruler: two points, the distance between them and the bearing to walk. */
+function drawMeasure(context) {
+  if (!measureFrom) return;
+  const start = projectVisible(measureFrom, 1e5, 1e5);
+  if (!start) return;
+  if (!measureTo) {
+    context.save();
+    context.strokeStyle = cssVar("--globe-camera", "#f4b23c");
+    context.lineWidth = 1.5;
+    context.setLineDash([5, 4]);
+    context.beginPath();
+    context.arc(start.x, start.y, 8, 0, Math.PI * 2);
+    context.stroke();
+    context.restore();
+    return;
+  }
+  const end = projectVisible(measureTo, 1e5, 1e5);
+  if (!end) return;
+  const color = cssVar("--globe-camera", "#f4b23c");
+  context.save();
+  context.strokeStyle = color;
+  context.lineWidth = 1.8;
+  context.setLineDash([7, 5]);
+  context.beginPath();
+  context.moveTo(start.x, start.y);
+  context.lineTo(end.x, end.y);
+  context.stroke();
+  context.setLineDash([]);
+  for (const point of [start, end]) {
+    context.beginPath();
+    context.arc(point.x, point.y, 7, 0, Math.PI * 2);
+    context.stroke();
+  }
+  const label = `${Math.round(globeDistanceKm(measureFrom, measureTo))} km`;
+  context.font = "600 12px system-ui, -apple-system, sans-serif";
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  const middle = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 };
+  context.fillStyle = "rgba(6, 8, 12, .78)";
+  const wide = context.measureText(label).width + 12;
+  context.fillRect(middle.x - wide / 2, middle.y - 9, wide, 18);
+  context.fillStyle = color;
+  context.fillText(label, middle.x, middle.y);
+  context.restore();
+}
+
 function drawPins() {
   if (!pinCanvas || !map) return;
   const stage = els.map.parentElement || els.map;
@@ -315,26 +484,16 @@ function drawPins() {
   const items = pinItems.get(activeAction) || [];
   if (!layer || !items.length) return;
   const color = cssVar(layer.color, "#9b8cff");
-  const centre = map.getCenter();
-  /* On the sphere the far half projects behind the near one: hide it. */
-  const onGlobe = map.getZoom() < 3.4;
+  drawTrails(context, width, height);
+  drawMeasure(context);
   for (const item of items) {
-    if (!Number.isFinite(item.lat) || !Number.isFinite(item.lon)) continue;
-    if (onGlobe && angularDistance(centre.lat, centre.lng, item.lat, item.lon) > 82) {
-      continue;
-    }
-    let point;
-    try {
-      point = map.project([item.lon, item.lat]);
-    } catch {
-      continue;
-    }
-    if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) continue;
-    if (point.x < -30 || point.y < -30 || point.x > width + 30 || point.y > height + 30) {
-      continue;
-    }
+    const point = projectVisible(item, width, height);
+    if (!point) continue;
     const radius = pinRadius(layer.radius || 4);
     projectedPins.push({ x: point.x, y: point.y, item });
+    if (Number.isFinite(item.heading)) {
+      drawArrow(context, point, radius, item.heading, color);
+    }
     context.beginPath();
     context.arc(point.x, point.y, radius, 0, Math.PI * 2);
     context.fillStyle = color;
@@ -353,7 +512,9 @@ function drawPins() {
 }
 
 function applyData(action, items) {
-  pinItems.set(action, Array.isArray(items) ? items : []);
+  const list = Array.isArray(items) ? items : [];
+  pinItems.set(action, list);
+  trackPlanes(action, list);
   schedulePins();
 }
 
@@ -367,11 +528,18 @@ function applyLayerColors() {
   schedulePins();
 }
 
-/* A tap finds the pin under the finger on the canvas, not a style feature. */
+/* A tap finds the pin under the finger on the canvas, not a style feature.
+   A tap on empty ground is a place to ask about, not nothing to do. */
 function handleMapClick(event) {
   if (!map) return;
+  const lat = event.lngLat.lat;
+  const lon = normalizeLongitude(event.lngLat.lng);
+  if (measuring) {
+    setMeasurePoint({ lat, lon });
+    return;
+  }
   let nearest = null;
-  let nearestDistance = 20;
+  let nearestDistance = 22;
   for (const pin of projectedPins) {
     const distance = Math.hypot(pin.x - event.point.x, pin.y - event.point.y);
     if (distance <= nearestDistance) {
@@ -379,28 +547,240 @@ function handleMapClick(event) {
       nearestDistance = distance;
     }
   }
-  if (!nearest) return;
-  const { title, meta, lat, lon, stream } = nearest.item;
-  if (!title) return;
-  if (SATELLITE_ACTIONS.includes(activeAction)) {
-    focusSatellite(title);
+  if (!nearest) {
+    inspectPoint({ lat, lon });
     return;
   }
-  if (stream) {
-    showCameraStream({ title, meta, stream });
-    return;
-  }
-  const body = `<strong>${escapeHtml(title)}</strong>`
-    + (meta ? `<br>${escapeHtml(meta)}` : "");
-  new maplibregl.Popup({ closeButton: true, offset: 10, maxWidth: "260px" })
-    .setLngLat([lon, lat])
-    .setHTML(body)
-    .addTo(map);
+  const item = nearest.item;
+  if (SATELLITE_ACTIONS.includes(activeAction)) focusSatellite(item.title);
+  inspectPoint({ lat: item.lat, lon: item.lon, item });
 }
 
 function focusPoint(lat, lon, zoom = 12) {
   if (!map) return;
   map.flyTo({ center: [lon, lat], zoom: Math.max(map.getZoom(), zoom), duration: 800 });
+}
+
+/* The inspector: what is under the finger, to the metre.
+
+   Coordinates are always known; the address and the height come from the hub,
+   because a browser call to a public geocoder is blocked on cross-origin and
+   the hub keeps the answers. */
+
+function normalizeLongitude(lon) {
+  return ((lon + 540) % 360) - 180;
+}
+
+function globeDistanceKm(from, to) {
+  return angularDistance(from.lat, from.lon, to.lat, to.lon) * 111.195;
+}
+
+function bearingDegrees(from, to) {
+  const radians = Math.PI / 180;
+  const dLon = (to.lon - from.lon) * radians;
+  const y = Math.sin(dLon) * Math.cos(to.lat * radians);
+  const x = Math.cos(from.lat * radians) * Math.sin(to.lat * radians)
+    - Math.sin(from.lat * radians) * Math.cos(to.lat * radians) * Math.cos(dLon);
+  return (Math.atan2(y, x) / radians + 360) % 360;
+}
+
+function compassPoint(degrees) {
+  const names = [
+    "N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE",
+    "S", "SSO", "SO", "OSO", "O", "ONO", "NO", "NNO",
+  ];
+  return names[Math.round((((degrees % 360) + 360) % 360) / 22.5) % 16];
+}
+
+function formatDistance(km) {
+  if (km < 1) return `${Math.round(km * 1000)} m`;
+  if (km < 10) return `${km.toFixed(2)} km`;
+  return `${Math.round(km)} km`;
+}
+
+function formatDms(value, positive, negative) {
+  const hemisphere = value >= 0 ? positive : negative;
+  const absolute = Math.abs(value);
+  const degrees = Math.floor(absolute);
+  const minutes = Math.floor((absolute - degrees) * 60);
+  const seconds = ((absolute - degrees) * 60 - minutes) * 60;
+  return `${degrees}° ${String(minutes).padStart(2, "0")}′ `
+    + `${seconds.toFixed(1).padStart(4, "0")}″ ${hemisphere}`;
+}
+
+function factsList() {
+  return element("dl", "globe-facts");
+}
+
+function addFacts(list, rows) {
+  for (const [label, value] of rows) {
+    if (value === undefined || value === null || value === "") continue;
+    list.append(element("dt", null, label), element("dd", null, String(value)));
+  }
+}
+
+function copyText(text) {
+  const done = () => setStatus(`Copiato: ${text}`);
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+    return;
+  }
+  fallbackCopy(text, done);
+}
+
+function fallbackCopy(text, done) {
+  const field = document.createElement("textarea");
+  field.value = text;
+  field.setAttribute("readonly", "");
+  field.style.position = "fixed";
+  field.style.opacity = "0";
+  document.body.append(field);
+  field.select();
+  try {
+    document.execCommand("copy");
+    done();
+  } catch {
+    setStatus("Copia non disponibile: seleziona il testo a mano.");
+  }
+  field.remove();
+}
+
+function panelButton(label, onClick) {
+  const button = element("button", "globe-secondary", label);
+  button.type = "button";
+  button.addEventListener("click", onClick);
+  return button;
+}
+
+function panelLink(label, href) {
+  const link = document.createElement("a");
+  link.className = "globe-link";
+  link.href = href;
+  link.target = "_blank";
+  link.rel = "noreferrer noopener";
+  link.textContent = label;
+  return link;
+}
+
+function backToList() {
+  panelPinned = false;
+  inspectedPoint = null;
+  if (lastView) renderPanel(lastView.action, lastView.data);
+}
+
+function inspectPoint({ lat, lon, item }) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+  const lon180 = normalizeLongitude(lon);
+  inspectedPoint = { lat, lon: lon180, item: item || null };
+  stopCameraStream();
+  openPanel(item && item.title ? item.title : "Punto sul globo", { pin: true });
+  els.panelBody.replaceChildren();
+  els.panelBody.append(panelButton("← Elenco", backToList));
+  if (item && item.meta) els.panelBody.append(element("p", "globe-note", item.meta));
+  const coords = `${lat.toFixed(5)}, ${lon180.toFixed(5)}`;
+  const facts = factsList();
+  addFacts(facts, [
+    ["Coordinate", coords],
+    ["Latitudine", formatDms(lat, "N", "S")],
+    ["Longitudine", formatDms(lon180, "E", "O")],
+  ]);
+  if (here) {
+    const bearing = bearingDegrees(here, { lat, lon: lon180 });
+    addFacts(facts, [["Da te", `${formatDistance(globeDistanceKm(here, { lat, lon: lon180 }))}`
+      + ` · ${compassPoint(bearing)}`]]);
+  }
+  els.panelBody.append(facts);
+  const status = element("p", "globe-note", "Cerco l'indirizzo…");
+  els.panelBody.append(status);
+  const actions = element("div", "globe-actions");
+  actions.append(
+    panelButton("Copia coordinate", () => copyText(coords)),
+    panelButton("Misura da qui", () => startMeasure({ lat, lon: lon180 })),
+  );
+  if (item && typeof item.stream === "string") {
+    actions.append(panelButton("Guarda la telecamera", () => showCameraStream(item)));
+  }
+  els.panelBody.append(actions);
+  const links = element("div", "globe-actions");
+  links.append(panelLink("Apri in OpenStreetMap",
+    `https://www.openstreetmap.org/#map=18/${lat.toFixed(5)}/${lon180.toFixed(5)}`));
+  links.append(panelLink("Street View",
+    "https://www.google.com/maps/@?api=1&map_action=pano"
+    + `&viewpoint=${lat.toFixed(5)},${lon180.toFixed(5)}`));
+  els.panelBody.append(links);
+  setStatus(`Punto: ${coords}`);
+
+  fetch(`/api/point?lat=${lat.toFixed(6)}&lon=${lon180.toFixed(6)}`, { cache: "no-store" })
+    .then((response) => response.json().catch(() => ({}))
+      .then((data) => ({ ok: response.ok, data })))
+    .then(({ ok, data }) => {
+      if (!inspectedPoint || inspectedPoint.lat !== lat || inspectedPoint.lon !== lon180) return;
+      if (!ok) throw new Error(data.error || "Indirizzo non disponibile.");
+      addFacts(facts, [
+        ["Indirizzo", data.address || "Nessun indirizzo qui."],
+        ["Luogo", data.place],
+        ["Via", data.road],
+        ["CAP", data.postcode],
+        ["Regione", data.region],
+        ["Paese", data.country],
+        ["Quota", data.elevation === null || data.elevation === undefined
+          ? "" : `${Math.round(data.elevation)} m`],
+        ["Tipo di luogo", data.kind],
+      ]);
+      status.textContent = "";
+      if (data.osm && !els.panelBody.querySelector("[data-osm]")) {
+        const extra = panelLink("Scheda su OpenStreetMap", data.osm);
+        extra.dataset.osm = "1";
+        els.panelBody.append(extra);
+      }
+    })
+    .catch((error) => {
+      status.textContent = error.message || "Indirizzo non disponibile.";
+    });
+}
+
+/* The ruler: measure what is between two taps on the globe. */
+
+function startMeasure(point) {
+  measuring = true;
+  measureFrom = { lat: point.lat, lon: point.lon };
+  measureTo = null;
+  schedulePins();
+  setStatus("Tocca il secondo punto da misurare.");
+}
+
+function setMeasurePoint(point) {
+  if (!measureFrom) {
+    startMeasure(point);
+    return;
+  }
+  measuring = false;
+  measureTo = { lat: point.lat, lon: normalizeLongitude(point.lon) };
+  schedulePins();
+  const km = globeDistanceKm(measureFrom, measureTo);
+  const bearing = bearingDegrees(measureFrom, measureTo);
+  openPanel("Misura", { pin: true });
+  els.panelBody.replaceChildren();
+  const facts = factsList();
+  addFacts(facts, [
+    ["Da", `${measureFrom.lat.toFixed(5)}, ${normalizeLongitude(measureFrom.lon).toFixed(5)}`],
+    ["A", `${measureTo.lat.toFixed(5)}, ${measureTo.lon.toFixed(5)}`],
+    ["Distanza", formatDistance(km)],
+    ["Rotta", `${Math.round(bearing)}° ${compassPoint(bearing)}`],
+  ]);
+  els.panelBody.append(facts, element("div", "globe-actions"), panelButton(
+    "Cancella misura", clearMeasure,
+  ));
+  setStatus(`Distanza ${formatDistance(km)} · rotta ${Math.round(bearing)}° ${compassPoint(bearing)}.`);
+}
+
+function clearMeasure() {
+  measuring = false;
+  measureFrom = null;
+  measureTo = null;
+  schedulePins();
+  setStatus("Misura cancellata.");
+  backToList();
 }
 
 /* Satellites: SGP4 in the browser, on a timer that owns its layer. */
@@ -598,13 +978,15 @@ function layerParams(action) {
   return params;
 }
 
-async function loadLayer(action) {
+async function loadLayer(action, { fresh = false } = {}) {
   const layer = layerFor(action);
   if (!layer) return;
   const token = ++loadToken;
   const url = `/api/globe?${layerParams(action).toString()}`;
   const saved = layerCache.get(url);
-  const cached = Boolean(saved && Date.now() - saved.at < LAYER_CACHE_MS);
+  /* A timed refresh is asking on purpose: the session cache would hand back
+     the same positions, and the aircraft would never draw their trail. */
+  const cached = Boolean(!fresh && saved && Date.now() - saved.at < LAYER_CACHE_MS);
   if (!cached) setStatus(`Cerco ${layer.label.toLowerCase()}…`);
   try {
     let data;
@@ -632,9 +1014,14 @@ async function loadLayer(action) {
     }
     if (SATELLITE_ACTIONS.includes(action)) startSatellites(items, action);
     else applyData(action, items);
-    /* The panel opens first: the points are then fitted in the space it leaves. */
-    renderPanel(action, data);
-    focusOn(data, items, action);
+    /* A point being inspected or a camera being watched is not replaced by a
+       refresh every minute: the panel belongs to the person until they close
+       it. A plain list is refreshed as before. */
+    if (!panelPinned) {
+      /* The panel opens first: the points are then fitted in the space it leaves. */
+      renderPanel(action, data);
+      focusOn(data, items, action);
+    }
     if (!SATELLITE_ACTIONS.includes(action)) {
       lastView = { action, data, items };
     }
@@ -909,7 +1296,7 @@ function scheduleRefresh(action) {
       scheduleRefresh(action);
       return;
     }
-    loadLayer(action);
+    loadLayer(action, { fresh: true });
   }, delay);
 }
 
@@ -966,15 +1353,18 @@ function scheduleResize() {
   }, 180);
 }
 
-function openPanel(title) {
+function openPanel(title, { pin = false } = {}) {
   els.panelTitle.textContent = title;
   els.panel.hidden = false;
+  if (pin) panelPinned = true;
   syncMapPadding();
 }
 
 function closePanel() {
   stopSatelliteFocus();
   stopCameraStream();
+  panelPinned = false;
+  inspectedPoint = null;
   els.panel.hidden = true;
   els.panelBody.replaceChildren();
   syncMapPadding();
@@ -1018,6 +1408,7 @@ function askForPoint(action, data, items) {
 }
 
 function renderPanel(action, data) {
+  panelPinned = false;
   const layer = layerFor(action);
   const items = SATELLITE_ACTIONS.includes(action) && satelliteItems.length
     ? satelliteItems
@@ -1064,6 +1455,7 @@ function renderPanel(action, data) {
 }
 
 function renderPanelError(layer, message) {
+  panelPinned = false;
   openPanel(layer.label);
   els.panelBody.replaceChildren(element("p", "globe-empty", message));
 }
@@ -1086,7 +1478,7 @@ function cameraImageUrl(address, stamp) {
 function showCameraStream(camera) {
   if (!camera || typeof camera.stream !== "string") return;
   stopCameraStream();
-  openPanel(camera.title || "Telecamera");
+  openPanel(camera.title || "Telecamera", { pin: true });
   els.panelBody.replaceChildren();
   const back = element("button", "globe-secondary", "← Elenco");
   back.type = "button";

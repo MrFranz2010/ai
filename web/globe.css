@@ -564,3 +564,35 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .globe-panel-ask:hover {
   background: color-mix(in srgb, var(--accent) 24%, transparent);
 }
+
+/* The inspector: the facts about one point, stacked label / value. */
+.globe-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 5px 12px;
+  margin: 10px 0;
+  padding: 0;
+  font-variant-numeric: tabular-nums;
+}
+.globe-facts dt {
+  margin: 0;
+  font-size: 11px;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.globe-facts dd {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.35;
+  word-break: break-word;
+}
+.globe-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0;
+}
+.globe-actions .globe-secondary {
+  flex: 1 1 auto;
+}
