@@ -993,6 +993,30 @@ class AppRouteTests(unittest.TestCase):
         self.assertIn(".globe-measure-bar {", css)
         self.assertIn("min-height: 44px", css)
 
+    def test_the_inspected_point_is_ringed_and_your_position_is_marked(self):
+        page = (app.APP_DIR / "web" / "globe.html").read_text(encoding="utf-8")
+        self.assertIn('id="globe-locate"', page)
+        self.assertIn('aria-label="Mostra la mia posizione"', page)
+        script = (app.APP_DIR / "web" / "globe.js").read_text(encoding="utf-8")
+        # The place whose panel is open is drawn with its own ring, in a colour
+        # no layer uses, so it is not one more identical marker.
+        self.assertIn("function drawSelected", script)
+        self.assertIn("cssVar(\"--globe-selected\"", script)
+        self.assertIn("function drawHere", script)
+        self.assertIn("cssVar(\"--globe-here\"", script)
+        self.assertIn("let myPosition = null", script)
+        self.assertIn("els.locate.addEventListener(\"click\", showMyPosition)", script)
+        # Typing a city moves the query, not the person: the dot stays, so the
+        # only assignment to null is the declaration itself.
+        self.assertEqual(1, script.count("myPosition = null"))
+        css = (app.APP_DIR / "web" / "globe.css").read_text(encoding="utf-8")
+        self.assertIn("--globe-selected:", css)
+        self.assertIn("--globe-here:", css)
+        locate = re.search(r"\.globe-locate \{[^}]*\}", css)
+        self.assertIsNotNone(locate)
+        self.assertIn("width: 44px", locate.group(0))
+        self.assertIn("height: 44px", locate.group(0))
+
     def test_the_markers_never_cover_the_panel(self):
         css = (app.APP_DIR / "web" / "globe.css").read_text(encoding="utf-8")
         pins = re.search(r"\.globe-pins \{[^}]*\}", css)

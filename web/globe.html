@@ -109,6 +109,11 @@
         <button class="globe-secondary" id="measure-undo" type="button">↶ Ultimo</button>
         <button class="globe-secondary" id="measure-clear" type="button">✕ Fine</button>
       </div>
+      <!-- Where you are, when the browser will say it: one tap asks for the
+           position and centres it, the next one comes back to it. -->
+      <button class="globe-locate" id="globe-locate" type="button" aria-label="Mostra la mia posizione" aria-pressed="false" title="La mia posizione">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><circle cx="12" cy="12" r="7"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
+      </button>
       <aside class="globe-panel" id="globe-panel" hidden aria-live="polite">
         <header class="globe-panel-head">
           <h2 id="panel-title">Risultati</h2>
