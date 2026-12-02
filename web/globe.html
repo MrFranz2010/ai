@@ -102,6 +102,13 @@
         <input class="globe-radar-range" id="radar-range" type="range" min="0" max="0" value="0" step="1" aria-label="Frame del radar">
         <span class="globe-radar-time" id="radar-time">—</span>
       </div>
+      <!-- The ruler keeps its own bar while it is on: the total and a way back
+           stay under the thumb, without covering the map with a panel. -->
+      <div class="globe-measure-bar" id="measure-bar" hidden>
+        <span class="globe-measure-total" id="measure-total">Tocca il primo punto</span>
+        <button class="globe-secondary" id="measure-undo" type="button">↶ Ultimo</button>
+        <button class="globe-secondary" id="measure-clear" type="button">✕ Fine</button>
+      </div>
       <aside class="globe-panel" id="globe-panel" hidden aria-live="polite">
         <header class="globe-panel-head">
           <h2 id="panel-title">Risultati</h2>

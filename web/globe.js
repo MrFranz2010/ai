@@ -161,6 +161,7 @@ let lastCenter = null;
    the "Telecamere" layer, so they are not repeated here as tools. */
 const TOOLS = [
   { action: "images", label: "Immagini", source: "Wikipedia" },
+  { action: "measure", label: "Misura", source: "Righello" },
   { action: "gev_embed", label: "God's Eye View", source: "MCP locale" },
 ];
 
@@ -203,6 +204,10 @@ const els = {
   streamStatus: document.getElementById("stream-status"),
   themeSelect: document.getElementById("theme-select"),
   audio: document.getElementById("player"),
+  measureBar: document.getElementById("measure-bar"),
+  measureTotal: document.getElementById("measure-total"),
+  measureUndo: document.getElementById("measure-undo"),
+  measureClear: document.getElementById("measure-clear"),
   viewer: document.getElementById("globe-viewer"),
   viewerTitle: document.getElementById("viewer-title"),
   viewerMeta: document.getElementById("viewer-meta"),
@@ -233,9 +238,10 @@ let resizeTimer = null;
 let stream = { url: "", name: "" };
 let inspectedPoint = null;
 let panelPinned = false;
-let measuring = false;
-let measureFrom = null;
-let measureTo = null;
+/* The ruler: a path of any length. Two points are the usual case, more are
+   allowed because a route is a path, not a line. */
+let measureActive = false;
+let measurePoints = [];
 
 /* Settings kept on this device: the chosen layer, the city and the radius. */
 
@@ -525,49 +531,65 @@ function drawArrow(context, point, radius, heading, color) {
   context.restore();
 }
 
-/* The ruler: two points, the distance between them and the bearing to walk. */
+/* A small dark plaque on the canvas, so a white label stays readable over
+   snow, sea and forest alike. */
+function canvasBadge(context, text, x, y, color, size = 12) {
+  context.font = `600 ${size}px system-ui, -apple-system, sans-serif`;
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  const wide = context.measureText(text).width + 12;
+  context.fillStyle = "rgba(6, 8, 12, .8)";
+  context.fillRect(x - wide / 2, y - size * 0.8, wide, size * 1.6);
+  context.fillStyle = color;
+  context.fillText(text, x, y);
+}
+
+/* The ruler: every leg with its own distance, and the points numbered so the
+   list in the panel matches what is on the map. */
 function drawMeasure(context) {
-  if (!measureFrom) return;
-  const start = projectVisible(measureFrom, 1e5, 1e5);
-  if (!start) return;
-  if (!measureTo) {
-    context.save();
-    context.strokeStyle = cssVar("--globe-camera", "#f4b23c");
-    context.lineWidth = 1.5;
-    context.setLineDash([5, 4]);
-    context.beginPath();
-    context.arc(start.x, start.y, 8, 0, Math.PI * 2);
-    context.stroke();
-    context.restore();
-    return;
-  }
-  const end = projectVisible(measureTo, 1e5, 1e5);
-  if (!end) return;
+  if (!measurePoints.length) return;
   const color = cssVar("--globe-camera", "#f4b23c");
+  const projected = measurePoints.map((point) => projectVisible(point, 1e5, 1e5));
   context.save();
   context.strokeStyle = color;
   context.lineWidth = 1.8;
   context.setLineDash([7, 5]);
-  context.beginPath();
-  context.moveTo(start.x, start.y);
-  context.lineTo(end.x, end.y);
-  context.stroke();
-  context.setLineDash([]);
-  for (const point of [start, end]) {
+  for (let index = 1; index < projected.length; index += 1) {
+    const from = projected[index - 1];
+    const to = projected[index];
+    if (!from || !to) continue;
     context.beginPath();
-    context.arc(point.x, point.y, 7, 0, Math.PI * 2);
+    context.moveTo(from.x, from.y);
+    context.lineTo(to.x, to.y);
     context.stroke();
   }
-  const label = `${Math.round(globeDistanceKm(measureFrom, measureTo))} km`;
-  context.font = "600 12px system-ui, -apple-system, sans-serif";
-  context.textAlign = "center";
-  context.textBaseline = "middle";
-  const middle = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 };
-  context.fillStyle = "rgba(6, 8, 12, .78)";
-  const wide = context.measureText(label).width + 12;
-  context.fillRect(middle.x - wide / 2, middle.y - 9, wide, 18);
-  context.fillStyle = color;
-  context.fillText(label, middle.x, middle.y);
+  context.setLineDash([]);
+  projected.forEach((point, index) => {
+    if (!point) return;
+    context.beginPath();
+    context.arc(point.x, point.y, 9, 0, Math.PI * 2);
+    context.fillStyle = "rgba(6, 8, 12, .85)";
+    context.fill();
+    context.lineWidth = 2;
+    context.stroke();
+    context.fillStyle = color;
+    context.font = "600 11px system-ui, -apple-system, sans-serif";
+    context.textAlign = "center";
+    context.textBaseline = "middle";
+    context.fillText(String(index + 1), point.x, point.y);
+  });
+  for (let index = 1; index < projected.length; index += 1) {
+    const from = projected[index - 1];
+    const to = projected[index];
+    if (!from || !to) continue;
+    /* A leg shorter than a finger width has no room for a plaque. */
+    if (Math.hypot(to.x - from.x, to.y - from.y) < 48) continue;
+    canvasBadge(
+      context,
+      formatDistance(globeDistanceKm(measurePoints[index - 1], measurePoints[index])),
+      (from.x + to.x) / 2, (from.y + to.y) / 2, color,
+    );
+  }
   context.restore();
 }
 
@@ -592,10 +614,12 @@ function drawPins() {
   projectedPins = [];
   const layer = layerFor(activeAction);
   const items = pinItems.get(activeAction) || [];
-  if (!layer || !items.length) return;
-  const color = cssVar(layer.color, "#9b8cff");
+  /* The trails and the ruler do not depend on the layer having anything: a
+     measure stays on the map while the layer under it is empty. */
   drawTrails(context, width, height);
   drawMeasure(context);
+  if (!layer || !items.length) return;
+  const color = cssVar(layer.color, "#9b8cff");
   for (const item of items) {
     const point = projectVisible(item, width, height);
     if (!point) continue;
@@ -638,30 +662,40 @@ function applyLayerColors() {
   schedulePins();
 }
 
+/* The marker under a screen point, if any. The radius is wider while the
+   ruler is on: a finger is not a pen, and measuring to a camera means the
+   camera, not the pixel half a centimetre beside it. */
+function nearestPin(point, limit) {
+  let nearest = null;
+  let nearestDistance = limit;
+  for (const pin of projectedPins) {
+    const distance = Math.hypot(pin.x - point.x, pin.y - point.y);
+    if (distance <= nearestDistance) {
+      nearest = pin;
+      nearestDistance = distance;
+    }
+  }
+  return nearest;
+}
+
 /* A tap finds the pin under the finger on the canvas, not a style feature.
    A tap on empty ground is a place to ask about, not nothing to do. */
 function handleMapClick(event) {
   if (!map) return;
   const lat = event.lngLat.lat;
   const lon = normalizeLongitude(event.lngLat.lng);
-  if (measuring) {
-    setMeasurePoint({ lat, lon });
+  const pin = nearestPin(event.point, measureActive ? 34 : 22);
+  if (measureActive) {
+    addMeasurePoint(pin
+      ? { lat: pin.item.lat, lon: normalizeLongitude(pin.item.lon) }
+      : { lat, lon });
     return;
   }
-  let nearest = null;
-  let nearestDistance = 22;
-  for (const pin of projectedPins) {
-    const distance = Math.hypot(pin.x - event.point.x, pin.y - event.point.y);
-    if (distance <= nearestDistance) {
-      nearest = pin;
-      nearestDistance = distance;
-    }
-  }
-  if (!nearest) {
+  if (!pin) {
     inspectPoint({ lat, lon });
     return;
   }
-  const item = nearest.item;
+  const item = pin.item;
   if (SATELLITE_ACTIONS.includes(activeAction)) focusSatellite(item.title);
   inspectPoint({ lat: item.lat, lon: item.lon, item });
 }
@@ -849,48 +883,126 @@ function inspectPoint({ lat, lon, item }) {
     });
 }
 
-/* The ruler: measure what is between two taps on the globe. */
+/* The ruler: mark two or more points and read every leg and the whole path.
 
-function startMeasure(point) {
-  measuring = true;
-  measureFrom = { lat: point.lat, lon: point.lon };
-  measureTo = null;
-  schedulePins();
-  setStatus("Tocca il secondo punto da misurare.");
+   It is a tool of its own in the rail and it never asks for a drag or a
+   handle: each tap adds a point, the last one can be taken back, and the two
+   controls sit in a bar at the top with a finger-sized target. */
+
+function measureTotalKm() {
+  let total = 0;
+  for (let index = 1; index < measurePoints.length; index += 1) {
+    total += globeDistanceKm(measurePoints[index - 1], measurePoints[index]);
+  }
+  return total;
 }
 
-function setMeasurePoint(point) {
-  if (!measureFrom) {
-    startMeasure(point);
-    return;
+function measureSummary() {
+  const lines = measurePoints.map((point, index) =>
+    `${index + 1}. ${point.lat.toFixed(5)}, ${point.lon.toFixed(5)}`);
+  if (measurePoints.length > 1) {
+    lines.push(`Totale: ${formatDistance(measureTotalKm())}`);
   }
-  measuring = false;
-  measureTo = { lat: point.lat, lon: normalizeLongitude(point.lon) };
+  return lines.join("\n");
+}
+
+function updateMeasureBar() {
+  if (!els.measureBar) return;
+  els.measureBar.hidden = !measureActive;
+  if (!measureActive) return;
+  const total = measureTotalKm();
+  if (!measurePoints.length) {
+    els.measureTotal.textContent = "Tocca il primo punto";
+  } else if (measurePoints.length === 1) {
+    els.measureTotal.textContent = "1 punto · tocca il secondo";
+  } else {
+    els.measureTotal.textContent =
+      `${measurePoints.length} punti · ${formatDistance(total)}`;
+  }
+  els.measureUndo.disabled = !measurePoints.length;
+}
+
+function startMeasure(point) {
+  measureActive = true;
+  measurePoints = [];
+  stopCameraStream();
+  if (point && Number.isFinite(point.lat) && Number.isFinite(point.lon)) {
+    measurePoints.push({ lat: point.lat, lon: normalizeLongitude(point.lon) });
+  }
+  renderMeasurePanel();
+  markRail();
   schedulePins();
-  const km = globeDistanceKm(measureFrom, measureTo);
-  const bearing = bearingDegrees(measureFrom, measureTo);
-  openPanel("Misura", { pin: true });
-  els.panelBody.replaceChildren();
-  const facts = factsList();
-  addFacts(facts, [
-    ["Da", `${measureFrom.lat.toFixed(5)}, ${normalizeLongitude(measureFrom.lon).toFixed(5)}`],
-    ["A", `${measureTo.lat.toFixed(5)}, ${measureTo.lon.toFixed(5)}`],
-    ["Distanza", formatDistance(km)],
-    ["Rotta", `${Math.round(bearing)}° ${compassPoint(bearing)}`],
-  ]);
-  els.panelBody.append(facts, element("div", "globe-actions"), panelButton(
-    "Cancella misura", clearMeasure,
-  ));
-  setStatus(`Distanza ${formatDistance(km)} · rotta ${Math.round(bearing)}° ${compassPoint(bearing)}.`);
+  updateMeasureBar();
+  setStatus(measurePoints.length
+    ? "Misura: tocca il punto successivo."
+    : "Misura: tocca il primo punto sul globo.");
+}
+
+function addMeasurePoint(point) {
+  if (!point || !Number.isFinite(point.lat) || !Number.isFinite(point.lon)) return;
+  measurePoints.push({ lat: point.lat, lon: normalizeLongitude(point.lon) });
+  renderMeasurePanel();
+  schedulePins();
+  updateMeasureBar();
+  const total = measureTotalKm();
+  setStatus(measurePoints.length > 1
+    ? `Misura: ${measurePoints.length} punti, ${formatDistance(total)} in tutto.`
+    : "Misura: primo punto segnato.");
+}
+
+function removeLastMeasurePoint() {
+  measurePoints.pop();
+  renderMeasurePanel();
+  schedulePins();
+  updateMeasureBar();
+  setStatus(measurePoints.length
+    ? "Misura: ultimo punto tolto."
+    : "Misura: tocca il primo punto sul globo.");
 }
 
 function clearMeasure() {
-  measuring = false;
-  measureFrom = null;
-  measureTo = null;
+  measureActive = false;
+  measurePoints = [];
+  markRail();
+  updateMeasureBar();
   schedulePins();
   setStatus("Misura cancellata.");
-  backToList();
+  closePanel();
+}
+
+function renderMeasurePanel() {
+  openPanel("Misura", { pin: true });
+  els.panelBody.replaceChildren();
+  els.panelBody.append(element("p", "globe-note", measurePoints.length
+    ? "Ogni tocco aggiunge un punto: la distanza è quella del percorso, punto dopo punto."
+    : "Tocca il primo punto sul globo, poi il secondo. Puoi segnarne quanti vuoi."));
+  const facts = factsList();
+  measurePoints.forEach((point, index) => {
+    addFacts(facts, [[`Punto ${index + 1}`,
+      `${point.lat.toFixed(5)}, ${normalizeLongitude(point.lon).toFixed(5)}`]]);
+  });
+  for (let index = 1; index < measurePoints.length; index += 1) {
+    addFacts(facts, [[`Da ${index} a ${index + 1}`,
+      formatDistance(globeDistanceKm(measurePoints[index - 1], measurePoints[index]))]]);
+  }
+  if (measurePoints.length > 1) {
+    addFacts(facts, [["Totale", formatDistance(measureTotalKm())]]);
+    const first = measurePoints[0];
+    const last = measurePoints[measurePoints.length - 1];
+    const bearing = bearingDegrees(first, last);
+    addFacts(facts, [["Rotta dal primo all'ultimo",
+      `${Math.round(bearing)}° ${compassPoint(bearing)}`]]);
+  }
+  els.panelBody.append(facts);
+  const actions = element("div", "globe-actions");
+  if (measurePoints.length) {
+    actions.append(panelButton("Togli l'ultimo", removeLastMeasurePoint));
+  }
+  if (measurePoints.length > 1) {
+    actions.append(panelButton("Copia i punti", () => copyText(measureSummary())));
+  }
+  actions.append(panelButton("Fine", clearMeasure));
+  els.panelBody.append(actions);
 }
 
 /* Satellites: SGP4 in the browser, on a timer that owns its layer. */
@@ -1029,6 +1141,10 @@ function markRail() {
   }
   for (const button of els.toolList.querySelectorAll("[data-action]")) {
     button.removeAttribute("aria-pressed");
+  }
+  const measureButton = els.toolList.querySelector('[data-action="measure"]');
+  if (measureButton) {
+    measureButton.setAttribute("aria-pressed", String(measureActive));
   }
   els.queryField.hidden = activeAction !== "images";
   els.sinceField.hidden = !DATED_ACTIONS.includes(activeAction);
@@ -1854,6 +1970,10 @@ function buildRail() {
         mountGodsEye();
         return;
       }
+      if (tool.action === "measure") {
+        startMeasure(null);
+        return;
+      }
       activeAction = tool.action;
       markRail();
       els.queryField.hidden = tool.action !== "images";
@@ -2132,9 +2252,12 @@ els.settings.addEventListener("click", (event) => {
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
   if (!els.viewer.hidden) stopCameraStream();
+  else if (measureActive) clearMeasure();
   else if (!els.settings.hidden) closeSettings();
   else if (!els.panel.hidden) closePanel();
 });
+els.measureUndo.addEventListener("click", removeLastMeasurePoint);
+els.measureClear.addEventListener("click", clearMeasure);
 els.viewerClose.addEventListener("click", stopCameraStream);
 els.viewerRefresh.addEventListener("click", () => {
   const camera = cameraList()[cameraIndex];
