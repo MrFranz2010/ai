@@ -48,6 +48,29 @@ class LocalChatStoreTests(unittest.TestCase):
     def test_the_store_skips_a_bad_identifier(self):
         self.assertEqual(self.local.validate_chats([chat(chat_id="nope")]), [])
 
+    def test_pin_and_attachment_labels_survive_a_reload(self):
+        record = chat()
+        record["pinned"] = True
+        record["messages"] = [{
+            "role": "user",
+            "content": "guarda",
+            "attachments": [{
+                "name": "foto.png", "kind": "image",
+                "mime_type": "image/png", "data": "aGVsbG8=",
+            }],
+        }]
+        saved = self.local.save_chats([record])
+        self.assertTrue(saved[0]["pinned"])
+        attachment = saved[0]["messages"][0]["attachments"][0]
+        self.assertEqual(attachment["name"], "foto.png")
+        self.assertNotIn("data", attachment)
+
+    def test_saving_keeps_a_backup_of_the_previous_file(self):
+        self.local.save_chats([chat(title="prima")])
+        self.local.save_chats([chat(title="dopo")])
+        backup = self.local.CHAT_FILE.with_name("chats.json.bak")
+        self.assertIn("prima", backup.read_text(encoding="utf-8"))
+
     def test_the_store_skips_an_unknown_role(self):
         broken = chat()
         broken["messages"] = [{"role": "system", "content": "x"}]

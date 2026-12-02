@@ -20,6 +20,21 @@ della rete.
 Il launcher `linux_start.py` mantiene la compatibilità con il server locale e aggiunge
 la cronologia delle chat. Su Linux le conversazioni sono salvate in `chats.json`
 accanto alla configurazione dell’app; puoi crearne molte, riaprirle ed eliminarle.
+Prima di ogni salvataggio la versione precedente viene copiata in `chats.json.bak`.
+
+### Accesso da altri dispositivi
+
+Per impostazione predefinita NOKK ascolta solo su `127.0.0.1`, quindi non è
+raggiungibile dalla rete locale. Per esporlo, imposta `NOKK_HOST` (per esempio
+`0.0.0.0`) insieme a `NOKK_PASSWORD`: senza password il server rifiuta di aprirsi
+sulla rete. Le richieste del browser usano autenticazione HTTP Basic con utente
+`NOKK_USERNAME` (predefinito `nokk`). Gli endpoint `/api/v1/` restano protetti
+dalle chiavi API e `/api/health` resta pubblico per i controlli di salute.
+
+Il contesto inviato al provider è limitato da `context_token_budget` (predefinito
+16000 token): NOKK conserva la prima richiesta e i messaggi più recenti. In
+**Impostazioni → Consumi** si può anche fissare un limite token giornaliero; in
+**Connessione AI** si configurano un provider di riserva e la prova di connessione.
 
 ## Ricerca web gratuita
 

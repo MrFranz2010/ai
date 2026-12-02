@@ -58,6 +58,30 @@ def _clean_artifacts(artifacts):
     return clean
 
 
+def _clean_attachments(attachments):
+    """Keep attachment labels so a reloaded chat shows what was sent."""
+    if not isinstance(attachments, list):
+        return []
+    clean = []
+    for attachment in attachments[:10]:
+        if not isinstance(attachment, dict):
+            continue
+        name = attachment.get("name")
+        kind = attachment.get("kind")
+        if (
+            not isinstance(name, str)
+            or not name.strip()
+            or kind not in {"text", "image"}
+        ):
+            continue
+        item = {"name": name.strip()[:200], "kind": kind}
+        mime_type = attachment.get("mime_type") or attachment.get("type")
+        if isinstance(mime_type, str) and mime_type.strip():
+            item["mime_type"] = mime_type.strip()[:120]
+        clean.append(item)
+    return clean
+
+
 def _clean_chat(chat):
     """Ripulisce una conversazione invece di rifiutare l'intero archivio."""
     if not isinstance(chat, dict):
@@ -97,10 +121,14 @@ def _clean_chat(chat):
         artifacts = _clean_artifacts(message.get("artifacts"))
         if artifacts:
             clean["artifacts"] = artifacts
+        attachments = _clean_attachments(message.get("attachments"))
+        if attachments:
+            clean["attachments"] = attachments
         clean_messages.append(clean)
     return {
         "id": chat_id,
         "title": title,
+        "pinned": bool(chat.get("pinned", False)),
         "updated_at": float(updated_at),
         "messages": clean_messages,
     }
@@ -145,6 +173,13 @@ def load_chats():
 
 def save_chats(chats):
     clean = validate_chats(chats)
+    # Conserva l'ultima versione leggibile prima di sovrascrivere.
+    try:
+        if CHAT_FILE.exists():
+            backup = CHAT_FILE.with_name(CHAT_FILE.name + ".bak")
+            backup.write_bytes(CHAT_FILE.read_bytes())
+    except OSError as error:
+        print(f"Backup cronologia non riuscito: {error}")
     app.save_json_file(CHAT_FILE, clean)
     return clean
 
@@ -168,6 +203,8 @@ class LocalAppHandler(app.AppHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        if not self._require_web_auth():
+            return
         if self.path == "/":
             try:
                 body = (app.APP_DIR / "web" / "index.html").read_bytes()
@@ -214,6 +251,8 @@ class LocalAppHandler(app.AppHandler):
         super().do_GET()
 
     def do_POST(self):
+        if not self._require_web_auth():
+            return
         if self.path != "/api/chats":
             super().do_POST()
             return

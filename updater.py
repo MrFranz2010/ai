@@ -7,6 +7,7 @@ usa quelle già configurate per Git e non apre prompt interattivi.
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 from dataclasses import dataclass
@@ -195,13 +196,57 @@ def apply_update(status, repo=None):
             "Il repository è cambiato durante il controllo: riprova."
         )
     _git(root, "merge", "--ff-only", status.remote_sha)
-    return UpdateResult(
+    result = UpdateResult(
         branch=status.branch,
         previous_sha=status.local_sha,
         new_sha=current_sha(root),
         changed_files=status.changed_files,
         requirements_changed=status.requirements_changed,
     )
+    state_file = Path(root) / ".nokk-update-state.json"
+    try:
+        state_file.write_text(json.dumps({
+            "branch": result.branch,
+            "previous_sha": result.previous_sha,
+            "new_sha": result.new_sha,
+        }), encoding="utf-8")
+    except OSError:
+        pass
+    return result
+
+
+def rollback_update(repo=None):
+    """Return to the commit that was installed before the last update."""
+    root = find_repository(repo)
+    state_file = Path(root) / ".nokk-update-state.json"
+    try:
+        state = json.loads(state_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise UpdateError(
+            "Nessuna versione precedente registrata: aggiorna prima NOKK una volta."
+        ) from None
+    previous_sha = state.get("previous_sha")
+    if not isinstance(previous_sha, str) or len(previous_sha) < 7:
+        raise UpdateError("La versione precedente registrata non è valida.")
+    if _git(root, "status", "--porcelain", "--untracked-files=no"):
+        raise UpdateError(
+            "Ci sono modifiche locali non salvate: ripristino annullato."
+        )
+    try:
+        _git(root, "cat-file", "-e", f"{previous_sha}^{{commit}}")
+        current = current_sha(root)
+        _git(root, "reset", "--hard", previous_sha)
+    except UpdateError as error:
+        raise UpdateError(f"Ripristino non riuscito: {error}") from None
+    try:
+        state_file.unlink()
+    except OSError:
+        pass
+    return {
+        "previous_sha": current,
+        "restored_sha": previous_sha,
+        "branch": state.get("branch") or current_branch(root),
+    }
 
 
 def auto_update(

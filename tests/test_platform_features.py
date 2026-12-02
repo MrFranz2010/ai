@@ -1,0 +1,105 @@
+import json
+import unittest
+from pathlib import Path
+
+import app
+
+WEB = Path(__file__).resolve().parent.parent / "web"
+
+
+class ContextBudgetTests(unittest.TestCase):
+    def test_the_first_request_and_the_latest_turns_are_kept(self):
+        messages = [{"role": "user", "content": "requisito iniziale " * 20}]
+        for index in range(60):
+            messages.append({
+                "role": "user" if index % 2 == 0 else "assistant",
+                "content": f"messaggio {index} " * 10,
+            })
+        trimmed = app.trim_chat_context(messages, 2000)
+        self.assertEqual(trimmed[0], messages[0])
+        self.assertEqual(trimmed[-1], messages[-1])
+        self.assertLess(len(trimmed), len(messages))
+
+    def test_a_short_conversation_is_untouched(self):
+        messages = [{"role": "user", "content": "ciao"}]
+        self.assertEqual(app.trim_chat_context(messages, 16000), messages)
+
+
+class StreamingParserTests(unittest.TestCase):
+    def test_google_sse_accumulates_text(self):
+        events = [
+            {"candidates": [{"content": {"parts": [{"text": "Ciao "}]}}]},
+            {"candidates": [{"content": {"parts": [{"text": "mondo"}]}}]},
+        ]
+        lines = [f"data: {json.dumps(event)}" for event in events]
+        message, calls = app.parse_stream_response("google", iter(lines), "job")
+        self.assertEqual(message["content"], "Ciao mondo")
+        self.assertEqual(calls, [])
+
+    def test_anthropic_sse_accumulates_text_and_tool_calls(self):
+        events = [
+            {"type": "content_block_start", "index": 0,
+             "content_block": {"type": "text", "text": ""}},
+            {"type": "content_block_delta", "index": 0,
+             "delta": {"type": "text_delta", "text": "Ecco"}},
+            {"type": "content_block_start", "index": 1,
+             "content_block": {"type": "tool_use", "id": "t1",
+                               "name": "web_search", "input": {}}},
+            {"type": "content_block_delta", "index": 1,
+             "delta": {"type": "input_json_delta",
+                       "partial_json": '{"query": "meteo"}'}},
+        ]
+        lines = [f"data: {json.dumps(event)}" for event in events]
+        message, calls = app.parse_stream_response("anthropic", iter(lines), "job")
+        self.assertEqual(message["content"], "Ecco")
+        self.assertEqual(calls[0]["name"], "web_search")
+        self.assertEqual(calls[0]["arguments"], {"query": "meteo"})
+
+
+class SettingsWiringTests(unittest.TestCase):
+    def test_the_new_settings_and_changelog_are_wired(self):
+        page = (WEB / "index.html").read_text(encoding="utf-8")
+        for marker in (
+            'id="provider-test"', 'id="fallback-provider"',
+            'id="daily-token-budget"', 'id="context-token-budget"',
+            'id="update-rollback"', 'id="update-changelog"',
+            'id="activity-list"', "Novità di questa versione",
+        ):
+            self.assertIn(marker, page)
+        script = (WEB / "app.js").read_text(encoding="utf-8")
+        for marker in ("confirmTokenBudget", "loadActivity", "loadOllamaModels"):
+            self.assertIn(marker, script)
+        history = (WEB / "chat-history.js").read_text(encoding="utf-8")
+        self.assertIn("chat-save-status", history)
+        self.assertIn("pinned", history)
+
+
+class ConfigFeatureTests(unittest.TestCase):
+    def base(self, **overrides):
+        values = dict(
+            provider="openai", model="gpt-4o-mini", api_key="sk-test",
+            workspace=str(app.APP_DIR),
+        )
+        values.update(overrides)
+        return app.validate_config(**values)
+
+    def test_context_and_daily_budget_are_validated(self):
+        saved = self.base(context_token_budget=24000, daily_token_budget=50000)
+        self.assertEqual(saved["context_token_budget"], 24000)
+        self.assertEqual(saved["daily_token_budget"], 50000)
+        with self.assertRaises(ValueError):
+            self.base(context_token_budget=10)
+        with self.assertRaises(ValueError):
+            self.base(daily_token_budget=-1)
+
+    def test_fallback_needs_both_provider_and_model(self):
+        with self.assertRaises(ValueError):
+            self.base(fallback_provider="openai")
+        saved = self.base(
+            fallback_provider="openai", fallback_model="gpt-4o-mini",
+        )
+        self.assertEqual(saved["fallback_provider"], "openai")
+
+
+if __name__ == "__main__":
+    unittest.main()

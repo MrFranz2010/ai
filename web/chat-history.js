@@ -19,14 +19,36 @@
   historySearch.setAttribute("aria-label", "Cerca nelle conversazioni");
   const historyList = document.createElement("div");
   historyList.className = "chat-history-list";
-  historyPanel.append(historyHeading, historySearch, historyList);
+  const saveStatus = document.createElement("div");
+  saveStatus.className = "chat-save-status";
+  saveStatus.setAttribute("role", "status");
+  const saveRetry = document.createElement("button");
+  saveRetry.type = "button";
+  saveRetry.className = "chat-save-retry";
+  saveRetry.textContent = "Riprova";
+  saveRetry.hidden = true;
+  historyPanel.append(historyHeading, historySearch, historyList, saveStatus);
   newChatButton.after(historyPanel);
 
   let chats = [];
   let activeChatId = null;
   let isLoadingChat = false;
   let saveTimer = null;
+  let saveFailure = false;
   let chatQuery = "";
+
+  function setSaveState(kind) {
+    saveFailure = kind === "error";
+    saveStatus.textContent = kind === "saving"
+      ? "Salvataggio…"
+      : kind === "error"
+        ? "Non salvata su disco"
+        : kind === "saved"
+          ? "Salvata"
+          : "";
+    saveStatus.dataset.state = kind;
+    saveRetry.hidden = kind !== "error";
+  }
 
   function chatMeta() {
     try { return JSON.parse(window.localStorage.getItem("nokk-chat-meta") || "{}"); }
@@ -42,8 +64,15 @@
   }
 
   function togglePin(id) {
-    setChatMeta(id, { pinned: !chatMetaFor(id).pinned });
+    const chat = chats.find((item) => item.id === id);
+    if (!chat) return;
+    chat.pinned = !chat.pinned;
+    setChatMeta(id, { pinned: chat.pinned });
     renderChats();
+    saveChat(chat).catch((error) => {
+      setSaveState("error");
+      console.error("Impossibile fissare la chat:", error);
+    });
   }
 
   async function renameChat(chat) {
@@ -74,7 +103,8 @@
     const query = chatQuery.trim().toLocaleLowerCase("it");
     const pinned = chatMeta();
     const ordered = [...chats].sort((left, right) => (
-      Number(Boolean(pinned[right.id]?.pinned)) - Number(Boolean(pinned[left.id]?.pinned))
+      Number(Boolean(right.pinned ?? pinned[right.id]?.pinned))
+      - Number(Boolean(left.pinned ?? pinned[left.id]?.pinned))
       || right.updated_at - left.updated_at
     ));
     const visible = query
@@ -111,7 +141,7 @@
       rename.setAttribute("aria-label", rename.title);
       rename.disabled = state().sending;
       rename.addEventListener("click", () => { void renameChat(chat); });
-      const pinnedChat = Boolean(chatMetaFor(chat.id).pinned);
+      const pinnedChat = Boolean(chat.pinned ?? chatMetaFor(chat.id).pinned);
       const pin = document.createElement("button");
       pin.type = "button";
       pin.className = "chat-history-delete chat-history-pin";
@@ -174,7 +204,7 @@
   });
   historyExport.addEventListener("click", exportChats);
 
-  function syncActive() {
+  function syncActive(touch = true) {
     const chat = chats.find((item) => item.id === activeChatId);
     if (!chat) return;
     chat.messages = state().messages
@@ -183,8 +213,17 @@
         role: message.role,
         content: message.content,
         ...(message.artifacts?.length ? { artifacts: message.artifacts } : {}),
+        ...(message.attachments?.length ? {
+          attachments: message.attachments.map((attachment) => ({
+            name: attachment.name,
+            kind: attachment.kind,
+            ...(attachment.mime_type || attachment.type
+              ? { mime_type: attachment.mime_type || attachment.type }
+              : {}),
+          })),
+        } : {}),
       }));
-    chat.updated_at = Date.now();
+    if (touch) chat.updated_at = Date.now();
     const firstUser = chat.messages.find((message) => message.role === "user");
     const firstReply = chat.messages.find((message) => message.role === "assistant");
     if (
@@ -201,15 +240,27 @@
 
   async function saveChat(chat = chats.find((item) => item.id === activeChatId)) {
     if (!chat) return;
-    const response = await fetch("/api/chats", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "save", chat }),
-    });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error || "Salvataggio chat non riuscito.");
-    chats = result.chats || chats;
-    renderChats();
+    setSaveState("saving");
+    try {
+      const response = await fetch("/api/chats", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "save", chat }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Salvataggio chat non riuscito.");
+      chats = result.chats || chats;
+      setSaveState("saved");
+      renderChats();
+    } catch (error) {
+      setSaveState("error");
+      throw error;
+    }
   }
+
+  saveRetry.addEventListener("click", () => {
+    setSaveState("saving");
+    saveChat().catch((error) => console.error("Nuovo tentativo non riuscito:", error));
+  });
 
   function saveSoon() {
     clearTimeout(saveTimer);
@@ -224,14 +275,12 @@
   function showChat(chat) {
     isLoadingChat = true;
     const current = state();
-    current.messages.splice(0, current.messages.length, ...chat.messages.map((item) => ({ role: item.role, content: item.content, artifacts: item.artifacts || [] })));
-    current.conversation.replaceChildren(current.welcome);
-    for (const message of current.messages) {
-      current.addMessage(message.role, message.content, "", message.artifacts || []);
+    if (window.nokkConversation) {
+      window.nokkConversation.load(chat.messages || []);
+    } else {
+      current.messages.splice(0, current.messages.length);
+      current.conversation.replaceChildren(current.welcome);
     }
-    current.welcome.hidden = current.messages.length > 0;
-    current.input.value = "";
-    current.resizeComposer();
     current.pageTitle.textContent = chat.messages.length ? (chat.title || "Conversazione") : "Una nuova conversazione";
     activeChatId = chat.id;
     isLoadingChat = false;
@@ -240,19 +289,22 @@
 
   function openChat(id) {
     if (state().sending || id === activeChatId) return;
-    syncActive();
+    syncActive(false);
     const chat = chats.find((item) => item.id === id);
     if (chat) showChat(chat);
   }
 
   async function createChat() {
     if (state().sending) return;
-    syncActive();
+    syncActive(false);
+    const active = chats.find((chat) => chat.id === activeChatId);
+    if (active && !active.messages.length) {
+      showChat(active);
+      return;
+    }
     const chat = newChatRecord();
     chats.unshift(chat);
     showChat(chat);
-    try { await saveChat(chat); }
-    catch (error) { console.error("Impossibile creare la chat:", error); }
   }
 
   async function deleteChat(id) {
@@ -270,7 +322,6 @@
       if (activeChatId === id) {
         if (!chats.length) chats.push(newChatRecord());
         showChat(chats[0]);
-        await saveChat(chats[0]);
       } else renderChats();
     } catch (error) { alert(error.message); }
   }
@@ -280,11 +331,19 @@
       const response = await fetch("/api/chats");
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Cronologia chat non disponibile.");
-      chats = result.chats || [];
+      const saved = Array.isArray(result.chats) ? result.chats : [];
+      // Le vecchie chat vuote non servono e affollavano solo la cronologia.
+      const empty = saved.filter((chat) => !(chat.messages || []).length);
+      chats = saved.filter((chat) => (chat.messages || []).length);
+      for (const chat of empty) {
+        await fetch("/api/chats", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "delete", id: chat.id }),
+        }).catch(() => {});
+      }
       if (!chats.length) chats = [newChatRecord()];
       chats.sort((a, b) => b.updated_at - a.updated_at);
       showChat(chats[0]);
-      if (!result.chats?.length) await saveChat(chats[0]);
     } catch (error) {
       historyList.textContent = "Cronologia chat non disponibile";
       console.error("Impossibile caricare le conversazioni:", error);
@@ -316,8 +375,8 @@
     if (String(resource).split("?")[0] === "/api/chat" && options.body) {
       try {
         const body = JSON.parse(options.body);
-        if (Array.isArray(body.messages) && body.messages.length > 40) {
-          body.messages = body.messages.slice(-40);
+        if (Array.isArray(body.messages) && body.messages.length > 200) {
+          body.messages = body.messages.slice(-200);
           options = { ...options, body: JSON.stringify(body) };
         }
       } catch (error) { console.warn("Contesto chat non limitato:", error); }

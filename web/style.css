@@ -3285,3 +3285,13 @@ a:focus-visible {
   color: var(--text);
   background-color: var(--page);
 }
+
+/* Attività di sfondo e changelog degli aggiornamenti */
+.activity-list { margin: 12px 0 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.activity-list li { display: grid; gap: 3px; padding: 9px 11px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
+.activity-list strong { font-size: 11px; font-weight: 600; color: var(--text); }
+.activity-list small { font-size: 10px; color: var(--muted); line-height: 1.45; }
+.update-changelog { margin-top: 14px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
+.update-changelog summary { cursor: pointer; font-size: 11px; font-weight: 600; color: var(--text); }
+.update-changelog ul { margin: 9px 0 0; padding-left: 17px; display: grid; gap: 6px; color: var(--muted); font-size: 10.5px; line-height: 1.5; }
+.update-changelog strong { color: var(--text); font-weight: 600; }
