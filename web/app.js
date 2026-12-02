@@ -1644,14 +1644,24 @@ async function loadMachineWindow(container) {
       ["Volume −", { action: "volume_down" }],
       ["Silenzia", { action: "mute" }],
       ["Volume +", { action: "volume_up" }],
+      ["Notifica", null],
+      ["Precedente", { action: "media", operation: "previous" }],
+      ["Play/Pausa", { action: "media", operation: "play-pause" }],
+      ["Successivo", { action: "media", operation: "next" }],
       ["Blocca schermo", { action: "lock" }],
     ];
     for (const [label, payload] of actionButtons) {
       const button = makeElement("button", "calendar-today", label);
       button.type = "button";
       button.addEventListener("click", () => {
+        let actionPayload = payload;
+        if (!actionPayload) {
+          const text = window.prompt("Testo della notifica", "Promemoria da NOKK");
+          if (text === null) return;
+          actionPayload = { action: "notify", text: text.trim() || "Promemoria da NOKK" };
+        }
         button.disabled = true;
-        void sendAction(payload, label).finally(() => { button.disabled = false; });
+        void sendAction(actionPayload, label).finally(() => { button.disabled = false; });
       });
       controls.append(button);
     }
@@ -3306,6 +3316,27 @@ function renderStreamingText(pending, text) {
   }
 }
 
+function notifyReplyInBackground(job) {
+  if (
+    !document.hidden
+    || !notificationsInput.checked
+    || !("Notification" in window)
+    || Notification.permission !== "granted"
+  ) return;
+  const reply = String(job.reply || "")
+    .replace(/[#*_>`]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const notification = new Notification("NOKK ha risposto", {
+    body: reply.slice(0, 160) || "La risposta è pronta nella conversazione.",
+    tag: "nokk-reply",
+  });
+  notification.onclick = () => {
+    window.focus();
+    notification.close();
+  };
+}
+
 async function waitForChatJob(jobId, pending = null) {
   let renderedEvents = 0;
   let streamingText = "";
@@ -3338,6 +3369,7 @@ async function waitForChatJob(jobId, pending = null) {
     if (job.status === "complete") {
       finishApprovalCards(jobId);
       if (toolEvents.length > 0) await refreshNokkData();
+      notifyReplyInBackground(job);
       job.streamed = Boolean(streamingText);
       return job;
     }

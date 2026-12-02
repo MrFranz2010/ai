@@ -78,8 +78,19 @@ class SettingsWiringTests(unittest.TestCase):
         self.assertIn("highlightSearchResult", script)
         self.assertIn('id="tts-voice"', page)
         self.assertIn('id="tts-rate"', page)
-        for marker in ("speechActive", "editDistanceAtMostOne", "initVoiceSettings"):
+        for marker in (
+            "speechActive", "editDistanceAtMostOne", "initVoiceSettings",
+            "notifyReplyInBackground",
+        ):
             self.assertIn(marker, script)
+        self.assertIn('href="/favicon.svg"', page)
+        self.assertIn('src="/theme-boot.js"', page)
+        self.assertNotIn("<script>\n", page)
+        boot = (WEB / "theme-boot.js").read_text(encoding="utf-8")
+        for skin in ("nuclear", "midnight", "sand", "focus", "search", "studio"):
+            self.assertIn(skin, boot)
+        self.assertIn("notification.onclick", script)
+        self.assertIn('action: "media"', script)
 
 
 class MachineControlTests(unittest.TestCase):
