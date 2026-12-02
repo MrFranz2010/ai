@@ -72,6 +72,35 @@ class SettingsWiringTests(unittest.TestCase):
         history = (WEB / "chat-history.js").read_text(encoding="utf-8")
         self.assertIn("chat-save-status", history)
         self.assertIn("pinned", history)
+        self.assertIn("nokkOpenChatFromSearch", history)
+        self.assertIn("nokkConversation?.highlight", history)
+        self.assertIn('note.kind === "chat"', script)
+        self.assertIn("highlightSearchResult", script)
+
+
+class FallbackConfigTests(unittest.TestCase):
+    def config(self, **overrides):
+        values = {
+            "provider": "openai",
+            "api_key": "sk-main",
+            "api_keys": {"openai": "sk-main", "google": "google-key"},
+            "fallback_provider": "google",
+            "fallback_model": "gemini-2.0-flash",
+        }
+        values.update(overrides)
+        return values
+
+    def test_a_network_failure_can_switch_to_the_saved_provider(self):
+        fallback = app.fallback_chat_config(self.config())
+        self.assertEqual(fallback["provider"], "google")
+        self.assertEqual(fallback["api_key"], "google-key")
+        self.assertEqual(fallback["model"], "gemini-2.0-flash")
+
+    def test_fallback_without_a_key_is_not_used(self):
+        self.assertIsNone(app.fallback_chat_config(self.config(api_keys={})))
+        self.assertIsNone(app.fallback_chat_config(self.config(
+            fallback_provider="custom", fallback_model="local",
+        )))
 
 
 class ConfigFeatureTests(unittest.TestCase):

@@ -4582,6 +4582,26 @@ def _wait_for_provider_retry(job_id, attempt, reason):
     return True
 
 
+def fallback_chat_config(active_config):
+    """Return the fallback provider settings, or None when unavailable."""
+    provider = active_config.get("fallback_provider")
+    model = active_config.get("fallback_model")
+    if not provider or not model or provider == "custom":
+        return None
+    keys = active_config.get("api_keys") or {}
+    key = keys.get(provider)
+    if not key and provider == active_config.get("provider"):
+        key = active_config.get("api_key") or ""
+    if not key and provider not in API_KEY_OPTIONAL_PROVIDERS:
+        return None
+    return {
+        "provider": provider,
+        "model": model,
+        "api_key": key,
+        "base_url": "",
+    }
+
+
 def _open_provider_response(request, job_id):
     attempt = 1
     while True:
@@ -4865,20 +4885,12 @@ def run_chat_job(job_id, messages, active_config, mode=None):
 
     def switch_to_fallback():
         nonlocal fallback_used
-        provider = active_config.get("fallback_provider")
-        model = active_config.get("fallback_model")
-        if fallback_used or not provider or not model or provider == "custom":
+        if fallback_used:
             return False
-        keys = active_config.get("api_keys") or {}
-        key = keys.get(provider) or (active_config.get("api_key") if provider == active_config["provider"] else "")
-        if not key and provider not in API_KEY_OPTIONAL_PROVIDERS:
+        update = fallback_chat_config(active_config)
+        if update is None:
             return False
-        active_config.update({
-            "provider": provider,
-            "model": model,
-            "api_key": key,
-            "base_url": "",
-        })
+        active_config.update(update)
         fallback_used = True
         return True
 
@@ -4943,6 +4955,13 @@ def run_chat_job(job_id, messages, active_config, mode=None):
                     error.close()
                     continue
                 raise _replayed_http_error(error, body)
+            except (URLError, TimeoutError, OSError):
+                # Dopo i tentativi automatici, un provider irraggiungibile non
+                # deve bloccare la risposta se l'utente ne ha configurato uno
+                # di riserva.
+                if switch_to_fallback():
+                    continue
+                raise
             if not tool_calls:
                 reply = assistant_message["content"]
                 if not isinstance(reply, str) or not reply.strip():
