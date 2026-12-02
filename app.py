@@ -8730,6 +8730,7 @@ def restart_nokk(delay=0.8):
         time.sleep(delay)
         os.execv(sys.executable, [sys.executable, *sys.argv])
 
+    print("Riavvio di NOKK in corso…", flush=True)
     threading.Thread(target=_restart, daemon=True).start()
 
 
@@ -9202,6 +9203,12 @@ class AppHandler(BaseHTTPRequestHandler):
             result = apply_nokk_update()
             result["restarting"] = True
             self._send_json(200, result)
+            print(
+                "Aggiornamento di NOKK riuscito: "
+                f"{result['previous_sha'][:8]} → {result['new_sha'][:8]}"
+                f" ({len(result['changed_files'])} file modificati).",
+                flush=True,
+            )
             restart_nokk()
             return
         if action == "restart":
