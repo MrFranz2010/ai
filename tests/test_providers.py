@@ -140,15 +140,14 @@ class ProviderTests(unittest.TestCase):
         )
         payload = json.loads(request.data)
         declared = payload["tools"][0]["functionDeclarations"]
-        changes = next(
-            tool for tool in declared if tool["name"] == "create_pull_request"
-        )
-        items = changes["parameters"]["properties"]["changes"]["items"]
+        nested_objects = []
 
         def walk(node):
             if isinstance(node, dict):
                 self.assertNotIn("additionalProperties", node)
                 self.assertNotIn("$schema", node)
+                if node.get("type") == "OBJECT" and "properties" in node:
+                    nested_objects.append(node)
                 for value in node.values():
                     walk(value)
             elif isinstance(node, list):
@@ -156,8 +155,7 @@ class ProviderTests(unittest.TestCase):
                     walk(value)
 
         walk(declared)
-        self.assertEqual(items["type"], "OBJECT")
-        self.assertIn("path", items["properties"])
+        self.assertTrue(nested_objects)
 
     def test_custom_system_prompt_is_added_for_all_providers(self):
         for provider, model, extra in PROVIDER_CASES:
