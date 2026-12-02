@@ -938,10 +938,43 @@ function startMeasure(point) {
     : "Misura: tocca il primo punto sul globo.");
 }
 
+/* The whole path has to be on screen, from the first town to the last: after
+   every point the camera steps back until both ends are in view, with room for
+   the panel and for the bar. Without this a route leaving the view was cut in
+   half and only its middle could be seen. */
+function fitMeasure() {
+  if (!map || measurePoints.length < 2) return;
+  const lats = measurePoints.map((point) => point.lat);
+  let lons = measurePoints.map((point) => normalizeLongitude(point.lon));
+  let west = Math.min(...lons);
+  let east = Math.max(...lons);
+  if (east - west > 180) {
+    /* The short way round crosses the antimeridian: MapLibre understands
+       longitudes past 180, so the path stays in one piece. */
+    lons = lons.map((lon) => (lon < 0 ? lon + 360 : lon));
+    west = Math.min(...lons);
+    east = Math.max(...lons);
+  }
+  const south = Math.min(...lats);
+  const north = Math.max(...lats);
+  const inset = mapInset();
+  map.fitBounds([[west, south], [east, north]], {
+    padding: {
+      top: 84,
+      bottom: Math.round(inset.bottom) + 40,
+      left: 40,
+      right: Math.round(inset.right) + 40,
+    },
+    maxZoom: 10,
+    duration: 650,
+  });
+}
+
 function addMeasurePoint(point) {
   if (!point || !Number.isFinite(point.lat) || !Number.isFinite(point.lon)) return;
   measurePoints.push({ lat: point.lat, lon: normalizeLongitude(point.lon) });
   renderMeasurePanel();
+  fitMeasure();
   schedulePins();
   updateMeasureBar();
   const total = measureTotalKm();
@@ -953,6 +986,7 @@ function addMeasurePoint(point) {
 function removeLastMeasurePoint() {
   measurePoints.pop();
   renderMeasurePanel();
+  fitMeasure();
   schedulePins();
   updateMeasureBar();
   setStatus(measurePoints.length

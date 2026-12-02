@@ -3,6 +3,7 @@ import base64
 import datetime
 import json
 import os
+import re
 import sys
 import tempfile
 import threading
@@ -977,9 +978,26 @@ class AppRouteTests(unittest.TestCase):
         # a finger is wider than a pen, so the radius grows while measuring.
         self.assertIn("nearestPin(event.point, measureActive ? 34 : 22)", script)
         self.assertIn("function drawMeasure", script)
+        # The camera steps back until the whole path is in view, both ends
+        # included, with room for the panel that covers the right side.
+        self.assertIn("function fitMeasure", script)
+        self.assertIn("map.fitBounds(", script)
+        self.assertIn("Math.round(inset.right) + 40", script)
         css = (app.APP_DIR / "web" / "globe.css").read_text(encoding="utf-8")
         self.assertIn(".globe-measure-bar {", css)
         self.assertIn("min-height: 44px", css)
+
+    def test_the_markers_never_cover_the_panel(self):
+        css = (app.APP_DIR / "web" / "globe.css").read_text(encoding="utf-8")
+        pins = re.search(r"\.globe-pins \{[^}]*\}", css)
+        panel = re.search(r"\.globe-panel \{[^}]*\}", css)
+        self.assertIsNotNone(pins)
+        self.assertIsNotNone(panel)
+        pin_z = int(re.search(r"z-index: (\d+)", pins.group(0)).group(1))
+        panel_z = int(re.search(r"z-index: (\d+)", panel.group(0)).group(1))
+        # The canvas covers the whole stage: the panel has to sit above it, or
+        # the markers of the layer are drawn on top of its text.
+        self.assertGreater(panel_z, pin_z)
 
     def test_the_globe_has_a_point_inspector_and_a_ruler(self):
         script = (app.APP_DIR / "web" / "globe.js").read_text(encoding="utf-8")
