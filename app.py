@@ -9378,7 +9378,8 @@ class AppHandler(BaseHTTPRequestHandler):
             for name, value in API_CORS_HEADERS.items():
                 self.send_header(name, value)
         self.end_headers()
-        self.wfile.write(body)
+        if not getattr(self, "_head_only", False):
+            self.wfile.write(body)
 
     def _send_download(self, body, content_type, filename):
         self.send_response(200)
@@ -9749,7 +9750,29 @@ class AppHandler(BaseHTTPRequestHandler):
             "base-uri 'none'; frame-ancestors 'none'",
         )
         self.end_headers()
-        self.wfile.write(body)
+        if not getattr(self, "_head_only", False):
+            self.wfile.write(body)
+
+    def do_HEAD(self):
+        """Risponde alle sonde HEAD senza scaricare la pagina."""
+        if self.path.split("?", 1)[0] == "/api/health":
+            self._head_only = True
+            try:
+                self.do_GET()
+            finally:
+                self._head_only = False
+            return
+        if self.path.split("?", 1)[0].startswith(API_PREFIX):
+            self.send_response(405)
+            self.send_header("Allow", "GET, POST")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        self._head_only = True
+        try:
+            self.do_GET()
+        finally:
+            self._head_only = False
 
     def do_POST(self):
         if self.path.startswith(API_PREFIX):
