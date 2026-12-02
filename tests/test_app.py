@@ -923,6 +923,20 @@ class AppRouteTests(unittest.TestCase):
         # and the trail would never grow.
         self.assertIn("loadLayer(action, { fresh: true })", script)
 
+    def test_the_globe_names_the_places_over_the_satellite_image(self):
+        script = (app.APP_DIR / "web" / "globe.js").read_text(encoding="utf-8")
+        # Esri's imagery is a photograph with no writing on it: the names come
+        # from vector labels of OpenStreetMap data, drawn above the tiles.
+        self.assertIn("tiles.openfreemap.org/planet", script)
+        self.assertIn("tiles.openfreemap.org/fonts", script)
+        self.assertIn('"source-layer": "place"', script)
+        self.assertIn("globe-place-label", script)
+        self.assertIn('"source-layer": "transportation_name"', script)
+        self.assertIn("glyphs: LABEL_GLYPHS", script)
+        self.assertIn("LABEL_PLACE_LAYER,", script)
+        # The rain must not cover them either.
+        self.assertIn("map.moveLayer(layer)", script)
+
     def test_a_camera_opens_in_the_middle_with_its_own_menu(self):
         page = (app.APP_DIR / "web" / "globe.html").read_text(encoding="utf-8")
         # The picture lives in a viewer of its own, not in the side panel.
