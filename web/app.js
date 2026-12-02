@@ -3378,6 +3378,14 @@ document.addEventListener("visibilitychange", () => {
     startRecognition("wake");
   }
 });
+document.querySelectorAll(".welcome-suggestions [data-prompt]").forEach((button) => {
+  button.addEventListener("click", () => {
+    input.value = button.dataset.prompt;
+    resizeComposer();
+    input.focus();
+  });
+});
+
 newChatButton.addEventListener("click", () => {
   for (const windowElement of openWindows.values()) {
     windowElement.classList.add("is-minimized");

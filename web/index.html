@@ -64,7 +64,7 @@
       <button class="sidebar-close" id="sidebar-close" type="button" aria-label="Chiudi il menu"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button>
       <a class="brand" href="/" aria-label="NOKK, home">
         <span class="brand-icon">N</span>
-        <span class="brand-copy"><strong>NOKK</strong><small>PERSONAL AI</small></span>
+        <span class="brand-copy"><strong>NOKK</strong><small>AI</small></span>
       </a>
       <button class="new-chat" id="new-chat" type="button"><span aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg></span><span>Nuova chat</span></button>
       <div class="sidebar-section-label">APPLICAZIONI</div>
@@ -92,7 +92,7 @@
         <span class="sidebar-weather-detail" id="sidebar-weather-detail"></span>
       </div>
       <div class="sidebar-bottom">
-        <p><span class="system-pulse"></span> NOKK · LOCALE</p>
+        <p><span class="system-pulse"></span> IN LOCALE</p>
         <p>Le risposte AI possono contenere errori.</p>
       </div>
     </aside>
@@ -103,7 +103,7 @@
           <button class="mobile-menu-button" id="sidebar-toggle" type="button"
             aria-controls="sidebar" aria-expanded="false" aria-label="Apri il menu"><svg class="icon" aria-hidden="true"><use href="#i-menu"></use></svg></button>
           <div>
-            <div class="eyebrow">NOKK <span>·</span> IL TUO ASSISTENTE</div>
+            <div class="eyebrow">CONVERSAZIONE</div>
             <h1 id="page-title">Una nuova conversazione</h1>
           </div>
         </div>
@@ -153,11 +153,13 @@
       <section class="conversation" id="conversation" aria-live="polite">
         <div class="welcome" id="welcome">
           <div class="welcome-mark" aria-hidden="true"><span>N</span><i></i></div>
-          <p class="eyebrow">NOKK <span>·</span> UNA NUOVA CONVERSAZIONE</p>
-          <h2>Da dove vuoi iniziare?</h2>
-          <p class="welcome-copy">Scrivi un messaggio: ti aiuto a lavorare, ragionare e trovare risposte.</p>
-          <div class="welcome-capabilities" aria-label="Funzioni disponibili">
-            <span>CONVERSAZIONE</span><span>VOCE</span><span>FILE</span>
+          <h2>Nuova conversazione</h2>
+          <p class="welcome-copy">Scrivi sotto, oppure parti da un comando.</p>
+          <div class="welcome-suggestions" aria-label="Comandi rapidi">
+            <button type="button" data-prompt="/codice ">Codice</button>
+            <button type="button" data-prompt="/studio ">Studio</button>
+            <button type="button" data-prompt="/analista ">Analisi</button>
+            <button type="button" data-prompt="/riassumi ">Riassumi</button>
           </div>
           <button class="welcome-setup" id="welcome-setup" type="button" hidden>Configura connessione <span><svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg></span></button>
         </div>
