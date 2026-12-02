@@ -1052,8 +1052,10 @@ class AppRouteTests(unittest.TestCase):
         # The camera steps back until the whole path is in view, both ends
         # included, with room for the panel that covers the right side.
         self.assertIn("function fitMeasure", script)
-        self.assertIn("map.fitBounds(", script)
-        self.assertIn("Math.round(inset.right) + 40", script)
+        # fitBounds returns no camera on the globe once the panel leaves little
+        # room; the ruler computes the camera instead of reading its centre.
+        self.assertIn("globeCamera(measurePoints", script)
+        self.assertNotIn("map.fitBounds", script)
         css = (app.APP_DIR / "web" / "globe.css").read_text(encoding="utf-8")
         self.assertIn(".globe-measure-bar {", css)
         self.assertIn("min-height: 44px", css)
