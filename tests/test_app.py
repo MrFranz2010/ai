@@ -621,7 +621,8 @@ class AppRouteTests(unittest.TestCase):
         payload = {"elements": [
             {"type": "node", "lat": 45.4, "lon": 9.1,
              "tags": {"man_made": "surveillance", "name": "Duomo",
-                       "surveillance:type": "webcam"}},
+                       "surveillance:type": "webcam",
+                       "contact:webcam": "https://cam.example/duomo.jpg"}},
         ]}
         asked = []
 
@@ -632,20 +633,26 @@ class AppRouteTests(unittest.TestCase):
             return json.dumps(payload)
 
         app.globe_cache.clear()
-        with patch("app._globe_request", side_effect=feed):
+        app.camera_live.clear()
+        with patch("app._globe_request", side_effect=feed), \
+                patch("app.camera_picture", return_value=(b"\xff\xd8\xff", "image/jpeg")):
             items = app.globe_cameras(45.46, 9.19, 180)
         self.assertEqual(items[0]["title"], "Duomo")
         self.assertEqual(items[0]["meta"], "webcam")
         self.assertEqual(items[0]["kind"], "camera")
+        self.assertEqual(items[0]["stream"], "https://cam.example/duomo.jpg")
         self.assertGreaterEqual(len(asked), 2)
 
     def test_the_globe_keeps_the_last_cameras_when_overpass_is_down(self):
         payload = {"elements": [
             {"type": "node", "lat": 45.4, "lon": 9.1,
-             "tags": {"man_made": "surveillance", "name": "Duomo"}},
+             "tags": {"man_made": "surveillance", "name": "Duomo",
+                       "contact:webcam": "https://cam.example/duomo.jpg"}},
         ]}
         app.globe_cache.clear()
-        with patch("app._globe_request", return_value=json.dumps(payload)):
+        app.camera_live.clear()
+        with patch("app._globe_request", return_value=json.dumps(payload)), \
+                patch("app.camera_picture", return_value=(b"\xff\xd8\xff", "image/jpeg")):
             first = app.globe_cameras(45.46, 9.19, 180)
         with app.globe_cache_lock:
             for entry in app.globe_cache.values():
@@ -685,10 +692,10 @@ class AppRouteTests(unittest.TestCase):
             app.globe_cameras(45.46, 9.19, 600)
         # 50 km keeps the small patch, 600 km a wider one: the radius used to
         # be ignored and every option showed the same cameras.
-        small = next(entry for entry in asked if "out 150;" in entry)
-        big = next(entry for entry in asked if "out 400;" in entry)
-        self.assertIn("45.7100", small)
-        self.assertIn("46.3600", big)
+        small = next(entry for entry in asked if "out center 250;" in entry)
+        big = next(entry for entry in asked if "out center 700;" in entry)
+        self.assertIn("45.9600", small)
+        self.assertIn("46.8100", big)
 
     def test_the_city_and_radius_hide_when_the_layer_is_worldwide(self):
         page = (app.APP_DIR / "web" / "globe.html").read_text(encoding="utf-8")
@@ -700,12 +707,14 @@ class AppRouteTests(unittest.TestCase):
         self.assertIn("WORLD_ACTIONS", script)
         self.assertIn("els.cityField.hidden", script)
 
-    def test_the_cameras_that_publish_a_stream_are_watchable(self):
+    def test_the_layer_keeps_only_the_cameras_that_send_a_picture(self):
         payload = {"elements": [
             {"type": "node", "lat": 45.4, "lon": 9.1,
              "tags": {"man_made": "surveillance", "name": "Duomo",
                       "contact:webcam": "https://cam.example/duomo.jpg"}},
             {"type": "node", "lat": 45.5, "lon": 9.2,
+             "tags": {"name": "Spenta", "contact:webcam": "https://cam.example/spenta"}},
+            {"type": "node", "lat": 45.6, "lon": 9.3,
              "tags": {"name": "Palo", "operator": "Comune"}},
         ]}
         asked = []
@@ -714,13 +723,45 @@ class AppRouteTests(unittest.TestCase):
             asked.append(unquote_plus(data or ""))
             return json.dumps(payload)
 
+        def picture(address):
+            # The switched-off camera hands back nothing.
+            if "spenta" in address:
+                return None
+            return (b"\xff\xd8\xff", "image/jpeg")
+
         app.globe_cache.clear()
-        with patch("app._globe_request", side_effect=feed):
+        app.camera_live.clear()
+        with patch("app._globe_request", side_effect=feed), \
+                patch("app.camera_picture", side_effect=picture):
             items = app.globe_cameras(45.46, 9.19, 180)
-        self.assertEqual(items[0]["stream"], "https://cam.example/duomo.jpg")
-        self.assertNotIn("stream", items[1])
-        # A node tagged only contact:webcam is a watchable camera too.
-        self.assertTrue(any('node["contact:webcam"]' in query for query in asked))
+        self.assertEqual([item["title"] for item in items], ["Duomo"])
+        # A pole with no address is not asked for at all, and the query no
+        # longer lets those nodes crowd out the cameras in its own limit.
+        query = next(entry for entry in asked if "out center" in entry)
+        self.assertNotIn('node["man_made"="surveillance"](', query)
+        self.assertIn('nwr["contact:webcam"]', query)
+        # The check is remembered: picking the layer again costs no fetch.
+        app.globe_cache.clear()
+        with patch("app._globe_request", side_effect=feed), \
+                patch("app.camera_picture", side_effect=picture) as again:
+            second = app.globe_cameras(45.46, 9.19, 180)
+        self.assertEqual([item["title"] for item in second], ["Duomo"])
+        self.assertFalse(again.called)
+
+    def test_the_camera_check_keeps_the_answer_for_the_next_build(self):
+        app.camera_live.clear()
+        with patch("app.camera_picture", return_value=(b"\xff\xd8\xff", "image/jpeg")) as fetch:
+            first = app.camera_live_links(["https://cam.example/a.jpg"])
+            second = app.camera_live_links(["https://cam.example/a.jpg"])
+        self.assertEqual(first, {"https://cam.example/a.jpg"})
+        self.assertEqual(second, first)
+        self.assertEqual(fetch.call_count, 1)
+        # A camera that gave nothing is not asked again straight away either.
+        app.camera_live.clear()
+        with patch("app.camera_picture", return_value=None) as dead:
+            self.assertEqual(app.camera_live_links(["https://cam.example/b.jpg"]), set())
+            self.assertEqual(app.camera_live_links(["https://cam.example/b.jpg"]), set())
+        self.assertEqual(dead.call_count, 1)
 
     def test_the_globe_shows_the_camera_picture_in_the_panel(self):
         script = (app.APP_DIR / "web" / "globe.js").read_text(encoding="utf-8")

@@ -34,7 +34,7 @@ const LAYERS = [
     action: "cameras", label: "Telecamere", source: "OpenStreetMap",
     /* Amber on purpose: grey 3px dots disappear on satellite imagery. */
     color: "--globe-camera", radius: 4,
-    empty: "Nessuna telecamera mappata qui.",
+    empty: "Nessuna telecamera in diretta qui: allarga il raggio.",
   },
   {
     action: "earthquakes", label: "Terremoti", source: "USGS",
@@ -986,8 +986,6 @@ function itemRow(item, onClick) {
   row.className = "globe-row";
   const title = element("span", "globe-row-title", item.title || "—");
   row.append(title);
-  /* A camera that publishes a picture can be watched from here. */
-  if (item.stream) row.append(element("span", "globe-row-live", "Live"));
   if (item.meta) row.append(element("span", "globe-row-meta", item.meta));
   if (onClick) row.addEventListener("click", onClick);
   else row.disabled = true;
@@ -1028,6 +1026,12 @@ function renderPanel(action, data) {
   els.panelBody.replaceChildren();
   const ask = askForPoint(action, data, items);
   if (ask) els.panelBody.append(ask);
+  /* The layer keeps only the cameras that hand back a frame, so the list is
+     every one of them: saying it once is better than a badge on each row. */
+  if (action === "cameras" && items.length) {
+    els.panelBody.append(element("p", "globe-note",
+      "Solo telecamere in diretta: ognuna manda una foto adesso."));
+  }
   if (action === "radio") {
     if (!items.length) {
       els.panelBody.append(element("p", "globe-empty", layer.empty));
