@@ -19,11 +19,15 @@ def fetch_text(base_url, path):
 
 
 def assert_theme_pages(case, base_url):
-    """Every page carries the registry and offers all five themes."""
+    """Every page carries the registry; the home offers a single picker."""
     for path in PAGES:
         with case.subTest(path=path):
             page = fetch_text(base_url, path)
         case.assertIn("/theme.js", page)
+        if path == "/":
+            case.assertIn('id="theme-swatches"', page)
+            case.assertNotIn('id="theme-select"', page)
+            continue
         for theme in THEMES:
             case.assertIn(f'value="{theme}"', page)
 

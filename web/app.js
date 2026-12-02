@@ -1613,12 +1613,25 @@ function renderThemeSwatches() {
     button.className = "theme-swatch";
     button.dataset.themeId = theme.id;
     button.setAttribute("aria-pressed", String(theme.id === active));
-    button.setAttribute("aria-label", `Tema ${theme.label}`);
-    button.title = theme.label;
+    button.setAttribute(
+      "aria-label",
+      theme.note ? `Tema ${theme.label}: ${theme.note}` : `Tema ${theme.label}`,
+    );
+    button.title = theme.note ? `${theme.label} · ${theme.note}` : theme.label;
     const dot = document.createElement("span");
     dot.className = "theme-swatch-dot";
     dot.style.background = theme.color;
-    button.append(dot, document.createTextNode(theme.label));
+    const text = document.createElement("span");
+    text.className = "theme-swatch-text";
+    const name = document.createElement("strong");
+    name.textContent = theme.label;
+    text.append(name);
+    if (theme.note) {
+      const note = document.createElement("small");
+      note.textContent = theme.note;
+      text.append(note);
+    }
+    button.append(dot, text);
     button.addEventListener("click", () => setTheme(theme.id));
     themeSwatches.append(button);
   }
