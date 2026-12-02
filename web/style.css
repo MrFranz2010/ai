@@ -2982,6 +2982,7 @@ a:focus-visible {
   cursor: pointer;
   transition: background .15s ease, border-color .15s ease;
 }
+.update-button[hidden] { display: none; }
 .update-button > span:first-child { display: grid; place-items: center; color: var(--accent); }
 .update-button:hover {
   background: color-mix(in srgb, var(--accent) 21%, var(--panel));
