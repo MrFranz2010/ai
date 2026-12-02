@@ -598,7 +598,7 @@ class AppRouteTests(unittest.TestCase):
     def test_the_app_ships_the_theme_registry(self):
         with urlopen(f"{self.base_url}/theme.js") as response:
             script = response.read().decode("utf-8")
-        for theme in ("nuclear", "midnight", "sand"):
+        for theme in ("nuclear", "midnight", "sand", "focus", "search", "studio"):
             self.assertIn(f'"{theme}"', script)
         self.assertIn("nokkTheme", script)
 
@@ -608,12 +608,19 @@ class AppRouteTests(unittest.TestCase):
     def test_the_app_ships_the_theme_registry(self):
         with urlopen(f"{self.base_url}/theme.js") as response:
             script = response.read().decode("utf-8")
-        for theme in ("nuclear", "midnight", "sand"):
+        for theme in ("nuclear", "midnight", "sand", "focus", "search", "studio"):
             self.assertIn(f'"{theme}"', script)
         self.assertIn("nokkTheme", script)
 
     def test_every_page_offers_the_same_themes(self):
         support.assert_theme_pages(self, self.base_url)
+
+    def test_some_themes_rearrange_the_home(self):
+        css = support.fetch_text(self.base_url, "/style.css")
+        self.assertIn(':root[data-skin="focus"] .sidebar', css)
+        self.assertIn(':root[data-skin="search"] .composer', css)
+        self.assertIn(':root[data-skin="studio"] .sidebar', css)
+        self.assertIn("order: 2", css)
 
     def test_the_globe_endpoint_answers_with_the_layer(self):
         app.globe_cache.clear()

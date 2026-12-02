@@ -3083,3 +3083,177 @@ a:focus-visible {
 @media (prefers-reduced-motion: reduce) {
   .message.streaming .message-streaming::after { animation: none; opacity: .6; }
 }
+/* --- Temi con struttura: oltre alla tavolozza cambiano la home --- */
+
+:root[data-skin="focus"] {
+  color-scheme: dark;
+  --page: #0f1512;
+  --sidebar: #131b17;
+  --panel: #18221d;
+  --panel-hover: #1f2b25;
+  --border: #2d3d34;
+  --muted: #9bb0a4;
+  --text: #edf5f0;
+  --accent: #19c37d;
+  --accent-hover: #3ad998;
+  --accent-contrast: #06130d;
+}
+
+:root[data-skin="search"] {
+  color-scheme: light;
+  --page: #eef7f6;
+  --sidebar: #e3f0ef;
+  --panel: #ffffff;
+  --panel-hover: #dceceb;
+  --border: #cfe1df;
+  --muted: #5f7876;
+  --text: #10201f;
+  --accent: #1f7a78;
+  --accent-hover: #155e5c;
+  --accent-contrast: #f4fffe;
+}
+
+:root[data-skin="studio"] {
+  color-scheme: dark;
+  --page: #0c1220;
+  --sidebar: #0f1728;
+  --panel: #141d31;
+  --panel-hover: #1b2740;
+  --border: #26334d;
+  --muted: #95a5c4;
+  --text: #e8eefb;
+  --accent: #5b8cff;
+  --accent-hover: #7ba4ff;
+  --accent-contrast: #081020;
+}
+
+:root[data-skin="focus"] body {
+  background:
+    radial-gradient(ellipse at 70% 0%, rgba(25, 195, 125, .13), transparent 46%),
+    var(--page);
+}
+:root[data-skin="search"] body { background: var(--page); }
+:root[data-skin="studio"] body {
+  background:
+    radial-gradient(ellipse at 30% 0%, rgba(91, 140, 255, .14), transparent 46%),
+    var(--page);
+}
+
+@media (min-width: 821px) {
+  /* Fuoco: barra a icone che si apre al passaggio, lettura centrata. */
+  :root[data-skin="focus"] .sidebar {
+    width: 74px;
+    flex: 0 0 74px;
+    padding: 22px 12px;
+    overflow: hidden;
+    transition: width .18s ease, flex-basis .18s ease;
+  }
+  :root[data-skin="focus"] .sidebar:hover,
+  :root[data-skin="focus"] .sidebar:focus-within {
+    width: var(--sidebar-width, 252px);
+    flex-basis: var(--sidebar-width, 252px);
+  }
+  :root[data-skin="focus"] .sidebar-resizer,
+  :root[data-skin="focus"] .chat-history-panel,
+  :root[data-skin="focus"] .user-memory-trigger,
+  :root[data-skin="focus"] .brand-copy,
+  :root[data-skin="focus"] .sidebar-section-label,
+  :root[data-skin="focus"] .sidebar-note,
+  :root[data-skin="focus"] .window-dock,
+  :root[data-skin="focus"] .sidebar-clock,
+  :root[data-skin="focus"] .sidebar-weather,
+  :root[data-skin="focus"] .sidebar-bottom { display: none; }
+  :root[data-skin="focus"] .sidebar:hover .chat-history-panel,
+  :root[data-skin="focus"] .sidebar:focus-within .chat-history-panel { display: block; }
+  :root[data-skin="focus"] .sidebar:hover .user-memory-trigger,
+  :root[data-skin="focus"] .sidebar:focus-within .user-memory-trigger {
+    display: flex;
+  }
+  :root[data-skin="focus"] .sidebar:hover .brand-copy,
+  :root[data-skin="focus"] .sidebar:focus-within .brand-copy { display: inline; }
+  :root[data-skin="focus"] .brand { justify-content: center; margin: 0 0 20px; }
+  :root[data-skin="focus"] .sidebar:hover .brand,
+  :root[data-skin="focus"] .sidebar:focus-within .brand { justify-content: flex-start; }
+  :root[data-skin="focus"] .new-chat,
+  :root[data-skin="focus"] .app-menu-item {
+    justify-content: center;
+    gap: 0;
+    padding: 0;
+  }
+  :root[data-skin="focus"] .sidebar:hover .new-chat,
+  :root[data-skin="focus"] .sidebar:hover .app-menu-item,
+  :root[data-skin="focus"] .sidebar:focus-within .new-chat,
+  :root[data-skin="focus"] .sidebar:focus-within .app-menu-item {
+    justify-content: flex-start;
+    gap: 10px;
+    padding: 0 12px;
+  }
+  :root[data-skin="focus"] .new-chat > span:last-child,
+  :root[data-skin="focus"] .app-menu-item > span:last-child { display: none; }
+  :root[data-skin="focus"] .sidebar:hover .new-chat > span:last-child,
+  :root[data-skin="focus"] .sidebar:hover .app-menu-item > span:last-child,
+  :root[data-skin="focus"] .sidebar:focus-within .new-chat > span:last-child,
+  :root[data-skin="focus"] .sidebar:focus-within .app-menu-item > span:last-child {
+    display: inline;
+  }
+  :root[data-skin="focus"] .app-menu { margin-top: 14px; }
+  :root[data-skin="focus"] .conversation { width: min(100%, 760px); }
+
+  /* Ricerca: il composer sale sotto la barra, come una casella di ricerca. */
+  :root[data-skin="search"] .composer {
+    order: 1;
+    width: min(calc(100% - 48px), 880px);
+    margin: 16px auto 8px;
+    padding: 14px 16px 12px 22px;
+    border-radius: 24px;
+  }
+  :root[data-skin="search"] .conversation {
+    order: 2;
+    width: min(100%, 880px);
+    padding-top: 10px;
+  }
+  :root[data-skin="search"] .welcome { margin-top: 8px; padding-top: 12px; }
+  :root[data-skin="search"] .welcome-mark { display: none; }
+  :root[data-skin="search"] .welcome h2 { font-size: 20px; letter-spacing: -.3px; }
+  :root[data-skin="search"] .welcome-copy { margin: 8px 0 14px; }
+  :root[data-skin="search"] .welcome-suggestions { margin-bottom: 12px; }
+
+  /* Studio: menu a destra e barra in due righe con i comandi sotto il titolo. */
+  :root[data-skin="studio"] .sidebar {
+    order: 2;
+    border-right: 0;
+    border-left: 1px solid var(--border);
+  }
+  :root[data-skin="studio"] .sidebar-resizer { right: auto; left: -5px; }
+  :root[data-skin="studio"] .main { order: 1; }
+  :root[data-skin="studio"] .topbar { flex-wrap: wrap; row-gap: 10px; }
+  :root[data-skin="studio"] .topbar-actions { order: 3; width: 100%; }
+  :root[data-skin="studio"] .launcher-trigger {
+    flex: 1 1 240px;
+    width: auto;
+    max-width: none;
+    margin: 0;
+  }
+  :root[data-skin="studio"] .conversation { width: min(100%, 860px); padding-top: 36px; }
+}
+
+/* I temi con skin usano l'accento anche per inviare. */
+:root[data-skin] .send-button { background: var(--accent); color: var(--accent-contrast); }
+:root[data-skin] .send-button:hover:not(:disabled) { background: var(--accent-hover); }
+
+/* Le skin moderne usano caratteri lineari, come gli assistenti a cui si ispirano. */
+:root[data-skin="focus"] .brand,
+:root[data-skin="focus"] .topbar h1,
+:root[data-skin="focus"] .welcome h2,
+:root[data-skin="focus"] .welcome-copy,
+:root[data-skin="search"] .brand,
+:root[data-skin="search"] .topbar h1,
+:root[data-skin="search"] .welcome h2,
+:root[data-skin="search"] .welcome-copy,
+:root[data-skin="studio"] .brand,
+:root[data-skin="studio"] .topbar h1,
+:root[data-skin="studio"] .welcome h2,
+:root[data-skin="studio"] .welcome-copy {
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-style: normal;
+}

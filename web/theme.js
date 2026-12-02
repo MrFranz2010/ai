@@ -12,6 +12,9 @@
     { id: "nuclear", label: "Nucleare", mode: "dark", color: "#120f14" },
     { id: "midnight", label: "Mezzanotte", mode: "dark", color: "#080d1a" },
     { id: "sand", label: "Sabbia", mode: "light", color: "#f6f0e6" },
+    { id: "focus", label: "Fuoco", mode: "dark", color: "#0f1512" },
+    { id: "search", label: "Ricerca", mode: "light", color: "#eef7f6" },
+    { id: "studio", label: "Studio", mode: "dark", color: "#0c1220" },
   ];
 
   function find(id) {
