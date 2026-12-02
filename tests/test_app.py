@@ -581,6 +581,14 @@ class AppRouteTests(unittest.TestCase):
         self.assertIn("message-streaming", script)
         self.assertIn("waitForChatJob(result.job_id, pending)", script)
 
+    def test_the_update_button_only_appears_with_an_update(self):
+        page = support.fetch_text(self.base_url, "/")
+        script = support.fetch_text(self.base_url, "/app.js")
+        button = page.split('id="update-open"', 1)[1].split(">", 1)[0]
+        self.assertIn("hidden", button)
+        self.assertIn("refreshUpdateButton", script)
+        self.assertIn("result.available && !result.dirty", script)
+
     def test_the_hub_has_the_nearby_widget(self):
         script = support.fetch_text(self.base_url, "/hub.js")
         self.assertIn("mountNearby", script)

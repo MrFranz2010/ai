@@ -3463,11 +3463,24 @@ updateOpenButton.addEventListener("click", () => {
   openSettings("updates");
 });
 
+function syncUpdateButton(result) {
+  updateOpenButton.hidden = !(result && result.available && !result.dirty);
+}
+
+async function refreshUpdateButton() {
+  try {
+    syncUpdateButton(await sendMaintenance("check"));
+  } catch {
+    updateOpenButton.hidden = true;
+  }
+}
+
 updateCheckButton.addEventListener("click", async () => {
   updateCheckButton.disabled = true;
   updateStatus.textContent = "Controllo degli aggiornamenti…";
   try {
     const result = await sendMaintenance("check");
+    syncUpdateButton(result);
     if (result.hosted) {
       updateStatus.textContent = result.message;
     } else if (result.dirty) {
@@ -4257,6 +4270,7 @@ document.querySelector("#usage-reset")?.addEventListener("click", () => {
 loadConfig().catch((error) => {
   connectionLabel.textContent = error.message;
 });
+refreshUpdateButton();
 loadTelegramStatus().catch((error) => {
   telegramStatus.textContent = `Errore: ${error.message}`;
 });
