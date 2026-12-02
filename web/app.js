@@ -4243,11 +4243,22 @@ async function requestReply(payloadMessages, mode) {
   sendButton.disabled = true;
   newChatButton.disabled = true;
   const pending = addMessage("assistant", "Sto pensando...", "pending");
+  // Le chat ricaricate conservano solo nome e tipo degli allegati: senza il
+  // contenuto non vanno rimandati al provider, che li rifiuterebbe.
+  const outgoingMessages = payloadMessages.map((message) => {
+    if (!Array.isArray(message.attachments) || !message.attachments.length) return message;
+    const attachments = message.attachments.filter(
+      (attachment) => attachment && (attachment.content || attachment.data),
+    );
+    if (attachments.length) return { ...message, attachments };
+    const { attachments: _ignored, ...rest } = message;
+    return rest;
+  });
   try {
     const response = await fetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(mode ? { messages: payloadMessages, mode } : { messages: payloadMessages }),
+      body: JSON.stringify(mode ? { messages: outgoingMessages, mode } : { messages: outgoingMessages }),
     });
     const result = await readJsonResponse(response, "La richiesta non è riuscita.");
     if (!response.ok) throw new Error(result.error || "La richiesta non è riuscita.");
