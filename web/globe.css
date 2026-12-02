@@ -596,3 +596,80 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .globe-actions .globe-secondary {
   flex: 1 1 auto;
 }
+
+/* The camera viewer: the picture takes the middle of the screen, with a menu
+   of its own, instead of a thumbnail in the side panel. */
+.globe-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+  background: rgba(4, 6, 10, .84);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+.globe-viewer[hidden] { display: none; }
+.globe-viewer-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(1180px, 100%);
+  max-height: 100%;
+  padding: 14px;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, .55);
+}
+.globe-viewer-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.globe-viewer-titles { min-width: 0; }
+.globe-viewer-head h2 {
+  margin: 0;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.globe-viewer-stage {
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  margin: 0;
+  border-radius: 10px;
+  background: #06080c;
+  border: 1px solid rgba(255, 255, 255, .14);
+}
+.globe-viewer-stage .globe-camera-image {
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  /* Big in the middle: most of the window, not a strip of the panel. */
+  max-height: 72vh;
+}
+.globe-viewer-menu {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.globe-viewer-menu .globe-secondary { flex: 1 1 auto; }
+.globe-viewer-menu .globe-link { flex: 1 1 auto; text-align: center; }
+@media (max-width: 640px) {
+  .globe-viewer { padding: 0; }
+  .globe-viewer-card {
+    width: 100%;
+    height: 100%;
+    max-height: none;
+    border-radius: 0;
+    border: 0;
+    padding: 10px;
+  }
+  .globe-viewer-stage .globe-camera-image { max-height: 64vh; }
+  .globe-viewer-menu .globe-secondary { flex: 1 1 30%; }
+}
