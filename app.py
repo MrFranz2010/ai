@@ -15,6 +15,7 @@ import shlex
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -149,12 +150,14 @@ OPENAI_COMPATIBLE_ENDPOINTS = {
     "groq": "https://api.groq.com/openai/v1/chat/completions",
     "deepseek": "https://api.deepseek.com/v1/chat/completions",
     "xai": "https://api.x.ai/v1/chat/completions",
-    "ollama": "http://localhost:11434/api/chat",
+    "ollama": "http://localhost:11434/v1/chat/completions",
 }
 OPENAI_COMPATIBLE_PROVIDERS = set(OPENAI_COMPATIBLE_ENDPOINTS) | {
     "openrouter", "custom",
 }
 IMAGE_PROVIDERS = {"openai", "openrouter", "mistral", "ollama", "xai", "custom"}
+# Ollama gira in locale: non richiede una chiave API.
+API_KEY_OPTIONAL_PROVIDERS = {"ollama"}
 MAX_BASE_URL_LENGTH = 300
 BASE_URL_PATTERN = re.compile(
     r"^https?://([A-Za-z0-9.-]+|\[[0-9a-fA-F:]+\])(:[0-9]{1,5})?"
@@ -1343,7 +1346,7 @@ def collect_api_keys(provider, api_key, api_keys=None):
             saved_keys[name] = value.strip()
     if isinstance(api_key, str) and api_key.strip():
         saved_keys[provider] = api_key.strip()
-    if provider not in saved_keys:
+    if provider not in saved_keys and provider not in API_KEY_OPTIONAL_PROVIDERS:
         raise ValueError("Chiave API mancante nel file di configurazione.")
     return saved_keys
 
@@ -3675,7 +3678,8 @@ def build_provider_request(
             custom_chat_endpoint(base_url) if provider == "custom"
             else OPENAI_COMPATIBLE_ENDPOINTS[provider]
         )
-        headers["Authorization"] = f"Bearer {api_key}"
+        if provider not in API_KEY_OPTIONAL_PROVIDERS:
+            headers["Authorization"] = f"Bearer {api_key}"
         if merge_system_prompt:
             compatible_messages = merge_instructions_into_messages(
                 tool_messages, system_prompt or ""
@@ -8240,6 +8244,33 @@ def export_snapshot():
     }
 
 
+def restart_nokk(delay=0.8):
+    """Riavvia il processo NOKK mantenendo gli stessi argomenti di avvio."""
+    def _restart():
+        time.sleep(delay)
+        os.execv(sys.executable, [sys.executable, *sys.argv])
+
+    threading.Thread(target=_restart, daemon=True).start()
+
+
+def check_nokk_update():
+    """Nell'hosting il codice arriva dal deploy automatico, non da Git."""
+    return {
+        "branch": "",
+        "behind": 0,
+        "ahead": 0,
+        "dirty": False,
+        "available": False,
+        "hosted": True,
+        "commits": [],
+        "changed_files": [],
+        "message": (
+            "L'hosting si aggiorna con il deploy automatico del repository: "
+            "usa il riavvio solo dopo aver pubblicato il nuovo commit."
+        ),
+    }
+
+
 class AppHandler(BaseHTTPRequestHandler):
     server_version = "AIStarter/1.0"
 
@@ -8605,7 +8636,7 @@ class AppHandler(BaseHTTPRequestHandler):
             "/api/config", "/api/chat", "/api/workflows", "/api/extract",
             "/api/planner", "/api/reminders", "/api/telegram",
             "/api/google-calendar", "/api/api-keys", "/api/transcribe",
-            "/api/world", "/api/godseye", "/api/hub",
+            "/api/world", "/api/godseye", "/api/hub", "/api/maintenance",
         } and not approval_match and not cancel_match:
             self._send_json(404, {"error": "Endpoint non trovato."})
             return
@@ -8639,6 +8670,8 @@ class AppHandler(BaseHTTPRequestHandler):
                 self._save_google_calendar(data)
             elif self.path == "/api/api-keys":
                 self._save_api_keys(data)
+            elif self.path == "/api/maintenance":
+                self._maintenance(data)
             elif cancel_match:
                 self._cancel_job(cancel_match.group(1))
             else:
@@ -8650,6 +8683,23 @@ class AppHandler(BaseHTTPRequestHandler):
         except Exception as error:  # noqa: BLE001 - the browser expects JSON
             self.log_error("Errore imprevisto su %s: %r", self.path, error)
             self._send_json(500, {"error": "Errore interno del server. Riprova."})
+
+    def _maintenance(self, data):
+        action = data.get("action")
+        if action == "check":
+            self._send_json(200, check_nokk_update())
+            return
+        if action == "update":
+            result = check_nokk_update()
+            result["restarting"] = True
+            self._send_json(200, result)
+            restart_nokk()
+            return
+        if action == "restart":
+            self._send_json(200, {"restarting": True})
+            restart_nokk()
+            return
+        raise ValueError("Azione di manutenzione non valida.")
 
     def _extract_document(self, data):
         filename = data.get("name")
@@ -8766,7 +8816,7 @@ class AppHandler(BaseHTTPRequestHandler):
         api_key = api_keys.get(provider)
         if not api_key and provider == current_config["provider"]:
             api_key = current_config["api_key"]
-        if not api_key:
+        if not api_key and provider not in API_KEY_OPTIONAL_PROVIDERS:
             raise ValueError(
                 "Inserisci la chiave API per il provider selezionato. "
                 "Le chiavi degli altri provider restano salvate."

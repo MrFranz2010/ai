@@ -13,8 +13,9 @@ from app import (
 
 OPENAI_COMPATIBLE = {
     "openai", "openrouter", "mistral", "groq", "deepseek", "xai", "custom",
+    "ollama",
 }
-IMAGE_PROVIDERS = {"openai", "openrouter", "mistral", "xai", "custom"}
+IMAGE_PROVIDERS = {"openai", "openrouter", "mistral", "ollama", "xai", "custom"}
 PROVIDER_CASES = [
     ("openai", "gpt-4o-mini", {}),
     ("anthropic", "claude-model", {}),
@@ -24,6 +25,7 @@ PROVIDER_CASES = [
     ("groq", "llama-3.3-70b-versatile", {}),
     ("deepseek", "deepseek-chat", {}),
     ("xai", "grok-2-latest", {}),
+    ("ollama", "llama3.2", {}),
     ("custom", "my-model", {"base_url": "https://llm.example.com/v1"}),
 ]
 IMAGE_CASES = [
@@ -32,6 +34,7 @@ IMAGE_CASES = [
     ("google", "gemini-model", {}),
     ("openrouter", "openrouter/free", {}),
     ("mistral", "mistral-small-latest", {}),
+    ("ollama", "llama3.2", {}),
     ("custom", "my-model", {"base_url": "https://llm.example.com/v1"}),
 ]
 
@@ -68,6 +71,19 @@ class ProviderTests(unittest.TestCase):
         self.assertIn("x-goog-api-key", {key.lower(): value for key, value in request.header_items()})
         self.assertEqual(payload["systemInstruction"]["parts"][0]["text"], "Sei conciso.")
         self.assertEqual(payload["contents"][0]["role"], "user")
+
+    def test_ollama_request_uses_local_endpoint_without_key(self):
+        request = build_provider_request(
+            "ollama", "llama3.2", "", self.messages
+        )
+        self.assertEqual(
+            request.full_url,
+            "http://localhost:11434/v1/chat/completions",
+        )
+        self.assertIsNone(request.get_header("Authorization"))
+        payload = json.loads(request.data)
+        self.assertEqual(payload["model"], "llama3.2")
+        self.assertEqual(payload["messages"], self.messages)
 
     def test_openrouter_request_uses_free_router(self):
         request = build_provider_request(
