@@ -280,6 +280,9 @@
                 <button class="settings-tab" id="settings-tab-appearance" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-appearance" data-settings-tab="appearance" tabindex="-1">
                   <span class="section-index">10</span><span>Aspetto<small>Temi di chat, hub e globo</small></span>
                 </button>
+                <button class="settings-tab" id="settings-tab-updates" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-updates" data-settings-tab="updates" tabindex="-1">
+                  <span class="section-index">11</span><span>Aggiornamenti<small>Riavvia e aggiorna NOKK</small></span>
+                </button>
               </div>
               <div class="settings-panels">
                 <section class="settings-panel" id="settings-panel-connection" role="tabpanel" aria-labelledby="settings-tab-connection" data-settings-panel="connection">
@@ -293,11 +296,26 @@
                     <option value="deepseek">DeepSeek</option>
                     <option value="xai">xAI (Grok)</option>
                     <option value="openrouter">OpenRouter · modelli gratuiti automatici</option>
+                    <option value="ollama">Ollama · modelli locali, senza chiave</option>
                     <option value="custom">API compatibile OpenAI</option>
                   </select>
 
                   <label for="model">Nome del modello</label>
-                  <input id="model" name="model" value="gpt-4o-mini" maxlength="120" required>
+                  <input id="model" name="model" value="gpt-4o-mini" maxlength="120" list="ollama-models" required>
+                  <datalist id="ollama-models">
+                    <option value="llama3.2"></option>
+                    <option value="llama3.1"></option>
+                    <option value="llama3"></option>
+                    <option value="qwen2.5"></option>
+                    <option value="qwen2.5-coder"></option>
+                    <option value="mistral"></option>
+                    <option value="mistral-nemo"></option>
+                    <option value="gemma2"></option>
+                    <option value="phi3.5"></option>
+                    <option value="codellama"></option>
+                    <option value="deepseek-r1"></option>
+                    <option value="llava"></option>
+                  </datalist>
                   <p class="field-help" id="model-help">Il nome deve corrispondere a un modello disponibile nel tuo account.</p>
 
                   <label for="base-url" id="base-url-label" hidden>Indirizzo API</label>
@@ -469,6 +487,17 @@
                     <p class="field-help">Vale per la chat, il hub e l'occhio di dio. Notturno e Chiaro sono i temi di sempre; Nucleare riprende i colori dell'omonimo player musicale.</p>
                     <div class="theme-swatches" id="theme-swatches" role="group" aria-label="Anteprima temi"></div>
                     <p class="field-help">La scelta resta su questo dispositivo.</p>
+                  </div>
+                </section>
+                <section class="settings-panel" id="settings-panel-updates" role="tabpanel" aria-labelledby="settings-tab-updates" data-settings-panel="updates" hidden>
+                  <div class="updates-settings">
+                    <p class="telegram-status" id="update-status" role="status">Controlla gli aggiornamenti o riavvia NOKK senza usare il terminale.</p>
+                    <div class="telegram-actions">
+                      <button class="telegram-action" id="update-check" type="button">Controlla aggiornamenti</button>
+                      <button class="telegram-action" id="update-apply" type="button">Aggiorna e riavvia</button>
+                      <button class="telegram-action" id="update-restart" type="button">Riavvia NOKK</button>
+                    </div>
+                    <p class="field-help">L'aggiornamento usa Git in fast-forward e non tocca le modifiche locali. Dopo il riavvio la pagina si ricarica da sola: attendi qualche secondo.</p>
                   </div>
                 </section>
                 <section class="settings-panel" id="settings-panel-google-calendar" role="tabpanel" aria-labelledby="settings-tab-google-calendar" data-settings-panel="google-calendar" hidden>

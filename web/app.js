@@ -192,6 +192,10 @@ const alertsMemoryInput = document.querySelector("#alerts-memory-percent");
 const weatherEnabledInput = document.querySelector("#weather-enabled");
 const weatherCityInput = document.querySelector("#weather-city");
 const exportDataButton = document.querySelector("#export-data");
+const updateStatus = document.querySelector("#update-status");
+const updateCheckButton = document.querySelector("#update-check");
+const updateApplyButton = document.querySelector("#update-apply");
+const updateRestartButton = document.querySelector("#update-restart");
 const themeToggle = document.querySelector("#theme-toggle");
 const themeSelect = document.querySelector("#theme-select");
 const themeSwatches = document.querySelector("#theme-swatches");
@@ -500,7 +504,7 @@ const providerDefaults = {
   xai: "grok-2-latest",
   openrouter: "openrouter/free",
   custom: "",
-  ollama: "default-model",
+  ollama: "llama3.2",
 };
 
 const providerLabels = {
@@ -520,6 +524,7 @@ let configuredProviders = new Set();
 let savedModels = {};
 
 function apiKeyPlaceholder(provider) {
+  if (provider === "ollama") return "Non richiesta: Ollama gira in locale";
   return configuredProviders.has(provider)
     ? "Chiave salvata per questo provider · lascia vuoto per mantenerla"
     : "Incolla la chiave API";
@@ -534,20 +539,27 @@ function updateProviderFields() {
   const provider = providerSelect.value;
   const isOpenRouter = provider === "openrouter";
   const isCustom = provider === "custom";
+  const isOllama = provider === "ollama";
   modelInput.value = modelForProvider(provider);
   modelInput.readOnly = isOpenRouter;
+  if (isOllama) modelInput.setAttribute("list", "ollama-models");
+  else modelInput.removeAttribute("list");
   baseUrlLabel.hidden = !isCustom;
   baseUrlInput.hidden = !isCustom;
   baseUrlHelp.hidden = !isCustom;
   baseUrlInput.required = isCustom;
-  if (isOpenRouter) {
+  if (isOllama) {
+    modelHelp.textContent = "Modelli locali suggeriti: llama3.2, llama3.1, qwen2.5, mistral, gemma2, phi3.5. Serve Ollama in esecuzione su localhost:11434.";
+  } else if (isOpenRouter) {
     modelHelp.textContent = "OpenRouter sceglie automaticamente un modello gratuito disponibile. Non usa modelli a pagamento.";
   } else if (isCustom) {
     modelHelp.textContent = "Scrivi il nome del modello accettato dall'endpoint personalizzato.";
   } else {
     modelHelp.textContent = "Il nome deve corrispondere a un modello disponibile nel tuo account.";
   }
-  if (isOpenRouter) {
+  if (isOllama) {
+    apiKeyHelp.textContent = "Ollama gira in locale: non serve una chiave API. Lascia il campo vuoto.";
+  } else if (isOpenRouter) {
     apiKeyHelp.textContent = "Crea una chiave su openrouter.ai/keys. Non inserirla in una chat. La chiave resta salvata per ogni provider.";
   } else if (isCustom) {
     apiKeyHelp.textContent = "La chiave del servizio compatibile OpenAI. Resta salvata per ogni provider e non viene mai mostrata.";
@@ -3389,6 +3401,81 @@ notificationsInput.addEventListener("change", async () => {
 });
 exportDataButton.addEventListener("click", () => {
   exportData().catch((error) => window.alert(error.message));
+});
+
+async function waitForRestart() {
+  updateStatus.textContent = "Riavvio in corso… la pagina si ricarica da sola.";
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    await new Promise((resolve) => window.setTimeout(resolve, 1500));
+    try {
+      const response = await fetch("/api/config", { cache: "no-store" });
+      if (response.ok) {
+        window.location.reload();
+        return;
+      }
+    } catch (error) {
+      // Il server è ancora spento: riprova.
+    }
+  }
+  updateStatus.textContent = "NOKK non ha risposto in tempo. Ricarica la pagina manualmente.";
+}
+
+async function sendMaintenance(action) {
+  const response = await fetch("/api/maintenance", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action }),
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || "Operazione non riuscita.");
+  return result;
+}
+
+updateCheckButton.addEventListener("click", async () => {
+  updateCheckButton.disabled = true;
+  updateStatus.textContent = "Controllo degli aggiornamenti…";
+  try {
+    const result = await sendMaintenance("check");
+    if (result.dirty) {
+      updateStatus.textContent = "Ci sono modifiche locali: l'aggiornamento automatico è disattivato finché non le metti da parte.";
+    } else if (result.available) {
+      const commits = (result.commits || []).slice(0, 5).join(" · ");
+      updateStatus.textContent = `Aggiornamento disponibile: ${result.behind} commit su ${result.branch}. ${commits}`;
+    } else {
+      updateStatus.textContent = `NOKK è aggiornato (${result.branch}).`;
+    }
+  } catch (error) {
+    updateStatus.textContent = error.message;
+  } finally {
+    updateCheckButton.disabled = false;
+  }
+});
+
+updateApplyButton.addEventListener("click", async () => {
+  updateApplyButton.disabled = true;
+  updateStatus.textContent = "Aggiornamento e riavvio…";
+  try {
+    const result = await sendMaintenance("update");
+    const note = result.requirements_changed
+      ? " Dipendenze cambiate: reinstalla i requirements al prossimo avvio."
+      : "";
+    updateStatus.textContent = `Aggiornato a ${result.new_sha.slice(0, 8)}.${note}`;
+    await waitForRestart();
+  } catch (error) {
+    updateStatus.textContent = error.message;
+    updateApplyButton.disabled = false;
+  }
+});
+
+updateRestartButton.addEventListener("click", async () => {
+  updateRestartButton.disabled = true;
+  try {
+    await sendMaintenance("restart");
+    await waitForRestart();
+  } catch (error) {
+    updateStatus.textContent = error.message;
+    updateRestartButton.disabled = false;
+  }
 });
 
 settingsOverlay.addEventListener("click", (event) => {
