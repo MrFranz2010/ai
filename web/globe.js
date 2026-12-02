@@ -1149,30 +1149,11 @@ function startMeasure(point) {
    half and only its middle could be seen. */
 function fitMeasure() {
   if (!map || measurePoints.length < 2) return;
-  const lats = measurePoints.map((point) => point.lat);
-  let lons = measurePoints.map((point) => normalizeLongitude(point.lon));
-  let west = Math.min(...lons);
-  let east = Math.max(...lons);
-  if (east - west > 180) {
-    /* The short way round crosses the antimeridian: MapLibre understands
-       longitudes past 180, so the path stays in one piece. */
-    lons = lons.map((lon) => (lon < 0 ? lon + 360 : lon));
-    west = Math.min(...lons);
-    east = Math.max(...lons);
-  }
-  const south = Math.min(...lats);
-  const north = Math.max(...lats);
-  const inset = mapInset();
-  map.fitBounds([[west, south], [east, north]], {
-    padding: {
-      top: 84,
-      bottom: Math.round(inset.bottom) + 40,
-      left: 40,
-      right: Math.round(inset.right) + 40,
-    },
-    maxZoom: 10,
-    duration: 650,
-  });
+  /* fitBounds on the globe projection returns no camera as soon as the panel
+     leaves little room, and the page then reads the centre of that missing
+     camera: the second tap of the ruler threw and the bar never updated. The
+     camera is computed here, exactly like the layers do. */
+  map.flyTo({ ...globeCamera(measurePoints, mapInset(), 10), duration: 650 });
 }
 
 function addMeasurePoint(point) {
