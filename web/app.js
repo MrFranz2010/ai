@@ -3095,6 +3095,7 @@ async function waitForChatJob(jobId, pending = null) {
     if (job.status === "complete") {
       finishApprovalCards(jobId);
       if (toolEvents.length > 0) await refreshNokkData();
+      job.streamed = Boolean(streamingText);
       return job;
     }
     if (Date.now() > deadline) {
@@ -3103,8 +3104,26 @@ async function waitForChatJob(jobId, pending = null) {
         "Nessuna risposta dal provider dopo 5 minuti. Controlla il modello scelto e riprova.",
       );
     }
-    await delay(500);
+    // Con il testo parziale già visibile si aggiorna spesso: le parole
+    // compaiono una dopo l'altra invece che tutte insieme alla fine.
+    await delay(streamingText && job.status === "running" ? 120 : 400);
   }
+}
+
+async function revealReply(pending, text, maxDuration = 1600) {
+  if (!text) return;
+  const words = text.split(/(\s+)/).filter(Boolean);
+  if (words.length < 2) return;
+  const steps = Math.min(words.length, 90);
+  const chunk = Math.max(1, Math.ceil(words.length / steps));
+  const pause = Math.max(12, Math.round(maxDuration / steps));
+  let index = 0;
+  while (index < words.length) {
+    index += chunk;
+    renderStreamingText(pending, words.slice(0, index).join(""));
+    await delay(pause);
+  }
+  renderStreamingText(pending, text);
 }
 
 function finishApprovalCards(jobId) {
@@ -4044,6 +4063,9 @@ async function requestReply(payloadMessages, mode) {
     const job = await waitForChatJob(result.job_id, pending);
     const reply = job.reply || "";
     const artifacts = Array.isArray(job.artifacts) ? job.artifacts : [];
+    if (!job.streamed && reply) {
+      await revealReply(pending, reply);
+    }
     pending.remove();
     const assistantMessage = { role: "assistant", content: reply, artifacts };
     messages.push(assistantMessage);
