@@ -1331,6 +1331,9 @@ function setLayer(action, { run = true } = {}) {
     /* A new layer lands in view only when it is alone: pulling the camera on
        every switch would hide the layers already on. */
     loadLayer(action, { focus: enabledActions.length === 1 });
+    /* The panel lists it at once: the radar has no rows to wait for, and the
+       list would otherwise still show only the layer switched on before. */
+    if (!panelPinned) renderLayersPanel();
     return;
   }
   if (!panelPinned) renderLayersPanel();
@@ -1817,6 +1820,11 @@ function syncMapPadding({ refit = false } = {}) {
   if (!map) return;
   const inset = mapInset();
   map.setPadding({ top: 0, bottom: inset.bottom, left: 0, right: inset.right });
+  /* The radar player lives in the map, so it stops where the panel starts:
+     it used to run underneath it, with the time hidden. */
+  if (els.radarBar) {
+    els.radarBar.style.right = `${Math.max(16, Math.round(inset.right) + 16)}px`;
+  }
   const key = `${inset.right}/${inset.bottom}`;
   const changed = key !== lastInsetKey;
   lastInsetKey = key;
@@ -1903,10 +1911,21 @@ function appendLayerSection(layer, view, showHeading) {
   const data = (view && view.data) || {};
   const items = layerItems(action, view);
   if (showHeading) {
-    els.panelBody.append(element("p", "globe-sub", `${layer.label} · ${items.length}`));
+    /* A raster layer has no rows to count. */
+    const heading = action === "radar" ? layer.label : `${layer.label} · ${items.length}`;
+    els.panelBody.append(element("p", "globe-sub", heading));
   }
   if (view && view.error) {
     els.panelBody.append(element("p", "globe-empty", view.error));
+    return;
+  }
+  /* The radar is a picture, not a list: its layer has no rows, and the empty
+     message of the other layers ("non disponibile") would be a lie. */
+  if (action === "radar") {
+    els.panelBody.append(element("p", "globe-note",
+      "Radar meteo: le macchie azzurre e gialle sono la pioggia, le più rosse"
+      + " la pioggia forte. Se in zona non ne vedi, adesso lì non piove:"
+      + " «Riproduci» scorre le due ore precedenti."));
     return;
   }
   const ask = action === activeAction ? askForPoint(action, data, items) : null;
