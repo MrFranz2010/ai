@@ -8,80 +8,24 @@ const STORAGE_KEY = "nokk-globe-v1";
 const IMAGERY_TILES =
   "https://server.arcgisonline.com/ArcGIS/rest/services/"
   + "World_Imagery/MapServer/tile/{z}/{y}/{x}";
-/* The imagery is a photograph: it carries no names at all. The names are
-   vector labels from OpenFreeMap (OpenStreetMap data, no key), drawn on top of
-   it and sized by zoom, so a town has a name at every distance. */
+/* The imagery is a photograph: it carries no names at all. The names come from
+   the vector tiles of OpenFreeMap (OpenStreetMap data, no key): the cities are
+   drawn on the canvas (see drawPlaceNames), the water and the streets by two
+   style layers. Sized by zoom, so a town has a name at every distance. */
 const LABEL_TILES = "https://tiles.openfreemap.org/planet";
 const LABEL_GLYPHS = "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf";
 const LABEL_FONTS = ["Noto Sans Regular"];
 const LABEL_HALO = "rgba(4, 8, 14, .92)";
-const LABEL_PLACE_LAYER = {
-  id: "globe-place-label",
-  type: "symbol",
-  source: "labels",
-  "source-layer": "place",
-  /* Cities at every zoom, and the regions only later: with continents and
-     administrative areas drawn from the start, the map was a wall of region
-     names and the towns were the ones dropped by the collision pass. */
-  filter: ["all",
-    ["in", ["get", "class"], ["literal", [
-      "country", "state", "city", "town", "village",
-      "suburb", "hamlet", "neighbourhood", "island",
-    ]]],
-    ["any",
-      ["==", ["get", "class"], "country"],
-      ["==", ["get", "class"], "city"],
-      ["all", ["==", ["get", "class"], "island"], [">=", ["zoom"], 4]],
-      ["all", ["==", ["get", "class"], "state"], [">=", ["zoom"], 4.5]],
-      ["all", ["==", ["get", "class"], "town"], [">=", ["zoom"], 6]],
-      ["all", ["==", ["get", "class"], "village"], [">=", ["zoom"], 8]],
-      ["all",
-        ["in", ["get", "class"],
-          ["literal", ["suburb", "hamlet", "neighbourhood"]]],
-        [">=", ["zoom"], 10]],
-    ]],
-  layout: {
-    "text-field": ["coalesce", ["get", "name:it"], ["get", "name"]],
-    "text-font": LABEL_FONTS,
-    "text-max-width": 8,
-    /* A town can arrive twice (a point and a polygon, or two classes): a wide
-       padding makes the second one collide with the first and drop out. */
-    "text-padding": 8,
-    "text-allow-overlap": false,
-    /* Capitals first, then cities, then towns: whatever space is short, a
-       city name wins over the region it sits in. */
-    "symbol-sort-key": ["case",
-      ["==", ["get", "capital"], 2], 0,
-      ["==", ["get", "class"], "city"], 1,
-      ["==", ["get", "class"], "town"], 3,
-      ["==", ["get", "class"], "state"], 5,
-      6],
-    "text-size": [
-      "interpolate", ["linear"], ["zoom"],
-      2, ["case", ["==", ["get", "class"], "city"], 12,
-        ["==", ["get", "class"], "country"], 13, 10],
-      6, ["case", ["==", ["get", "class"], "city"], 14,
-        ["==", ["get", "class"], "town"], 12,
-        ["==", ["get", "class"], "country"], 15, 11],
-      10, ["case", ["==", ["get", "class"], "city"], 18,
-        ["==", ["get", "class"], "town"], 15, 13],
-      16, ["case", ["==", ["get", "class"], "city"], 22,
-        ["==", ["get", "class"], "town"], 17, 14],
-    ],
-  },
-  paint: {
-    "text-color": "#ffffff",
-    "text-halo-color": LABEL_HALO,
-    "text-halo-width": 1.7,
-    "text-halo-blur": 0.4,
-  },
-};
 const LABEL_WATER_LAYER = {
   id: "globe-water-label",
   type: "symbol",
   source: "labels",
   "source-layer": "water_name",
-  minzoom: 4,
+  /* From the first zoom, not from the fourth: a source loads the tiles only
+     for the layers that want them, and the city names are read back from those
+     very tiles. With every symbol layer starting at z4, a globe seen from far
+     away had no tile at all and therefore no name. */
+  minzoom: 1,
   filter: ["has", "name"],
   layout: {
     "text-field": ["coalesce", ["get", "name:it"], ["get", "name"]],
@@ -116,9 +60,7 @@ const LABEL_STREET_LAYER = {
     "text-halo-width": 1.5,
   },
 };
-const LABEL_LAYERS = [
-  LABEL_PLACE_LAYER.id, LABEL_WATER_LAYER.id, LABEL_STREET_LAYER.id,
-];
+const LABEL_LAYERS = [LABEL_WATER_LAYER.id, LABEL_STREET_LAYER.id];
 /* Esri serves its imagery down to z19 in most cities: the old z6 cap was what
    made every zoom past the wide view pixelated. */
 const IMAGERY_MAX_ZOOM = 19;
@@ -356,7 +298,6 @@ function createMap() {
       },
       layers: [
         { id: "imagery", type: "raster", source: "imagery" },
-        LABEL_PLACE_LAYER,
         LABEL_WATER_LAYER,
         LABEL_STREET_LAYER,
       ],
@@ -386,6 +327,7 @@ function createMap() {
       return;
     }
     layersReady = true;
+    placeNamesAt = 0;
     map.resize();
     if (activeAction === "radar" && lastView && lastView.data) {
       showRadar(lastView.data);
@@ -484,11 +426,127 @@ function projectVisible(item, width, height) {
   return point;
 }
 
+/* City names on the canvas.
+   The names come from the same OpenFreeMap vector tiles, but they are drawn
+   here, beside the pins, instead of by a style symbol layer: on some devices
+   the symbol layers never arrived and the globe kept the imagery with no name
+   at all. The canvas is redrawn on every frame, so a name cannot be lost the
+   same way. */
+const PLACE_STYLES = {
+  /* A country name is a landmark of the wide view: once a region is on the
+     map, a continent-sized "Italia" across the towns is only noise. */
+  country: { priority: 0, minZoom: 1, maxZoom: 5.6, size: 15, weight: 700 },
+  city: { priority: 1, minZoom: 1, size: 14, weight: 600 },
+  town: { priority: 2, minZoom: 5, size: 12, weight: 500 },
+  island: { priority: 3, minZoom: 4, size: 12, weight: 500 },
+  state: { priority: 4, minZoom: 4.2, maxZoom: 8, size: 12, weight: 600 },
+  village: { priority: 5, minZoom: 7.5, size: 11, weight: 500 },
+  suburb: { priority: 6, minZoom: 9.5, size: 11, weight: 500 },
+  hamlet: { priority: 6, minZoom: 9.5, size: 11, weight: 500 },
+  neighbourhood: { priority: 7, minZoom: 10.5, size: 11, weight: 500 },
+};
+const PLACE_MAX = 70;
+const PLACE_REFRESH_MS = 900;
+let placeNames = [];
+let placeNamesAt = 0;
+
+function refreshPlaceNames() {
+  if (!map) return;
+  placeNamesAt = Date.now();
+  let features = [];
+  try {
+    features = map.querySourceFeatures("labels", { sourceLayer: "place" });
+  } catch {
+    return;
+  }
+  const zoom = map.getZoom();
+  const seen = new Set();
+  const list = [];
+  for (const feature of features) {
+    const props = feature.properties || {};
+    const style = PLACE_STYLES[props.class];
+    if (!style || zoom < style.minZoom) continue;
+    if (style.maxZoom && zoom > style.maxZoom) continue;
+    const name = props["name:it"] || props.name;
+    const coordinates = feature.geometry && feature.geometry.coordinates;
+    if (!name || !Array.isArray(coordinates)) continue;
+    const lon = coordinates[0];
+    const lat = coordinates[1];
+    if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue;
+    const key = `${name}|${props.class}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const capital = Number(props.capital) || 0;
+    list.push({
+      name: String(name), cls: props.class, lon, lat,
+      rank: Number(props.rank) || 99,
+      /* A capital goes before an ordinary city of the same class. */
+      priority: style.priority - capital * 0.5,
+    });
+  }
+  list.sort((a, b) => (a.priority - b.priority) || (a.rank - b.rank)
+    || a.name.localeCompare(b.name));
+  placeNames = list.slice(0, 500);
+}
+
+function placeSize(place, zoom) {
+  const style = PLACE_STYLES[place.cls] || PLACE_STYLES.town;
+  if (place.cls !== "city") return style.size;
+  if (zoom >= 10) return 18;
+  if (zoom >= 6) return 16;
+  if (zoom >= 4) return 14.5;
+  return 13;
+}
+
+/* Placed in priority order, each name taking the room it measured: a capital or
+   a city keeps its name even when a region would like to sit on it. */
+function drawPlaceNames(context, width, height) {
+  if (!placeNames.length || !map) return;
+  const zoom = map.getZoom();
+  const boxes = [];
+  let drawn = 0;
+  context.save();
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  context.lineJoin = "round";
+  for (const place of placeNames) {
+    if (drawn >= PLACE_MAX) break;
+    const point = projectVisible(place, width, height);
+    if (!point) continue;
+    const style = PLACE_STYLES[place.cls] || PLACE_STYLES.town;
+    const size = placeSize(place, zoom);
+    context.font = `${style.weight} ${size}px system-ui, -apple-system, sans-serif`;
+    const wide = context.measureText(place.name).width;
+    const box = {
+      x: point.x - wide / 2 - 3, y: point.y - size * 0.72 - 2,
+      w: wide + 6, h: size * 1.44 + 4,
+    };
+    if (box.x < 2 || box.y < 2
+      || box.x + box.w > width - 2 || box.y + box.h > height - 2) {
+      continue;
+    }
+    const clash = boxes.some((other) => (
+      box.x < other.x + other.w && other.x < box.x + box.w
+      && box.y < other.y + other.h && other.y < box.y + box.h
+    ));
+    if (clash) continue;
+    boxes.push(box);
+    context.lineWidth = Math.max(2.6, size * 0.2);
+    context.strokeStyle = "rgba(4, 8, 14, .9)";
+    context.strokeText(place.name, point.x, point.y);
+    context.fillStyle = place.cls === "country"
+      ? "rgba(255, 255, 255, .82)" : "#ffffff";
+    context.fillText(place.name, point.x, point.y);
+    drawn += 1;
+  }
+  context.restore();
+}
+
 /* Aircraft trails, like the fading line God's Eye View leaves behind a plane.
    The feed only says where a plane is now, so the line is the path this page
    has seen it fly: it grows while the layer stays open and it is dropped after
    ten minutes without a sighting. */
-const PLANE_TRAIL_POINTS = 24;
+const PLANE_TRAIL_POINTS = 40;
 const PLANE_TRAIL_STALE_MS = 10 * 60 * 1000;
 const PLANE_TRAIL_LAYERS = ["flights", "military"];
 const planeTrails = new Map();
@@ -509,8 +567,11 @@ function trackPlanes(action, items) {
     }
     const last = trail[trail.length - 1];
     /* A fix that did not move is the same sighting, not a new point. */
-    if (!last || angularDistance(last.lat, last.lon, item.lat, item.lon) > 0.03) {
-      trail.push({ lat: item.lat, lon: item.lon, at: now });
+    if (!last || angularDistance(last.lat, last.lon, item.lat, item.lon) > 0.004) {
+      trail.push({
+        lat: item.lat, lon: item.lon, at: now,
+        heading: item.heading, speed: item.speed,
+      });
       if (trail.length > PLANE_TRAIL_POINTS) trail.shift();
     }
   }
@@ -521,6 +582,38 @@ function trackPlanes(action, items) {
   }
 }
 
+function offsetBearing(point, distanceKm, bearing) {
+  const radians = Math.PI / 180;
+  const dLat = (distanceKm / 111) * Math.cos(bearing * radians);
+  const dLon = (distanceKm / (111 * Math.max(0.15, Math.cos(point.lat * radians))))
+    * Math.sin(bearing * radians);
+  return { lat: point.lat + dLat, lon: point.lon + dLon };
+}
+
+/* The feed only says where a plane is now. The first time it is seen there is
+   no recorded path yet, so the line behind it is the ground it has just
+   covered, from its own speed and heading: the trail is there at once, and it
+   becomes the real path as soon as a second sighting arrives. */
+function planTrailPoints(trail) {
+  if (trail.length >= 2) return trail;
+  const last = trail[trail.length - 1];
+  if (!last || !Number.isFinite(last.heading) || !Number.isFinite(last.speed)) {
+    return trail;
+  }
+  if (last.speed < 60) return trail;
+  const minutes = 1.5;
+  const legs = 6;
+  const points = [];
+  for (let step = legs; step >= 1; step -= 1) {
+    points.push(offsetBearing(
+      last, (last.speed * minutes / 60) * (step / legs),
+      (last.heading + 180) % 360,
+    ));
+  }
+  points.push(last);
+  return points;
+}
+
 function drawTrails(context, width, height) {
   const shown = PLANE_TRAIL_LAYERS.filter((action) => enabledActions.includes(action));
   if (!shown.length || !planeTrails.size) return;
@@ -528,19 +621,21 @@ function drawTrails(context, width, height) {
   context.save();
   context.lineCap = "round";
   for (const trail of planeTrails.values()) {
-    if (trail.length < 2) continue;
-    for (let index = 1; index < trail.length; index += 1) {
-      const from = trail[index - 1];
-      const to = trail[index];
+    if (!trail.length) continue;
+    const points = planTrailPoints(trail);
+    if (points.length < 2) continue;
+    for (let index = 1; index < points.length; index += 1) {
+      const from = points[index - 1];
+      const to = points[index];
       /* A trail that jumps across an ocean is two sightings, not a route. */
       if (angularDistance(from.lat, from.lon, to.lat, to.lon) > 4) continue;
       const start = projectVisible(from, width, height);
       const end = projectVisible(to, width, height);
       if (!start || !end) continue;
-      const fade = index / trail.length;
-      context.globalAlpha = 0.1 + 0.65 * fade;
+      const fade = index / points.length;
+      context.globalAlpha = 0.22 + 0.7 * fade;
       context.strokeStyle = color;
-      context.lineWidth = 0.8 + 1.6 * fade;
+      context.lineWidth = 1.2 + 1.9 * fade;
       context.beginPath();
       context.moveTo(start.x, start.y);
       context.lineTo(end.x, end.y);
@@ -708,6 +803,10 @@ function drawPins() {
   context.setTransform(ratio, 0, 0, ratio, 0, 0);
   context.clearRect(0, 0, width, height);
   projectedPins = [];
+  /* The names are rebuilt now and then, from whatever tiles are loaded: a zoom
+     or a pan that brings new tiles is followed within the second. */
+  if (Date.now() - placeNamesAt > PLACE_REFRESH_MS) refreshPlaceNames();
+  drawPlaceNames(context, width, height);
   const shown = LAYERS.filter(
     (entry) => !entry.raster && enabledActions.includes(entry.action),
   );
