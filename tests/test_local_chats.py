@@ -45,15 +45,57 @@ class LocalChatStoreTests(unittest.TestCase):
         titles = [item["title"] for item in self.local.load_chats()]
         self.assertEqual(titles, ["nuova", "vecchia"])
 
-    def test_the_store_rejects_a_bad_identifier(self):
-        with self.assertRaises(ValueError):
-            self.local.validate_chats([chat(chat_id="nope")])
+    def test_the_store_skips_a_bad_identifier(self):
+        self.assertEqual(self.local.validate_chats([chat(chat_id="nope")]), [])
 
-    def test_the_store_rejects_an_unknown_role(self):
+    def test_the_store_skips_an_unknown_role(self):
         broken = chat()
         broken["messages"] = [{"role": "system", "content": "x"}]
-        with self.assertRaises(ValueError):
-            self.local.validate_chats([broken])
+        cleaned = self.local.validate_chats([broken])
+        self.assertEqual(cleaned[0]["messages"], [])
+
+    def test_an_old_chat_with_a_dashed_id_still_loads(self):
+        old = chat(chat_id="01234567-89ab-cdef-0123-456789abcdef")
+        saved = self.local.save_chats([old])
+        self.assertEqual(saved[0]["id"], old["id"])
+        self.assertEqual(self.local.load_chats()[0]["id"], old["id"])
+
+    def test_a_long_answer_is_trimmed_instead_of_failing_the_save(self):
+        long_chat = chat()
+        long_chat["messages"] = [
+            {"role": "user", "content": "x" * 20000},
+            {"role": "assistant", "content": "y" * 20000},
+        ]
+        saved = self.local.save_chats([long_chat])
+        self.assertEqual(len(saved[0]["messages"][0]["content"]), 12000)
+
+    def test_a_very_long_chat_keeps_the_latest_messages(self):
+        long_chat = chat()
+        long_chat["messages"] = [
+            {"role": "user", "content": f"messaggio {index}"}
+            for index in range(600)
+        ]
+        saved = self.local.save_chats([long_chat])
+        messages = saved[0]["messages"]
+        self.assertEqual(len(messages), 500)
+        self.assertEqual(messages[-1]["content"], "messaggio 599")
+
+    def test_exported_files_survive_a_reload(self):
+        exported = chat()
+        exported["messages"][0]["artifacts"] = [
+            {"filename": "report.md", "url": "/api/download/report.md"}
+        ]
+        self.local.save_chats([exported])
+        self.assertEqual(
+            self.local.load_chats()[0]["messages"][0]["artifacts"],
+            [{"filename": "report.md", "url": "/api/download/report.md"}],
+        )
+
+    def test_a_corrupt_file_is_set_aside_instead_of_breaking_the_history(self):
+        self.local.CHAT_FILE.write_text("{non json", encoding="utf-8")
+        self.assertEqual(self.local.load_chats(), [])
+        backups = list(self.local.CHAT_FILE.parent.glob("chats.json.corrupt-*"))
+        self.assertEqual(len(backups), 1)
 
 
 if __name__ == "__main__":

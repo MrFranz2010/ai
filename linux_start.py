@@ -1,6 +1,7 @@
 import json
 import re
 import threading
+import time
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -30,55 +31,97 @@ def save_memories(memories):
 
 CHAT_FILE = app.CONFIG_FILE.with_name("chats.json")
 CHAT_LOCK = threading.Lock()
-CHAT_ID_PATTERN = re.compile(r"^[a-f0-9]{32}$")
+# Le chat nuove usano 32 caratteri esadecimali; accettiamo anche gli UUID
+# con trattini scritti dalle versioni precedenti, così la cronologia non si
+# blocca dopo un aggiornamento.
+CHAT_ID_PATTERN = re.compile(
+    r"^(?:[a-f0-9]{32}|"
+    r"[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$"
+)
 MAX_CHATS = 100
 MAX_MESSAGES_PER_CHAT = 500
+MAX_MESSAGE_CHARS = 12000
+
+
+def _clean_artifacts(artifacts):
+    if not isinstance(artifacts, list):
+        return []
+    clean = []
+    for artifact in artifacts[:20]:
+        if not isinstance(artifact, dict):
+            continue
+        filename = artifact.get("filename")
+        url = artifact.get("url")
+        if not isinstance(filename, str) or not isinstance(url, str):
+            continue
+        clean.append({"filename": filename[:200], "url": url[:2000]})
+    return clean
+
+
+def _clean_chat(chat):
+    """Ripulisce una conversazione invece di rifiutare l'intero archivio."""
+    if not isinstance(chat, dict):
+        return None
+    chat_id = chat.get("id")
+    if not isinstance(chat_id, str) or not CHAT_ID_PATTERN.fullmatch(chat_id):
+        return None
+    title = chat.get("title")
+    if not isinstance(title, str) or not title.strip():
+        title = "Nuova chat"
+    title = title.strip()[:120]
+    updated_at = chat.get("updated_at")
+    if (
+        not isinstance(updated_at, (int, float))
+        or isinstance(updated_at, bool)
+        or updated_at != updated_at
+    ):
+        updated_at = time.time()
+    messages = chat.get("messages")
+    if not isinstance(messages, list):
+        messages = []
+    clean_messages = []
+    # Una chat lunga continua a funzionare: si conservano gli ultimi messaggi.
+    for message in messages[-MAX_MESSAGES_PER_CHAT:]:
+        if not isinstance(message, dict):
+            continue
+        role = message.get("role")
+        if role not in {"user", "assistant"}:
+            continue
+        content = message.get("content")
+        if not isinstance(content, str):
+            content = "" if content is None else str(content)
+        clean = {
+            "role": role,
+            "content": content[:MAX_MESSAGE_CHARS],
+        }
+        artifacts = _clean_artifacts(message.get("artifacts"))
+        if artifacts:
+            clean["artifacts"] = artifacts
+        clean_messages.append(clean)
+    return {
+        "id": chat_id,
+        "title": title,
+        "updated_at": float(updated_at),
+        "messages": clean_messages,
+    }
 
 
 def validate_chats(chats):
-    if not isinstance(chats, list) or len(chats) > MAX_CHATS:
-        raise ValueError(f"Puoi conservare al massimo {MAX_CHATS} conversazioni.")
-    clean_chats = []
-    seen_ids = set()
+    if not isinstance(chats, list):
+        return []
+    clean_chats = {}
     for chat in chats:
-        if not isinstance(chat, dict):
-            raise ValueError("Formato conversazione non valido.")
-        chat_id = chat.get("id")
-        title = chat.get("title")
-        updated_at = chat.get("updated_at")
-        messages = chat.get("messages")
-        if not isinstance(chat_id, str) or not CHAT_ID_PATTERN.fullmatch(chat_id):
-            raise ValueError("Identificativo conversazione non valido.")
-        if chat_id in seen_ids:
-            raise ValueError(
-                "Gli identificativi delle conversazioni devono essere unici."
-            )
-        if not isinstance(title, str) or len(title) > 120:
-            raise ValueError("Titolo conversazione non valido.")
-        if not isinstance(updated_at, (int, float)) or isinstance(updated_at, bool):
-            raise ValueError("Data conversazione non valida.")
-        if not isinstance(messages, list) or len(messages) > MAX_MESSAGES_PER_CHAT:
-            raise ValueError("La conversazione supera il limite di messaggi.")
-        clean_messages = []
-        for message in messages:
-            if (
-                not isinstance(message, dict)
-                or message.get("role") not in {"user", "assistant"}
-                or not isinstance(message.get("content"), str)
-                or len(message["content"]) > 12000
-            ):
-                raise ValueError("Messaggio conversazione non valido.")
-            clean_messages.append(
-                {"role": message["role"], "content": message["content"]}
-            )
-        seen_ids.add(chat_id)
-        clean_chats.append({
-            "id": chat_id,
-            "title": title,
-            "updated_at": updated_at,
-            "messages": clean_messages,
-        })
-    return sorted(clean_chats, key=lambda item: item["updated_at"], reverse=True)
+        clean = _clean_chat(chat)
+        if clean is None:
+            continue
+        # Con identificativi duplicati vince la versione più recente.
+        previous = clean_chats.get(clean["id"])
+        if previous is None or clean["updated_at"] >= previous["updated_at"]:
+            clean_chats[clean["id"]] = clean
+    ordered = sorted(
+        clean_chats.values(), key=lambda item: item["updated_at"], reverse=True
+    )
+    return ordered[:MAX_CHATS]
 
 
 def load_chats():
@@ -86,6 +129,16 @@ def load_chats():
         with CHAT_FILE.open("r", encoding="utf-8") as state_file:
             saved = json.load(state_file)
     except FileNotFoundError:
+        return []
+    except (OSError, ValueError) as error:
+        # Un file rovinato non deve rendere inutilizzabile la cronologia: lo
+        # mettiamo da parte e ripartiamo da zero.
+        backup = CHAT_FILE.with_name(f"chats.json.corrupt-{int(time.time())}")
+        try:
+            CHAT_FILE.replace(backup)
+            print(f"chats.json non leggibile, copiato in {backup.name}: {error}")
+        except OSError:
+            print(f"chats.json non leggibile: {error}")
         return []
     return validate_chats(saved)
 
@@ -175,14 +228,18 @@ class LocalAppHandler(app.AppHandler):
                     chat = data.get("chat")
                     if not isinstance(chat, dict):
                         raise ValueError("Conversazione non valida.")
-                    chat_id = chat.get("id")
-                    if not isinstance(chat_id, str) or not CHAT_ID_PATTERN.fullmatch(chat_id):
-                        raise ValueError("Identificativo conversazione non valido.")
-                    replacement = validate_chats([chat])[0]
-                    index = next((i for i, item in enumerate(chats) if item["id"] == chat_id), None)
+                    replacement = validate_chats([chat])
+                    if not replacement:
+                        raise ValueError("Conversazione non valida.")
+                    replacement = replacement[0]
+                    index = next(
+                        (
+                            i for i, item in enumerate(chats)
+                            if item["id"] == replacement["id"]
+                        ),
+                        None,
+                    )
                     if index is None:
-                        if len(chats) >= MAX_CHATS:
-                            raise ValueError(f"Hai raggiunto il limite di {MAX_CHATS} conversazioni.")
                         chats.append(replacement)
                     else:
                         chats[index] = replacement
