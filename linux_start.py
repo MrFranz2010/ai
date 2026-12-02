@@ -184,6 +184,23 @@ def save_chats(chats):
     return clean
 
 
+def collect_chat_search_documents():
+    """Make saved conversations available to the global Ctrl+K search."""
+    with CHAT_LOCK:
+        chats = load_chats()
+    documents = []
+    for chat in chats:
+        text = " ".join(
+            message.get("content", "")
+            for message in chat.get("messages", [])[-50:]
+        )
+        documents.append(
+            app.make_document("chat", chat["id"], chat["title"], text)
+        )
+    return documents
+
+
+app.search_extra_provider = collect_chat_search_documents
 install(app, app.AppHandler, load_memories, save_memories)
 
 
