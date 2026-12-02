@@ -9744,6 +9744,7 @@ class AppHandler(BaseHTTPRequestHandler):
         self.send_header(
             "Content-Security-Policy",
             "default-src 'self'; style-src 'self'; script-src 'self'; "
+            "worker-src 'self' blob:; child-src 'self' blob:; "
             "connect-src 'self' https:; media-src 'self' https: http: blob:; "
             "img-src 'self' data: https:; "
             f"frame-src https://embed.windy.com {' '.join(frame_origins)}; "
