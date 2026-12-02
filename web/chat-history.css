@@ -55,3 +55,14 @@
   cursor: pointer;
 }
 .chat-save-retry:hover { border-color: var(--accent); }
+.message.search-highlight {
+  border-radius: 10px;
+  animation: nokk-search-pulse 2.6s ease-out;
+}
+@keyframes nokk-search-pulse {
+  0%, 100% { background: transparent; }
+  12%, 55% { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .message.search-highlight { animation: none; background: color-mix(in srgb, var(--accent) 14%, transparent); }
+}

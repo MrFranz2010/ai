@@ -294,6 +294,22 @@
     if (chat) showChat(chat);
   }
 
+  function openChatFromSearch(id, query) {
+    if (state().sending) return;
+    const chat = chats.find((item) => item.id === id);
+    if (!chat) return;
+    if (id !== activeChatId) {
+      syncActive(false);
+      showChat(chat);
+    }
+    // Aspetta che loadConversation abbia creato le righe nella chat.
+    window.setTimeout(() => {
+      window.nokkConversation?.highlight?.(query);
+    }, 80);
+  }
+
+  window.nokkOpenChatFromSearch = openChatFromSearch;
+
   async function createChat() {
     if (state().sending) return;
     syncActive(false);

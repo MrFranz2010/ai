@@ -1025,11 +1025,19 @@ const launcherNoteKinds = {
 function launcherNoteItem(note) {
   const label = launcherNoteKinds[note.kind] || "Appunto";
   const hint = note.snippet || note.text || "";
+  const query = launcherInput.value.trim();
   return {
     title: note.title,
     hint: `${label} · ${hint}`,
-    icon: "memory",
-    run: () => insertNoteInComposer(note),
+    icon: note.kind === "chat" ? "chat" : "memory",
+    run: () => {
+      if (note.kind === "chat" && window.nokkOpenChatFromSearch) {
+        openApplicationWindow("chat");
+        window.nokkOpenChatFromSearch(note.id, query);
+        return;
+      }
+      insertNoteInComposer(note);
+    },
   };
 }
 
@@ -4236,7 +4244,30 @@ function loadConversation(savedMessages = []) {
   conversation.scrollTop = conversation.scrollHeight;
 }
 
-window.nokkConversation = { load: loadConversation };
+function highlightSearchResult(query) {
+  const terms = String(query || "")
+    .toLocaleLowerCase("it")
+    .split(/\s+/)
+    .filter((term) => term.length > 1);
+  if (!terms.length) return false;
+  let best = null;
+  let bestScore = 0;
+  for (const row of conversation.querySelectorAll(".message")) {
+    const text = (row.querySelector(".message-body")?.textContent || "").toLocaleLowerCase("it");
+    const score = terms.filter((term) => text.includes(term)).length;
+    if (score > bestScore) {
+      best = row;
+      bestScore = score;
+    }
+  }
+  if (!best) return false;
+  best.classList.add("search-highlight");
+  best.scrollIntoView({ block: "center", behavior: "smooth" });
+  window.setTimeout(() => best.classList.remove("search-highlight"), 2600);
+  return true;
+}
+
+window.nokkConversation = { load: loadConversation, highlight: highlightSearchResult };
 
 async function requestReply(payloadMessages, mode) {
   sending = true;
