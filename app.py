@@ -24,7 +24,8 @@ import uuid
 import xml.etree.ElementTree as ET
 import zipfile
 from concurrent.futures import (
-    ThreadPoolExecutor, TimeoutError as FuturesTimeout, as_completed,
+    FIRST_COMPLETED, ThreadPoolExecutor, TimeoutError as FuturesTimeout,
+    as_completed, wait,
 )
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -6728,15 +6729,31 @@ def _camera_stream(tags, surveillance):
     return ""
 
 
-# A camera patch is a city-sized square of nodes only. The rail's radius picks
-# its size, so 50 km and 600 km no longer show the same patch, while the widest
-# box stays a query the public mirrors answer in a few seconds.
+# Only the nodes that name an address are asked for. Asking for every
+# man_made=surveillance node in the box filled the reply's limit with poles that
+# publish nothing: in the Alps that is 2000+ poles against a few hundred cameras
+# with a picture, so the watchable ones never fit and the layer looked empty.
+CAMERA_QUERY_TAGS = (
+    'nwr["contact:webcam"]',
+    'nwr["webcam"]',
+    'nwr["camera:url"]',
+    'node["man_made"="surveillance"]["contact:webcam"]',
+    'node["man_made"="surveillance"]["surveillance:type"="webcam"]',
+    'node["man_made"="surveillance"]["url"]',
+    'node["man_made"="surveillance"]["website"]',
+    'node["man_made"="surveillance"]["image"]',
+)
+
+# A camera patch is a square of nodes only. The rail's radius picks its size, so
+# 50 km and 600 km no longer show the same patch. The boxes are wider than they
+# were: cameras with a picture are rare on the ground (a few hundred over the
+# whole Alps), so a city-sized square only ever held a handful of them.
 CAMERA_BOXES = (
-    (60.0, 0.25, 150),
-    (120.0, 0.35, 250),
-    (250.0, 0.5, 300),
-    (400.0, 0.7, 350),
-    (GLOBE_MAX_RADIUS_KM, 0.9, 400),
+    (60.0, 0.5, 250),
+    (120.0, 0.75, 350),
+    (250.0, 1.0, 450),
+    (500.0, 1.2, 600),
+    (GLOBE_MAX_RADIUS_KM, 1.35, 700),
 )
 
 
@@ -6754,16 +6771,18 @@ def globe_cameras(lat, lon, radius_km):
     delta, limit = _camera_box(radius_km)
     bbox = f"{lat - delta:.4f},{lon - delta:.4f},{lat + delta:.4f},{lon + delta:.4f}"
     query = (
-        '[out:json][timeout:10];'
-        f'(node["man_made"="surveillance"]({bbox});'
-        f'node["contact:webcam"]({bbox}););'
-        f"out {limit};"
+        '[out:json][timeout:30];('
+        + "".join(f"{tag}({bbox});" for tag in CAMERA_QUERY_TAGS)
+        + f");out center {limit};"
     )
     key = ("cameras", round(lat, 2), round(lon, 2), delta, limit)
 
     def build():
-        payload = _overpass_race(query)
+        # The query itself needs longer than the other layers: it scans the box
+        # for eight tags, and a wide one takes half a minute on a busy mirror.
+        payload = _overpass_race(query, timeout=28)
         items = []
+        seen = set()
         for element in payload.get("elements") or []:
             if not isinstance(element, dict):
                 continue
@@ -6773,21 +6792,33 @@ def globe_cameras(lat, lon, radius_km):
             clon = element.get("lon", point.get("lon"))
             if not isinstance(clat, (int, float)) or not isinstance(clon, (int, float)):
                 continue
+            stream = _camera_stream(tags, tags.get("man_made") == "surveillance")
+            if not stream or stream in seen:
+                continue
+            seen.add(stream)
             meta = tags.get("surveillance:type") or tags.get("operator") or "OSM"
-            item = {
+            items.append({
                 "lat": float(clat), "lon": float(clon), "kind": "camera",
                 "title": str(tags.get("name") or "Telecamera"),
-                "meta": str(meta),
-            }
-            stream = _camera_stream(tags, tags.get("man_made") == "surveillance")
-            if stream:
-                item["stream"] = stream
-            items.append(item)
-        return items
+                "meta": str(meta), "stream": stream,
+            })
+        # The radius has to mean something to the list too: the nearest cameras
+        # are checked first, and a camera farther than the radius is not shown.
+        distanced = sorted(
+            ((_globe_distance_km(lat, lon, item["lat"], item["lon"]), item)
+             for item in items),
+            key=lambda pair: pair[0],
+        )
+        items = [item for distance, item in distanced if distance <= radius_km]
+        # An address on a node is a promise, not a picture: a pole can point at
+        # the operator's home page, a switched-off camera or a page built by
+        # scripts. Only the ones that hand back a frame are kept.
+        live = camera_live_links([item["stream"] for item in items])
+        return [item for item in items if item["stream"] in live]
 
     try:
-        # OSM changes slowly: ten minutes meant a cold Overpass call every few
-        # minutes of clicking, and every cold call is a slow one.
+        # OSM changes slowly and every check of the pictures costs a fetch: an
+        # answer is kept half an hour.
         return _globe_cached(key, build, seconds=1800)
     except RuntimeError:
         # A busy mirror must not empty the layer once it has an answer.
@@ -6808,7 +6839,7 @@ CAMERA_IMAGE_TYPES = {
     "image/webp", "image/gif", "image/avif",
 }
 CAMERA_IMAGE_BYTES = 6 * 1024 * 1024
-CAMERA_PICTURE_TIMEOUT = 12
+CAMERA_PICTURE_TIMEOUT = 8
 CAMERA_PICTURE_FRESH_SECONDS = 25
 # A failed address is remembered briefly: a broken camera must not be asked
 # again on every refresh, but one slow answer must not hide it for ten minutes.
@@ -6831,6 +6862,18 @@ CAMERA_DECORATION = re.compile(
 # Smaller than this it is decoration, not a frame.
 CAMERA_PICTURE_MIN_BYTES = 4096
 camera_pictures = {}
+
+# The layer has to check a few hundred addresses before it can keep the ones
+# that answer: sixteen at a time kept an answer 30 seconds away, so the pool is
+# wider and the whole check has a deadline of its own. A camera that answered is
+# remembered for half an hour and no longer costs a fetch, which is what makes
+# the next build of the same area quick.
+CAMERA_LIVE_TARGET = 90
+CAMERA_LIVE_WORKERS = 24
+CAMERA_LIVE_SECONDS = 18
+CAMERA_LIVE_GOOD_SECONDS = 1800
+CAMERA_LIVE_BROKEN_SECONDS = 300
+camera_live = {}
 
 
 def _camera_link(url):
@@ -7067,6 +7110,91 @@ def camera_picture(url):
             for key in oldest:
                 camera_pictures.pop(key, None)
     return picture
+
+
+def _camera_live_known(link):
+    """What the last check said about an address: True, False or None (never
+    asked, or the answer is too old to trust)."""
+    with globe_cache_lock:
+        known = camera_live.get(link)
+    if not known:
+        return None
+    age = time.time() - known[0]
+    if known[1] and age < CAMERA_LIVE_GOOD_SECONDS:
+        return True
+    if not known[1] and age < CAMERA_LIVE_BROKEN_SECONDS:
+        return False
+    return None
+
+
+def _camera_live_remember(link, ok):
+    with globe_cache_lock:
+        camera_live[link] = (time.time(), ok)
+        if len(camera_live) > 4000:
+            oldest = sorted(camera_live, key=lambda key: camera_live[key][0])[:2000]
+            for key in oldest:
+                camera_live.pop(key, None)
+
+
+def camera_live_links(links):
+    """The addresses that really hand back a frame right now.
+
+    A build asks about every camera it found, but only pays for the ones it has
+    never checked: the answers are kept, so the layer fills up quickly the more
+    it is used. The check stops once it has enough working cameras, so a wide
+    box does not turn into a hundred slow timeouts."""
+    live = set()
+    unknown = []
+    for link in links:
+        known = _camera_live_known(link)
+        if known is True:
+            live.add(link)
+        elif known is None and link not in unknown:
+            unknown.append(link)
+    if not unknown or len(live) >= CAMERA_LIVE_TARGET:
+        return live
+
+    queue = iter(unknown)
+    deadline = time.monotonic() + CAMERA_LIVE_SECONDS
+    pool = ThreadPoolExecutor(max_workers=CAMERA_LIVE_WORKERS)
+    pending = {}
+
+    def ask_next():
+        for link in queue:
+            pending[pool.submit(camera_picture, link)] = link
+            return True
+        return False
+
+    try:
+        for _ in range(CAMERA_LIVE_WORKERS):
+            if not ask_next():
+                break
+        while pending and len(live) < CAMERA_LIVE_TARGET:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                break
+            done, _ = wait(
+                list(pending), timeout=min(left, 1.0),
+                return_when=FIRST_COMPLETED,
+            )
+            for future in done:
+                link = pending.pop(future)
+                try:
+                    picture = future.result()
+                except Exception:  # noqa: BLE001 - a broken camera is not an error
+                    picture = None
+                _camera_live_remember(link, picture is not None)
+                if picture is not None:
+                    live.add(link)
+                if len(live) < CAMERA_LIVE_TARGET:
+                    ask_next()
+    finally:
+        for future in pending:
+            future.cancel()
+        # The ones still thinking are not worth a wait: the next build asks
+        # about them again.
+        pool.shutdown(wait=False)
+    return live
 
 
 def globe_radio(lat, lon):
