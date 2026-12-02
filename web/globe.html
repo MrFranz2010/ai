@@ -5,23 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#191817">
   <title>NOKK · Occhio di dio</title>
-  <script>
-    try {
-      var skins = {
-        dark: ["dark", ""], light: ["light", ""],
-        nuclear: ["dark", "nuclear"], midnight: ["dark", "midnight"],
-        sand: ["light", "sand"]
-      };
-      var stored = localStorage.getItem("nokk-theme") || "dark";
-      var picked = skins[stored] || skins.dark;
-      document.documentElement.dataset.theme = picked[0];
-      if (picked[1]) document.documentElement.dataset.skin = picked[1];
-      document.querySelector('meta[name="theme-color"]').content =
-        picked[0] === "light" ? "#f4f8fa" : "#191817";
-    } catch (error) {
-      document.documentElement.dataset.theme = "dark";
-    }
-  </script>
+  <script src="/theme-boot.js"></script>
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/maplibre-gl.css">
   <link rel="stylesheet" href="/globe.css">

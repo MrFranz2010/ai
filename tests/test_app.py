@@ -1194,6 +1194,15 @@ class AppRouteTests(unittest.TestCase):
         self.assertIn("/globe.js", page)
         self.assertIn("/maplibre-gl.js", page)
         self.assertIn("frame-src https://embed.windy.com", policy)
+        # MapLibre parses the vector tiles (and so the place names) in a blob
+        # worker: without worker-src blob: the policy kills it and the globe
+        # keeps only the satellite raster.
+        self.assertIn("worker-src 'self' blob:", policy)
+        self.assertIn("child-src 'self' blob:", policy)
+        # The CSP forbids inline scripts, so the theme boot is a real file
+        # loaded before the first paint instead of a <script> block.
+        self.assertNotIn("var skins", page)
+        self.assertIn('<script src="/theme-boot.js"></script>', page)
 
     def test_the_hub_opens_the_globe_page_instead_of_its_own_panel(self):
         with urlopen(f"{self.base_url}/hub") as response:
@@ -1496,6 +1505,8 @@ class AppRouteTests(unittest.TestCase):
         self.assertIn("grid-template-columns", assets["/hub.css"])
         self.assertIn("/style.css", assets["/hub"])
         self.assertIn('id="theme-select"', assets["/hub"])
+        self.assertIn('<script src="/theme-boot.js"></script>', assets["/hub"])
+        self.assertNotIn("var skins", assets["/hub"])
         self.assertIn('id="world-button"', assets["/hub"])
         self.assertIn('href="/globe"', assets["/hub"])
         self.assertIn("function renderWorldView", assets["/hub.js"])
@@ -1505,7 +1516,6 @@ class AppRouteTests(unittest.TestCase):
         self.assertIn(".world-globe-frame", assets["/hub.css"])
         self.assertIn(".world-images", assets["/hub.css"])
         self.assertIn(".world-frame", assets["/hub.css"])
-        self.assertIn('localStorage.getItem("nokk-theme")', assets["/hub"])
         self.assertIn("function applyTheme", assets["/hub.js"])
         self.assertIn("nokkTheme", assets["/hub.js"])
         self.assertIn("var(--accent)", assets["/hub.css"])
