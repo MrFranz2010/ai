@@ -20,29 +20,53 @@ const LABEL_PLACE_LAYER = {
   type: "symbol",
   source: "labels",
   "source-layer": "place",
-  filter: ["in", ["get", "class"], ["literal", [
-    "continent", "country", "state", "city", "town", "village",
-    "suburb", "hamlet", "neighbourhood", "island",
-  ]]],
+  /* Cities at every zoom, and the regions only later: with continents and
+     administrative areas drawn from the start, the map was a wall of region
+     names and the towns were the ones dropped by the collision pass. */
+  filter: ["all",
+    ["in", ["get", "class"], ["literal", [
+      "country", "state", "city", "town", "village",
+      "suburb", "hamlet", "neighbourhood", "island",
+    ]]],
+    ["any",
+      ["==", ["get", "class"], "country"],
+      ["==", ["get", "class"], "city"],
+      ["all", ["==", ["get", "class"], "island"], [">=", ["zoom"], 4]],
+      ["all", ["==", ["get", "class"], "state"], [">=", ["zoom"], 4.5]],
+      ["all", ["==", ["get", "class"], "town"], [">=", ["zoom"], 6]],
+      ["all", ["==", ["get", "class"], "village"], [">=", ["zoom"], 8]],
+      ["all",
+        ["in", ["get", "class"],
+          ["literal", ["suburb", "hamlet", "neighbourhood"]]],
+        [">=", ["zoom"], 10]],
+    ]],
   layout: {
     "text-field": ["coalesce", ["get", "name:it"], ["get", "name"]],
     "text-font": LABEL_FONTS,
     "text-max-width": 8,
     /* A town can arrive twice (a point and a polygon, or two classes): a wide
        padding makes the second one collide with the first and drop out. */
-    "text-padding": 12,
+    "text-padding": 8,
     "text-allow-overlap": false,
-    "symbol-sort-key": ["case", ["==", ["get", "class"], "city"], 1, 5],
+    /* Capitals first, then cities, then towns: whatever space is short, a
+       city name wins over the region it sits in. */
+    "symbol-sort-key": ["case",
+      ["==", ["get", "capital"], 2], 0,
+      ["==", ["get", "class"], "city"], 1,
+      ["==", ["get", "class"], "town"], 3,
+      ["==", ["get", "class"], "state"], 5,
+      6],
     "text-size": [
       "interpolate", ["linear"], ["zoom"],
-      3, ["case", ["==", ["get", "class"], "city"], 13,
-        ["==", ["get", "class"], "town"], 11, 9],
-      7, ["case", ["==", ["get", "class"], "city"], 16,
-        ["==", ["get", "class"], "town"], 13, 11],
-      12, ["case", ["==", ["get", "class"], "city"], 19,
-        ["==", ["get", "class"], "town"], 16, 14],
-      17, ["case", ["==", ["get", "class"], "city"], 21,
-        ["==", ["get", "class"], "town"], 18, 16],
+      2, ["case", ["==", ["get", "class"], "city"], 12,
+        ["==", ["get", "class"], "country"], 13, 10],
+      6, ["case", ["==", ["get", "class"], "city"], 14,
+        ["==", ["get", "class"], "town"], 12,
+        ["==", ["get", "class"], "country"], 15, 11],
+      10, ["case", ["==", ["get", "class"], "city"], 18,
+        ["==", ["get", "class"], "town"], 15, 13],
+      16, ["case", ["==", ["get", "class"], "city"], 22,
+        ["==", ["get", "class"], "town"], 17, 14],
     ],
   },
   paint: {
@@ -153,7 +177,7 @@ const DATED_ACTIONS = ["events", "earthquakes"];
 const REFRESH_ACTIONS = ["flights", "military", "events", "radar"];
 const REFRESH_MS = 60 * 1000;
 const RADAR_REFRESH_MS = 5 * 60 * 1000;
-let refreshTimer = null;
+const refreshTimers = new Map();
 let here = null;
 /* Where the person really is, once the browser has said it. It survives
    typing a city: the globe may look elsewhere, the dot stays on the person. */
@@ -227,8 +251,15 @@ const els = {
 
 let map = null;
 let layersReady = false;
+/* Several layers can be on at once, and none at all: the rail's rows are
+   switches, not a selection. `activeAction` is only the one whose list leads
+   the panel, and the one the city field reloads around. */
+let enabledActions = ["flights"];
 let activeAction = "flights";
-let loadToken = 0;
+let activeTool = null;
+const loadTokens = new Map();
+/* The last answer of each layer, so the panel can list them all together. */
+const layerViews = new Map();
 let satelliteTles = [];
 let satelliteTimer = null;
 let cameraTimer = null;
@@ -262,6 +293,7 @@ function savePrefs() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
       action: activeAction,
+      actions: enabledActions,
       city: els.city.value.trim(),
       radius: els.radius.value,
     }));
@@ -490,7 +522,8 @@ function trackPlanes(action, items) {
 }
 
 function drawTrails(context, width, height) {
-  if (!PLANE_TRAIL_LAYERS.includes(activeAction) || !planeTrails.size) return;
+  const shown = PLANE_TRAIL_LAYERS.filter((action) => enabledActions.includes(action));
+  if (!shown.length || !planeTrails.size) return;
   const color = cssVar("--globe-plane", "#7fd4ff");
   context.save();
   context.lineCap = "round";
@@ -675,43 +708,44 @@ function drawPins() {
   context.setTransform(ratio, 0, 0, ratio, 0, 0);
   context.clearRect(0, 0, width, height);
   projectedPins = [];
-  const layer = layerFor(activeAction);
-  const items = pinItems.get(activeAction) || [];
-  /* The trails and the ruler do not depend on the layer having anything: a
-     measure stays on the map while the layer under it is empty. */
+  const shown = LAYERS.filter(
+    (entry) => !entry.raster && enabledActions.includes(entry.action),
+  );
+  context.save();
+  /* The trails and the ruler do not depend on a layer having anything: a
+     measure stays on the map while the layers under it are empty. */
   drawTrails(context, width, height);
   drawMeasure(context);
-  if (!layer || !items.length) {
-    drawHere(context);
-    drawSelected(context);
-    return;
-  }
-  const color = cssVar(layer.color, "#9b8cff");
-  for (const item of items) {
-    const point = projectVisible(item, width, height);
-    if (!point) continue;
-    const radius = pinRadius(layer.radius || 4);
-    projectedPins.push({ x: point.x, y: point.y, item });
-    if (Number.isFinite(item.heading)) {
-      drawArrow(context, point, radius, item.heading, color);
-    }
-    context.beginPath();
-    context.arc(point.x, point.y, radius, 0, Math.PI * 2);
-    context.fillStyle = color;
-    context.fill();
-    context.lineWidth = 1.6;
-    context.strokeStyle = "rgba(6, 8, 12, .9)";
-    context.stroke();
-    if (focusedSatellite && item.title === focusedSatellite) {
+  for (const layer of shown) {
+    const items = pinItems.get(layer.action) || [];
+    const color = cssVar(layer.color, "#9b8cff");
+    for (const item of items) {
+      const point = projectVisible(item, width, height);
+      if (!point) continue;
+      const radius = pinRadius(layer.radius || 4);
+      projectedPins.push({ x: point.x, y: point.y, item, action: layer.action });
+      if (Number.isFinite(item.heading)) {
+        drawArrow(context, point, radius, item.heading, color);
+      }
       context.beginPath();
-      context.arc(point.x, point.y, radius + 7, 0, Math.PI * 2);
-      context.lineWidth = 2;
-      context.strokeStyle = cssVar("--accent", "#f2639f");
+      context.arc(point.x, point.y, radius, 0, Math.PI * 2);
+      context.fillStyle = color;
+      context.fill();
+      context.lineWidth = 1.6;
+      context.strokeStyle = "rgba(6, 8, 12, .9)";
       context.stroke();
+      if (focusedSatellite && item.title === focusedSatellite) {
+        context.beginPath();
+        context.arc(point.x, point.y, radius + 7, 0, Math.PI * 2);
+        context.lineWidth = 2;
+        context.strokeStyle = cssVar("--accent", "#f2639f");
+        context.stroke();
+      }
     }
   }
   drawHere(context);
   drawSelected(context);
+  context.restore();
 }
 
 function applyData(action, items) {
@@ -723,7 +757,7 @@ function applyData(action, items) {
 
 function applyVisibility() {
   schedulePins();
-  if (activeAction !== "radar") hideRadar();
+  if (!enabledActions.includes("radar")) hideRadar();
 }
 
 /* Kept for the theme switch: the pins read the colours on every draw. */
@@ -765,7 +799,7 @@ function handleMapClick(event) {
     return;
   }
   const item = pin.item;
-  if (SATELLITE_ACTIONS.includes(activeAction)) focusSatellite(item.title);
+  if (SATELLITE_ACTIONS.includes(pin.action)) focusSatellite(item.title);
   inspectPoint({ lat: item.lat, lon: item.lon, item });
 }
 
@@ -879,7 +913,7 @@ function backToList() {
   panelPinned = false;
   inspectedPoint = null;
   schedulePins();
-  if (lastView) renderPanel(lastView.action, lastView.data);
+  renderLayersPanel();
 }
 
 function inspectPoint({ lat, lon, item }) {
@@ -1116,7 +1150,7 @@ function renderMeasurePanel() {
 let satelliteAction = "satellites";
 
 function satelliteTick() {
-  if (!map || !SATELLITE_ACTIONS.includes(activeAction)) return;
+  if (!map || !enabledActions.includes(satelliteAction)) return;
   if (typeof satellite === "undefined") return;
   const now = new Date();
   const gmst = satellite.gstime(now);
@@ -1236,14 +1270,16 @@ function stopSatelliteFocus() {
   if (!focusedSatellite) return;
   focusedSatellite = null;
   setFocusPoint(null);
-  if (layerSummary) setStatus(summaryText(activeAction, layerSummary));
+  setStatus(statusForLayers());
 }
 
 /* Selecting a layer */
 
 function markRail() {
   for (const button of els.layerList.querySelectorAll("[data-action]")) {
-    button.setAttribute("aria-pressed", String(button.dataset.action === activeAction));
+    button.setAttribute(
+      "aria-pressed", String(enabledActions.includes(button.dataset.action)),
+    );
   }
   for (const button of els.toolList.querySelectorAll("[data-action]")) {
     button.removeAttribute("aria-pressed");
@@ -1252,33 +1288,75 @@ function markRail() {
   if (measureButton) {
     measureButton.setAttribute("aria-pressed", String(measureActive));
   }
-  els.queryField.hidden = activeAction !== "images";
-  els.sinceField.hidden = !DATED_ACTIONS.includes(activeAction);
-  els.cityField.hidden = WORLD_ACTIONS.includes(activeAction);
-  els.radiusField.hidden = WORLD_ACTIONS.includes(activeAction);
+  els.queryField.hidden = activeTool !== "images";
+  els.sinceField.hidden = !enabledActions.some((action) => DATED_ACTIONS.includes(action));
+  /* The city and the radius matter as long as one layer looks around a place:
+     a globe of only satellites and earthquakes keeps them out of the way. */
+  const needsPlace = !enabledActions.length
+    || enabledActions.some((action) => !WORLD_ACTIONS.includes(action));
+  els.cityField.hidden = !needsPlace;
+  els.radiusField.hidden = !needsPlace;
 }
 
+/* Each row in the rail is a switch: a tap turns that layer on and leaves the
+   others as they are, another tap takes it away. Every layer off is a bare
+   globe, which is a legitimate way to look at the imagery. */
 function setLayer(action, { run = true } = {}) {
-  if (!layerFor(action)) return;
-  const previous = activeAction;
-  if (previous === action && run) {
-    loadLayer(action);
-    return;
-  }
-  activeAction = action;
-  /* Leaving a layer takes its points with it: the satellites stop ticking and
-     their last positions are removed instead of hanging over the new view. */
-  if (previous !== action) {
-    if (SATELLITE_ACTIONS.includes(previous)) stopSatellites();
-    else if (previous === "radar") hideRadar();
-    else applyData(previous, []);
+  const layer = layerFor(action);
+  if (!layer) return;
+  activeTool = null;
+  const wasOn = enabledActions.includes(action);
+  if (wasOn) {
+    enabledActions = enabledActions.filter((entry) => entry !== action);
+    /* Taking a layer away takes its points with it, and stops whatever it was
+       asking on a timer. */
+    if (SATELLITE_ACTIONS.includes(action)) stopSatellites();
+    else if (action === "radar") hideRadar();
+    else applyData(action, []);
+    stopRefresh(action);
+    layerViews.delete(action);
+    setLayerCount(action, "");
+    if (activeAction === action) {
+      activeAction = enabledActions[enabledActions.length - 1] || "";
+    }
     stopCameraStream();
-    stopRefresh();
+  } else {
+    enabledActions = [...enabledActions, action];
+    activeAction = action;
   }
   applyVisibility();
   markRail();
   savePrefs();
-  if (run) loadLayer(action);
+  if (!wasOn && run) {
+    /* A new layer lands in view only when it is alone: pulling the camera on
+       every switch would hide the layers already on. */
+    loadLayer(action, { focus: enabledActions.length === 1 });
+    return;
+  }
+  if (!panelPinned) renderLayersPanel();
+  setStatus(statusForLayers());
+}
+
+/* The city and the radius belong to every layer that looks around a place: a
+   new city asks them all again, not just the last one touched. */
+function reloadLayers() {
+  for (const action of enabledActions) {
+    if (WORLD_ACTIONS.includes(action)) continue;
+    loadLayer(action, { focus: enabledActions.length === 1 });
+  }
+}
+
+/* One line for the readout: what is on, and how much of it. */
+function statusForLayers() {
+  if (!enabledActions.length) return "Nessun livello attivo.";
+  return enabledActions.map((action) => {
+    const layer = layerFor(action);
+    if (!layer) return "";
+    if (action === "radar") return layer.label;
+    const view = layerViews.get(action);
+    const count = view && Array.isArray(view.items) ? view.items.length : "…";
+    return `${layer.label} ${count}`;
+  }).filter(Boolean).join(" · ");
 }
 
 /* The rail asks the server for a layer every time it is picked. A camera list
@@ -1310,10 +1388,13 @@ function layerParams(action) {
   return params;
 }
 
-async function loadLayer(action, { fresh = false } = {}) {
+async function loadLayer(action, { fresh = false, focus = true } = {}) {
   const layer = layerFor(action);
   if (!layer) return;
-  const token = ++loadToken;
+  /* One token per layer: with several asking at once, a shared counter made
+     the slower answer look stale and it was thrown away. */
+  const token = (loadTokens.get(action) || 0) + 1;
+  loadTokens.set(action, token);
   const url = `/api/globe?${layerParams(action).toString()}`;
   const saved = layerCache.get(url);
   /* A timed refresh is asking on purpose: the session cache would hand back
@@ -1327,14 +1408,16 @@ async function loadLayer(action, { fresh = false } = {}) {
     } else {
       const response = await fetch(url, { cache: "no-store" });
       data = await response.json().catch(() => ({}));
-      if (token !== loadToken) return;
+      if (token !== loadTokens.get(action)) return;
       if (!response.ok) throw new Error(data.error || "Dati non disponibili.");
       layerCache.set(url, { at: Date.now(), data });
     }
     const items = Array.isArray(data.items) ? data.items : [];
+    /* Switched off while the answer was on its way: the points of a layer that
+       is no longer on must not appear over the map. */
+    if (!enabledActions.includes(action)) return;
     if (action === "radar") {
       showRadar(data);
-      closePanel();
       setStatus(
         data.time
           ? `Radar meteo: ultimo frame delle ${new Date(data.time * 1000).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })}. Le macchie compaiono dove piove.`
@@ -1346,13 +1429,14 @@ async function loadLayer(action, { fresh = false } = {}) {
     }
     if (SATELLITE_ACTIONS.includes(action)) startSatellites(items, action);
     else applyData(action, items);
+    layerViews.set(action, { data, items });
     /* A point being inspected or a camera being watched is not replaced by a
        refresh every minute: the panel belongs to the person until they close
        it. A plain list is refreshed as before. */
     if (!panelPinned) {
       /* The panel opens first: the points are then fitted in the space it leaves. */
-      renderPanel(action, data);
-      focusOn(data, items, action);
+      renderLayersPanel();
+      if (focus) focusOn(data, items, action);
     }
     if (!SATELLITE_ACTIONS.includes(action)) {
       lastView = { action, data, items };
@@ -1361,14 +1445,17 @@ async function loadLayer(action, { fresh = false } = {}) {
       lastCenter = { lat: data.center.lat, lon: data.center.lon };
     }
     layerSummary = summary(data, layer);
-    setStatus(summaryText(action, layerSummary));
+    setStatus(enabledActions.length === 1
+      ? summaryText(action, layerSummary)
+      : statusForLayers());
     setLayerCount(action, items.length);
     scheduleRefresh(action);
   } catch (error) {
-    if (token !== loadToken) return;
+    if (token !== loadTokens.get(action)) return;
     const message = error.message || "Dati non disponibili.";
+    layerViews.set(action, { data: {}, items: [], error: message });
     setStatus(message);
-    renderPanelError(layer, message);
+    if (!panelPinned) renderLayersPanel();
   }
 }
 
@@ -1617,17 +1704,26 @@ function setLayerCount(action, count) {
   node.hidden = !text;
 }
 
-function stopRefresh() {
-  if (refreshTimer) window.clearTimeout(refreshTimer);
-  refreshTimer = null;
+function stopRefresh(action) {
+  if (action) {
+    const timer = refreshTimers.get(action);
+    if (timer) window.clearTimeout(timer);
+    refreshTimers.delete(action);
+    return;
+  }
+  for (const timer of refreshTimers.values()) window.clearTimeout(timer);
+  refreshTimers.clear();
 }
 
+/* Each layer keeps its own timer: two layers on means two schedules, not one
+   that silently replaces the other. */
 function scheduleRefresh(action) {
-  stopRefresh();
+  stopRefresh(action);
   if (!REFRESH_ACTIONS.includes(action)) return;
   const delay = action === "radar" ? RADAR_REFRESH_MS : REFRESH_MS;
-  refreshTimer = window.setTimeout(() => {
-    if (activeAction !== action || document.hidden) return;
+  const timer = window.setTimeout(() => {
+    refreshTimers.delete(action);
+    if (!enabledActions.includes(action) || document.hidden) return;
     /* A new frame list must not cut the animation the person is watching. */
     if (action === "radar" && radarTimer) {
       scheduleRefresh(action);
@@ -1635,6 +1731,7 @@ function scheduleRefresh(action) {
     }
     loadLayer(action, { fresh: true });
   }, delay);
+  refreshTimers.set(action, timer);
 }
 
 function rememberPosition() {
@@ -1663,7 +1760,7 @@ function locateMe() {
       els.here.disabled = false;
       setStatus("Posizione trovata.");
       schedulePins();
-      loadLayer(activeAction);
+      reloadLayers();
     },
     () => {
       els.here.disabled = false;
@@ -1794,15 +1891,25 @@ function askForPoint(action, data, items) {
   return button;
 }
 
-function renderPanel(action, data) {
-  panelPinned = false;
-  const layer = layerFor(action);
-  const items = SATELLITE_ACTIONS.includes(action) && satelliteItems.length
-    ? satelliteItems
-    : (Array.isArray(data.items) ? data.items : []);
-  openPanel(`${layer.label} · ${items.length}`);
-  els.panelBody.replaceChildren();
-  const ask = askForPoint(action, data, items);
+/* The rows of one layer. Several layers on means several sections in the same
+   panel, each under the name of what it shows. */
+function layerItems(action, view) {
+  if (SATELLITE_ACTIONS.includes(action) && satelliteItems.length) return satelliteItems;
+  return Array.isArray(view && view.items) ? view.items : [];
+}
+
+function appendLayerSection(layer, view, showHeading) {
+  const action = layer.action;
+  const data = (view && view.data) || {};
+  const items = layerItems(action, view);
+  if (showHeading) {
+    els.panelBody.append(element("p", "globe-sub", `${layer.label} · ${items.length}`));
+  }
+  if (view && view.error) {
+    els.panelBody.append(element("p", "globe-empty", view.error));
+    return;
+  }
+  const ask = action === activeAction ? askForPoint(action, data, items) : null;
   if (ask) els.panelBody.append(ask);
   /* The layer keeps only the cameras that hand back a frame, so the list is
      every one of them: saying it once is better than a badge on each row. */
@@ -1841,10 +1948,26 @@ function renderPanel(action, data) {
   }
 }
 
-function renderPanelError(layer, message) {
+/* The panel lists every layer that is on: with the switches in the rail there
+   is no "current" layer to show, and hiding the others' rows would make them
+   invisible exactly when they are on the map. */
+function renderLayersPanel() {
   panelPinned = false;
-  openPanel(layer.label);
-  els.panelBody.replaceChildren(element("p", "globe-empty", message));
+  const on = LAYERS.filter((entry) => enabledActions.includes(entry.action));
+  els.panelBody.replaceChildren();
+  if (!on.length) {
+    openPanel("Livelli");
+    els.panelBody.append(element("p", "globe-empty",
+      "Nessun livello acceso: tocca un livello per accenderlo."
+      + " Puoi tenerne accesi quanti vuoi, anche nessuno."));
+    return;
+  }
+  const single = on.length === 1;
+  const only = single ? layerItems(on[0].action, layerViews.get(on[0].action)) : null;
+  openPanel(single ? `${on[0].label} · ${only.length}` : `Livelli · ${on.length}`);
+  for (const layer of on) {
+    appendLayerSection(layer, layerViews.get(layer.action), !single);
+  }
 }
 
 /* Cameras: the point is only where the camera stands. The OSM node carries the
@@ -2130,7 +2253,7 @@ function buildRail() {
         startMeasure(null);
         return;
       }
-      activeAction = tool.action;
+      activeTool = tool.action;
       markRail();
       els.queryField.hidden = tool.action !== "images";
       runTool(tool.action);
@@ -2349,16 +2472,25 @@ function init() {
   if (prefs.radius && els.radius.querySelector(`option[value="${prefs.radius}"]`)) {
     els.radius.value = String(prefs.radius);
   }
-  if (LAYERS.some((layer) => layer.action === prefs.action)) {
-    activeAction = prefs.action;
-  }
+  /* A stored list of switches wins, even an empty one: "no layer" is a
+     choice to keep, not a missing setting. */
+  const savedActions = Array.isArray(prefs.actions)
+    ? prefs.actions
+    : (LAYERS.some((layer) => layer.action === prefs.action) ? [prefs.action] : ["flights"]);
+  enabledActions = [...new Set(savedActions)]
+    .filter((action) => LAYERS.some((layer) => layer.action === action));
+  if (!Array.isArray(prefs.actions) && !enabledActions.length) enabledActions = ["flights"];
+  activeAction = enabledActions[enabledActions.length - 1] || "";
   els.themeSelect.value = window.nokkTheme
     ? window.nokkTheme.current().id
     : (document.documentElement.dataset.theme === "light" ? "light" : "dark");
   buildRail();
   markRail();
   createMap();
-  loadLayer(activeAction).then(prefetchCameras);
+  for (const action of enabledActions) {
+    loadLayer(action, { focus: enabledActions.length === 1 });
+  }
+  prefetchCameras();
 }
 
 els.here.addEventListener("click", locateMe);
@@ -2374,25 +2506,25 @@ els.since.addEventListener("change", () => {
 els.show.addEventListener("click", () => {
   here = null;
   savePrefs();
-  loadLayer(activeAction);
+  reloadLayers();
 });
 els.city.addEventListener("keydown", (event) => {
   if (event.key !== "Enter") return;
   event.preventDefault();
   here = null;
   savePrefs();
-  loadLayer(activeAction);
+  reloadLayers();
 });
 /* Leaving the field applies the city too: typing a name and clicking away is
    how the field looked broken. */
 els.city.addEventListener("change", () => {
   here = null;
   savePrefs();
-  loadLayer(activeAction);
+  reloadLayers();
 });
 els.radius.addEventListener("change", () => {
   savePrefs();
-  loadLayer(activeAction);
+  reloadLayers();
 });
 els.query.addEventListener("keydown", (event) => {
   if (event.key !== "Enter") return;
