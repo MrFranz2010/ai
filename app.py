@@ -6760,6 +6760,10 @@ def _globe_aircraft(rows, kind, limit=800):
             "title": title or "Aereo", "meta": " · ".join(meta),
             "kind": kind, "hex": str(row.get("hex") or ""),
         }
+        # The speed in km/h, not only in the label: the globe draws the track
+        # the plane has already flown from it, so a trail is there at once.
+        if isinstance(speed, (int, float)) and math.isfinite(speed):
+            item["speed"] = round(float(speed) * 1.852)
         # The way the aircraft is pointing: the globe draws a small arrow, so a
         # plane does not look like every other dot on the map.
         heading = row.get("track")
@@ -6801,6 +6805,7 @@ def _globe_opensky_aircraft(lat, lon, radius_km):
             "hex": str(state[0] or ""),
             "alt_baro": altitude * 3.28084 if isinstance(altitude, (int, float)) else None,
             "gs": speed * 1.94384 if isinstance(speed, (int, float)) else None,
+            "track": state[10] if isinstance(state[10], (int, float)) else None,
         })
     return _globe_aircraft(rows, "plane")
 

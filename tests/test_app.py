@@ -963,6 +963,10 @@ class AppRouteTests(unittest.TestCase):
         ], "plane")
         self.assertEqual(items[0]["heading"], 271.5)
         self.assertNotIn("heading", items[1])
+        # The speed in km/h goes with it: the globe draws the ground the plane
+        # has just covered, so a trail is there before a second sighting.
+        self.assertEqual(items[0]["speed"], round(420 * 1.852))
+        self.assertNotIn("speed", items[1])
 
     def test_the_globe_does_not_click_a_pin_behind_the_horizon(self):
         script = (app.APP_DIR / "web" / "globe.js").read_text(encoding="utf-8")
@@ -983,6 +987,12 @@ class AppRouteTests(unittest.TestCase):
         self.assertIn("function trackPlanes", script)
         self.assertIn("function drawTrails", script)
         self.assertIn("trackPlanes(action, list)", script)
+        # One sighting is enough to show the track: the tail behind the plane
+        # is computed from its speed and heading, then replaced by the real
+        # path as the sightings arrive.
+        self.assertIn("function planTrailPoints", script)
+        self.assertIn("function offsetBearing", script)
+        self.assertIn("(last.heading + 180) % 360", script)
         # A session cache would hand the same positions back to the refresh,
         # and the trail would never grow.
         self.assertIn("loadLayer(action, { fresh: true })", script)
@@ -990,15 +1000,19 @@ class AppRouteTests(unittest.TestCase):
     def test_the_globe_names_the_places_over_the_satellite_image(self):
         script = (app.APP_DIR / "web" / "globe.js").read_text(encoding="utf-8")
         # Esri's imagery is a photograph with no writing on it: the names come
-        # from vector labels of OpenStreetMap data, drawn above the tiles.
+        # from the vector tiles of OpenStreetMap data.
         self.assertIn("tiles.openfreemap.org/planet", script)
         self.assertIn("tiles.openfreemap.org/fonts", script)
-        self.assertIn('"source-layer": "place"', script)
-        self.assertIn("globe-place-label", script)
+        # The cities are drawn beside the pins, on the canvas that already
+        # works everywhere: as a style symbol layer they never appeared on some
+        # devices, and the globe stayed nameless with no error to see.
+        self.assertIn('map.querySourceFeatures("labels", { sourceLayer: "place" })', script)
+        self.assertIn("function drawPlaceNames", script)
+        self.assertIn("drawPlaceNames(context, width, height)", script)
+        self.assertNotIn("globe-place-label", script)
         self.assertIn('"source-layer": "transportation_name"', script)
         self.assertIn("glyphs: LABEL_GLYPHS", script)
-        self.assertIn("LABEL_PLACE_LAYER,", script)
-        # The rain must not cover them either.
+        # The rain must not cover the labels that are still style layers.
         self.assertIn("map.moveLayer(layer)", script)
 
     def test_a_camera_opens_in_the_middle_with_its_own_menu(self):
@@ -1086,12 +1100,21 @@ class AppRouteTests(unittest.TestCase):
 
     def test_city_names_win_over_region_names(self):
         script = (app.APP_DIR / "web" / "globe.js").read_text(encoding="utf-8")
-        # Cities are drawn at every zoom; regions and towns only once the map is
+        # Cities are shown at every zoom; regions and towns only once the map is
         # close enough to have room, otherwise they crowded the cities out.
-        self.assertIn('[\"==\", [\"get\", \"class\"], \"city\"],', script)
-        self.assertIn('\"state\"], [\">=\", [\"zoom\"], 4.5]', script)
-        self.assertIn('\"town\"], [\">=\", [\"zoom\"], 6]', script)
-        self.assertIn('[\"==\", [\"get\", \"capital\"], 2], 0', script)
+        self.assertIn('city: { priority: 1, minZoom: 1', script)
+        self.assertIn('state: { priority: 4, minZoom: 4.2', script)
+        self.assertIn('town: { priority: 2, minZoom: 5', script)
+        self.assertIn('village: { priority: 5, minZoom: 7.5', script)
+        self.assertIn("priority: style.priority - capital * 0.5", script)
+
+    def test_a_name_is_dropped_when_it_would_sit_on_another(self):
+        script = (app.APP_DIR / "web" / "globe.js").read_text(encoding="utf-8")
+        # The collision pass is ours now: without it every town in the view
+        # would be written over its neighbour.
+        self.assertIn("const clash = boxes.some", script)
+        self.assertIn("list.sort((a, b) => (a.priority - b.priority)", script)
+        self.assertIn("context.strokeText(place.name, point.x, point.y)", script)
 
     def test_the_inspected_point_is_ringed_and_your_position_is_marked(self):
         page = (app.APP_DIR / "web" / "globe.html").read_text(encoding="utf-8")
