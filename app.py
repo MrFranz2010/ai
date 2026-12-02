@@ -8378,6 +8378,7 @@ def restart_nokk(delay=0.8):
         time.sleep(delay)
         os.execv(sys.executable, [sys.executable, *sys.argv])
 
+    print("Riavvio di NOKK in corso…", flush=True)
     threading.Thread(target=_restart, daemon=True).start()
 
 
@@ -8821,6 +8822,11 @@ class AppHandler(BaseHTTPRequestHandler):
             result = check_nokk_update()
             result["restarting"] = True
             self._send_json(200, result)
+            print(
+                "Aggiornamento richiesto: il servizio viene riavviato. "
+                "Se un nuovo deploy è pronto, verrà servito al riavvio.",
+                flush=True,
+            )
             restart_nokk()
             return
         if action == "restart":
