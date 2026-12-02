@@ -10130,6 +10130,10 @@ class AppHandler(BaseHTTPRequestHandler):
             "/globe.js": (APP_DIR / "web" / "globe.js", "text/javascript; charset=utf-8"),
             "/globe.css": (APP_DIR / "web" / "globe.css", "text/css; charset=utf-8"),
             "/theme.js": (APP_DIR / "web" / "theme.js", "text/javascript; charset=utf-8"),
+            "/theme-boot.js": (
+                APP_DIR / "web" / "theme-boot.js", "text/javascript; charset=utf-8",
+            ),
+            "/favicon.svg": (APP_DIR / "web" / "favicon.svg", "image/svg+xml"),
             "/app.js": (APP_DIR / "web" / "app.js", "text/javascript; charset=utf-8"),
             "/style.css": (APP_DIR / "web" / "style.css", "text/css; charset=utf-8"),
             "/maplibre-gl.js": (

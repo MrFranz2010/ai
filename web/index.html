@@ -5,20 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#191817">
   <title>NOKK · Assistente AI</title>
-  <script>
-    (function () {
-      var skins = {
-        dark: ["dark", ""], light: ["light", ""],
-        nuclear: ["dark", "nuclear"], midnight: ["dark", "midnight"],
-        sand: ["light", "sand"]
-      };
-      var stored = "dark";
-      try { stored = localStorage.getItem("nokk-theme") || "dark"; } catch (error) {}
-      var picked = skins[stored] || skins.dark;
-      document.documentElement.dataset.theme = picked[0];
-      if (picked[1]) document.documentElement.dataset.skin = picked[1];
-    })();
-  </script>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <script src="/theme-boot.js"></script>
   <link rel="stylesheet" href="/style.css">
   <script src="/theme.js" defer></script>
   <script src="/app.js" defer></script>
