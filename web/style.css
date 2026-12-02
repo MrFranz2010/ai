@@ -2966,3 +2966,100 @@ a:focus-visible {
   .welcome { padding-top: 18px; }
   .welcome-suggestions { gap: 6px; }
 }
+
+/* --- Seconda passata: gerarchia, pannelli e pulsante aggiornamenti --- */
+.update-button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 13px;
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 13%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--border));
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background .15s ease, border-color .15s ease;
+}
+.update-button > span:first-child { display: grid; place-items: center; color: var(--accent); }
+.update-button:hover {
+  background: color-mix(in srgb, var(--accent) 21%, var(--panel));
+  border-color: color-mix(in srgb, var(--accent) 58%, var(--border));
+}
+
+.settings-card.settings-window { border-radius: 18px; padding: 24px; }
+.settings-tab { border-radius: 10px; transition: background .15s ease, border-color .15s ease; }
+.settings-tab[aria-selected="true"] { box-shadow: inset 3px 0 0 var(--accent); }
+.settings-panels { padding: 2px 10px 2px 2px; }
+.settings-actions {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.settings-card .settings-description { color: var(--muted); }
+
+.updates-settings { display: flex; flex-direction: column; gap: 14px; }
+.update-summary {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px;
+  background: color-mix(in srgb, var(--accent) 6%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border));
+  border-radius: 12px;
+}
+.update-badge {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border));
+  border-radius: 10px;
+}
+.update-title {
+  margin: 0 0 4px;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+.update-status { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.6; }
+.update-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.update-actions .telegram-action,
+.update-actions .save-button { min-height: 36px; padding: 0 14px; border-radius: 9px; }
+.update-primary { border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--border)); }
+
+.message { gap: 14px; margin-bottom: 26px; }
+.message-role {
+  flex-basis: 30px;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--border);
+}
+.message.user .message-role { border-color: color-mix(in srgb, var(--accent) 26%, var(--border)); }
+.message-body { line-height: 1.72; }
+
+.sidebar {
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--accent) 4%, transparent), transparent 32%),
+    rgba(12, 15, 22, .82);
+}
+.sidebar-bottom { padding-top: 15px; }
+
+@media (max-width: 900px) {
+  .update-button > span:last-child { display: none; }
+  .update-button { padding: 9px 10px; }
+}
+
+@media (max-width: 680px) {
+  .update-actions { flex-direction: column; align-items: stretch; }
+  .settings-actions { position: sticky; bottom: 0; background: var(--page); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { scroll-behavior: auto !important; }
+  .message, .send-button, .app-menu-item { transition: none !important; }
+}

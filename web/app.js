@@ -196,6 +196,7 @@ const updateStatus = document.querySelector("#update-status");
 const updateCheckButton = document.querySelector("#update-check");
 const updateApplyButton = document.querySelector("#update-apply");
 const updateRestartButton = document.querySelector("#update-restart");
+const updateOpenButton = document.querySelector("#update-open");
 const themeToggle = document.querySelector("#theme-toggle");
 const themeSelect = document.querySelector("#theme-select");
 const themeSwatches = document.querySelector("#theme-swatches");
@@ -3438,6 +3439,10 @@ async function sendMaintenance(action) {
   if (!response.ok) throw new Error(result.error || "Operazione non riuscita.");
   return result;
 }
+
+updateOpenButton.addEventListener("click", () => {
+  openSettings("updates");
+});
 
 updateCheckButton.addEventListener("click", async () => {
   updateCheckButton.disabled = true;

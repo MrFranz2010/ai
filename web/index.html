@@ -111,6 +111,9 @@
           <button class="launcher-trigger" id="launcher-open" type="button" aria-label="Cerca applicazioni e impostazioni">
             <span aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg></span><span>Cerca in NOKK...</span><kbd>Ctrl K</kbd>
           </button>
+          <button class="update-button" id="update-open" type="button" aria-label="Aggiorna NOKK" title="Aggiorna o riavvia NOKK">
+            <span aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-sparkle"></use></svg></span><span>Aggiorna</span>
+          </button>
           <button class="theme-button" id="theme-toggle" type="button" aria-label="Attiva tema chiaro" title="Attiva tema chiaro">
             <span aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-moon"></use></svg></span><span>Tema scuro</span>
           </button>
@@ -495,11 +498,17 @@
                 </section>
                 <section class="settings-panel" id="settings-panel-updates" role="tabpanel" aria-labelledby="settings-tab-updates" data-settings-panel="updates" hidden>
                   <div class="updates-settings">
-                    <p class="telegram-status" id="update-status" role="status">Controlla gli aggiornamenti o riavvia NOKK senza usare il terminale.</p>
-                    <div class="telegram-actions">
-                      <button class="telegram-action" id="update-check" type="button">Controlla aggiornamenti</button>
-                      <button class="telegram-action" id="update-apply" type="button">Aggiorna e riavvia</button>
-                      <button class="telegram-action" id="update-restart" type="button">Riavvia NOKK</button>
+                    <div class="update-summary">
+                      <span class="update-badge" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-sparkle"></use></svg></span>
+                      <div>
+                        <p class="update-title">Versione installata</p>
+                        <p class="update-status" id="update-status" role="status">Controlla lo stato o aggiorna NOKK senza usare il terminale.</p>
+                      </div>
+                    </div>
+                    <div class="update-actions">
+                      <button class="telegram-action" id="update-check" type="button">Controlla</button>
+                      <button class="save-button update-primary" id="update-apply" type="button">Aggiorna e riavvia</button>
+                      <button class="telegram-action" id="update-restart" type="button">Solo riavvio</button>
                     </div>
                     <p class="field-help">L'aggiornamento usa Git in fast-forward e non tocca le modifiche locali. Dopo il riavvio la pagina si ricarica da sola: attendi qualche secondo.</p>
                   </div>
