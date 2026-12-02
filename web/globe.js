@@ -8,6 +8,93 @@ const STORAGE_KEY = "nokk-globe-v1";
 const IMAGERY_TILES =
   "https://server.arcgisonline.com/ArcGIS/rest/services/"
   + "World_Imagery/MapServer/tile/{z}/{y}/{x}";
+/* The imagery is a photograph: it carries no names at all. The names are
+   vector labels from OpenFreeMap (OpenStreetMap data, no key), drawn on top of
+   it and sized by zoom, so a town has a name at every distance. */
+const LABEL_TILES = "https://tiles.openfreemap.org/planet";
+const LABEL_GLYPHS = "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf";
+const LABEL_FONTS = ["Noto Sans Regular"];
+const LABEL_HALO = "rgba(4, 8, 14, .92)";
+const LABEL_PLACE_LAYER = {
+  id: "globe-place-label",
+  type: "symbol",
+  source: "labels",
+  "source-layer": "place",
+  filter: ["in", ["get", "class"], ["literal", [
+    "continent", "country", "state", "city", "town", "village",
+    "suburb", "hamlet", "neighbourhood", "island",
+  ]]],
+  layout: {
+    "text-field": ["coalesce", ["get", "name:it"], ["get", "name"]],
+    "text-font": LABEL_FONTS,
+    "text-max-width": 8,
+    /* A town can arrive twice (a point and a polygon, or two classes): a wide
+       padding makes the second one collide with the first and drop out. */
+    "text-padding": 12,
+    "text-allow-overlap": false,
+    "symbol-sort-key": ["case", ["==", ["get", "class"], "city"], 1, 5],
+    "text-size": [
+      "interpolate", ["linear"], ["zoom"],
+      3, ["case", ["==", ["get", "class"], "city"], 13,
+        ["==", ["get", "class"], "town"], 11, 9],
+      7, ["case", ["==", ["get", "class"], "city"], 16,
+        ["==", ["get", "class"], "town"], 13, 11],
+      12, ["case", ["==", ["get", "class"], "city"], 19,
+        ["==", ["get", "class"], "town"], 16, 14],
+      17, ["case", ["==", ["get", "class"], "city"], 21,
+        ["==", ["get", "class"], "town"], 18, 16],
+    ],
+  },
+  paint: {
+    "text-color": "#ffffff",
+    "text-halo-color": LABEL_HALO,
+    "text-halo-width": 1.7,
+    "text-halo-blur": 0.4,
+  },
+};
+const LABEL_WATER_LAYER = {
+  id: "globe-water-label",
+  type: "symbol",
+  source: "labels",
+  "source-layer": "water_name",
+  minzoom: 4,
+  filter: ["has", "name"],
+  layout: {
+    "text-field": ["coalesce", ["get", "name:it"], ["get", "name"]],
+    "text-font": LABEL_FONTS,
+    "text-size": ["interpolate", ["linear"], ["zoom"], 5, 11, 12, 15],
+    "text-letter-spacing": 0.08,
+  },
+  paint: {
+    "text-color": "#dbefff",
+    "text-halo-color": LABEL_HALO,
+    "text-halo-width": 1.5,
+  },
+};
+const LABEL_STREET_LAYER = {
+  id: "globe-street-label",
+  type: "symbol",
+  source: "labels",
+  "source-layer": "transportation_name",
+  minzoom: 15,
+  filter: ["has", "name"],
+  layout: {
+    "text-field": ["coalesce", ["get", "name:it"], ["get", "name"]],
+    "text-font": LABEL_FONTS,
+    "text-size": ["interpolate", ["linear"], ["zoom"], 15, 10, 19, 13],
+    "symbol-placement": "line",
+    "text-rotation-alignment": "map",
+    "text-pitch-alignment": "map",
+  },
+  paint: {
+    "text-color": "#ffffff",
+    "text-halo-color": LABEL_HALO,
+    "text-halo-width": 1.5,
+  },
+};
+const LABEL_LAYERS = [
+  LABEL_PLACE_LAYER.id, LABEL_WATER_LAYER.id, LABEL_STREET_LAYER.id,
+];
 /* Esri serves its imagery down to z19 in most cities: the old z6 cap was what
    made every zoom past the wide view pixelated. */
 const IMAGERY_MAX_ZOOM = 19;
@@ -209,6 +296,7 @@ function createMap() {
     style: {
       version: 8,
       projection: { type: "globe" },
+      glyphs: LABEL_GLYPHS,
       sources: {
         imagery: {
           type: "raster",
@@ -218,8 +306,18 @@ function createMap() {
           maxzoom: IMAGERY_MAX_ZOOM,
           attribution: "Imagery © Esri",
         },
+        labels: {
+          type: "vector",
+          url: LABEL_TILES,
+          attribution: "Nomi © OpenStreetMap contributors · OpenFreeMap",
+        },
       },
-      layers: [{ id: "imagery", type: "raster", source: "imagery" }],
+      layers: [
+        { id: "imagery", type: "raster", source: "imagery" },
+        LABEL_PLACE_LAYER,
+        LABEL_WATER_LAYER,
+        LABEL_STREET_LAYER,
+      ],
     },
     center: DEFAULT_VIEW.center,
     zoom: DEFAULT_VIEW.zoom,
@@ -1269,6 +1367,11 @@ function showRadar(data) {
     });
   }
   map.setLayoutProperty(id, "visibility", "visible");
+  /* The rain goes over the imagery but under the names: a radar frame that
+     hides every town is worse than no names at all. */
+  for (const layer of LABEL_LAYERS) {
+    if (map.getLayer(layer)) map.moveLayer(layer);
+  }
   setRadarFrame(radarSteps.length - 1);
 }
 
