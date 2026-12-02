@@ -7,10 +7,24 @@ import re
 GOOGLE_DATETIME_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$")
 
 
+GOOGLE_SCHEMA_KEYS = {
+    "type", "description", "nullable", "format", "enum", "items",
+    "properties", "required", "minimum", "maximum", "minItems",
+    "maxItems", "minLength", "maxLength", "pattern", "propertyOrdering",
+}
+
+
 def google_schema_value(schema):
-    """Convert a tool parameter schema to the Gemini declaration format."""
+    """Convert a tool parameter schema to the Gemini declaration format.
+
+    Gemini rifiuta le chiavi JSON Schema che non conosce: per esempio
+    ``additionalProperties`` fa fallire l'intera richiesta con HTTP 400. Si
+    tengono solo i campi ammessi, ricorsivamente.
+    """
     converted = {}
     for key, value in schema.items():
+        if key not in GOOGLE_SCHEMA_KEYS:
+            continue
         if key == "type":
             if isinstance(value, list):
                 types = [item for item in value if item != "null"]

@@ -133,6 +133,32 @@ class ProviderTests(unittest.TestCase):
                         "BOOLEAN",
                     )
 
+    def test_google_tool_schema_drops_unsupported_keys(self):
+        request = build_provider_request(
+            "google", "gemini-model", "secret", self.messages,
+            enable_app_tools=True,
+        )
+        payload = json.loads(request.data)
+        declared = payload["tools"][0]["functionDeclarations"]
+        changes = next(
+            tool for tool in declared if tool["name"] == "create_pull_request"
+        )
+        items = changes["parameters"]["properties"]["changes"]["items"]
+
+        def walk(node):
+            if isinstance(node, dict):
+                self.assertNotIn("additionalProperties", node)
+                self.assertNotIn("$schema", node)
+                for value in node.values():
+                    walk(value)
+            elif isinstance(node, list):
+                for value in node:
+                    walk(value)
+
+        walk(declared)
+        self.assertEqual(items["type"], "OBJECT")
+        self.assertIn("path", items["properties"])
+
     def test_custom_system_prompt_is_added_for_all_providers(self):
         for provider, model, extra in PROVIDER_CASES:
             with self.subTest(provider=provider):
