@@ -155,6 +155,9 @@ const REFRESH_MS = 60 * 1000;
 const RADAR_REFRESH_MS = 5 * 60 * 1000;
 let refreshTimer = null;
 let here = null;
+/* Where the person really is, once the browser has said it. It survives
+   typing a city: the globe may look elsewhere, the dot stays on the person. */
+let myPosition = null;
 let lastCenter = null;
 
 /* One entry per thing: the planes are the "Aerei" layer and the cameras are
@@ -181,6 +184,7 @@ const els = {
   radarTime: document.getElementById("radar-time"),
   show: document.getElementById("globe-show"),
   here: document.getElementById("globe-here"),
+  locate: document.getElementById("globe-locate"),
   query: document.getElementById("globe-query"),
   queryField: document.getElementById("globe-query-field"),
   layerList: document.getElementById("layer-list"),
@@ -593,6 +597,65 @@ function drawMeasure(context) {
   context.restore();
 }
 
+/* The place whose panel is open gets its own ring, in a colour no layer uses:
+   the markers of a layer all look the same, so without it a tapped point was
+   indistinguishable from its neighbours. */
+function drawSelected(context) {
+  if (!inspectedPoint) return;
+  const point = projectVisible(inspectedPoint, 1e5, 1e5);
+  if (!point) return;
+  const color = cssVar("--globe-selected", "#3cf0d4");
+  context.save();
+  context.beginPath();
+  context.arc(point.x, point.y, 17, 0, Math.PI * 2);
+  context.lineWidth = 2.5;
+  context.strokeStyle = color;
+  context.stroke();
+  /* Four ticks outside the ring: a crosshair, to read as "this is the one". */
+  context.lineWidth = 2;
+  context.lineCap = "round";
+  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    context.beginPath();
+    context.moveTo(point.x + dx * 21, point.y + dy * 21);
+    context.lineTo(point.x + dx * 27, point.y + dy * 27);
+    context.stroke();
+  }
+  context.beginPath();
+  context.arc(point.x, point.y, 4.5, 0, Math.PI * 2);
+  context.fillStyle = color;
+  context.fill();
+  context.lineWidth = 1.6;
+  context.strokeStyle = "rgba(6, 8, 12, .9)";
+  context.stroke();
+  context.restore();
+}
+
+/* The blue dot of a map that knows where its reader is. */
+function drawHere(context) {
+  if (!myPosition) return;
+  const point = projectVisible(myPosition, 1e5, 1e5);
+  if (!point) return;
+  const color = cssVar("--globe-here", "#5aa9ff");
+  context.save();
+  context.beginPath();
+  context.arc(point.x, point.y, 15, 0, Math.PI * 2);
+  context.fillStyle = color;
+  context.globalAlpha = 0.22;
+  context.fill();
+  context.globalAlpha = 1;
+  context.beginPath();
+  context.arc(point.x, point.y, 7.5, 0, Math.PI * 2);
+  context.fillStyle = color;
+  context.fill();
+  context.lineWidth = 2.5;
+  context.strokeStyle = "#ffffff";
+  context.stroke();
+  if (map && map.getZoom() >= 5) {
+    canvasBadge(context, "Tu", point.x + 26, point.y - 16, "#e8f1ff", 11);
+  }
+  context.restore();
+}
+
 function drawPins() {
   if (!pinCanvas || !map) return;
   const stage = els.map.parentElement || els.map;
@@ -618,7 +681,11 @@ function drawPins() {
      measure stays on the map while the layer under it is empty. */
   drawTrails(context, width, height);
   drawMeasure(context);
-  if (!layer || !items.length) return;
+  if (!layer || !items.length) {
+    drawHere(context);
+    drawSelected(context);
+    return;
+  }
   const color = cssVar(layer.color, "#9b8cff");
   for (const item of items) {
     const point = projectVisible(item, width, height);
@@ -643,6 +710,8 @@ function drawPins() {
       context.stroke();
     }
   }
+  drawHere(context);
+  drawSelected(context);
 }
 
 function applyData(action, items) {
@@ -809,6 +878,7 @@ function panelLink(label, href) {
 function backToList() {
   panelPinned = false;
   inspectedPoint = null;
+  schedulePins();
   if (lastView) renderPanel(lastView.action, lastView.data);
 }
 
@@ -816,6 +886,7 @@ function inspectPoint({ lat, lon, item }) {
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
   const lon180 = normalizeLongitude(lon);
   inspectedPoint = { lat, lon: lon180, item: item || null };
+  schedulePins();
   stopCameraStream();
   openPanel(item && item.title ? item.title : "Punto sul globo", { pin: true });
   els.panelBody.replaceChildren();
@@ -828,9 +899,10 @@ function inspectPoint({ lat, lon, item }) {
     ["Latitudine", formatDms(lat, "N", "S")],
     ["Longitudine", formatDms(lon180, "E", "O")],
   ]);
-  if (here) {
-    const bearing = bearingDegrees(here, { lat, lon: lon180 });
-    addFacts(facts, [["Da te", `${formatDistance(globeDistanceKm(here, { lat, lon: lon180 }))}`
+  const fromMe = myPosition || here;
+  if (fromMe) {
+    const bearing = bearingDegrees(fromMe, { lat, lon: lon180 });
+    addFacts(facts, [["Da te", `${formatDistance(globeDistanceKm(fromMe, { lat, lon: lon180 }))}`
       + ` · ${compassPoint(bearing)}`]]);
   }
   els.panelBody.append(facts);
@@ -1565,6 +1637,13 @@ function scheduleRefresh(action) {
   }, delay);
 }
 
+function rememberPosition() {
+  if (els.locate) els.locate.setAttribute("aria-pressed", myPosition ? "true" : "false");
+}
+
+/* Told the browser "yes" once, the dot stays on the person and the next tap
+   comes back to it: a position that vanishes when the globe looks elsewhere
+   is worse than no position at all. */
 function locateMe() {
   if (!navigator.geolocation) {
     setStatus("Questo browser non fornisce la posizione.");
@@ -1578,9 +1657,12 @@ function locateMe() {
         lat: position.coords.latitude,
         lon: position.coords.longitude,
       };
+      myPosition = { ...here };
+      rememberPosition();
       els.city.value = "";
       els.here.disabled = false;
       setStatus("Posizione trovata.");
+      schedulePins();
       loadLayer(activeAction);
     },
     () => {
@@ -1588,6 +1670,45 @@ function locateMe() {
       setStatus("Posizione non disponibile: scrivi la città.");
     },
     { timeout: 10000, maximumAge: 60000 },
+  );
+}
+
+/* The button on the map: ask once, then centre on the dot you already have. */
+function showMyPosition() {
+  if (!navigator.geolocation) {
+    setStatus("Questo browser non fornisce la posizione.");
+    return;
+  }
+  if (myPosition && map) {
+    map.flyTo({
+      center: [myPosition.lon, myPosition.lat],
+      zoom: Math.max(map.getZoom(), 10),
+      duration: 900,
+    });
+    setStatus(`La tua posizione: ${myPosition.lat.toFixed(5)}, ${myPosition.lon.toFixed(5)}`);
+    return;
+  }
+  setStatus("Cerco la tua posizione…");
+  navigator.geolocation.getCurrentPosition(
+    (position) => {
+      myPosition = {
+        lat: position.coords.latitude,
+        lon: position.coords.longitude,
+      };
+      here = { ...myPosition };
+      rememberPosition();
+      schedulePins();
+      if (map) {
+        map.flyTo({ center: [myPosition.lon, myPosition.lat], zoom: 11, duration: 900 });
+      }
+      setStatus(`La tua posizione: ${myPosition.lat.toFixed(5)}, ${myPosition.lon.toFixed(5)}`);
+    },
+    (error) => {
+      setStatus(error && error.code === 1
+        ? "Posizione negata: consentila al sito nelle impostazioni del browser."
+        : "Posizione non disponibile: scrivi la città.");
+    },
+    { timeout: 10000, maximumAge: 30000 },
   );
 }
 
@@ -1630,6 +1751,7 @@ function closePanel() {
   stopCameraStream();
   panelPinned = false;
   inspectedPoint = null;
+  schedulePins();
   els.panel.hidden = true;
   els.panelBody.replaceChildren();
   syncMapPadding();
@@ -2240,6 +2362,7 @@ function init() {
 }
 
 els.here.addEventListener("click", locateMe);
+els.locate.addEventListener("click", showMyPosition);
 els.radarPlay.addEventListener("click", toggleRadarPlay);
 els.radarRange.addEventListener("input", () => {
   stopRadarPlay();

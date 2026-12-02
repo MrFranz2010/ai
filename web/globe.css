@@ -2,11 +2,17 @@
   --hub-danger: #b93b3b;
   /* Cameras sit on satellite imagery, which is dark in every theme. */
   --globe-camera: #f4b23c;
+  /* The place being inspected, and the person looking at the globe: both have
+     to stand out from every layer colour (red, amber, violet, green). */
+  --globe-selected: #12b8a4;
+  --globe-here: #1e6ff2;
 }
 
 :root[data-theme="dark"] {
   --hub-danger: #ff9c9c;
   --globe-camera: #ffc861;
+  --globe-selected: #3cf0d4;
+  --globe-here: #5aa9ff;
 }
 
 * { box-sizing: border-box; }
@@ -711,6 +717,39 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   min-width: 44px;
   padding: 0 14px;
   font-size: 12px;
+}
+
+/* The position button: bottom left of the stage, away from the panel and from
+   the ruler's bar, and the size of a thumb. */
+.globe-locate {
+  position: absolute;
+  left: 12px;
+  bottom: 34px;
+  z-index: 3;
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
+  color: var(--text);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, .32);
+  cursor: pointer;
+}
+.globe-locate svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+}
+.globe-locate[aria-pressed="true"] {
+  border-color: var(--globe-here);
+  color: var(--globe-here);
 }
 .globe-actions .globe-secondary,
 .globe-actions .globe-link {
