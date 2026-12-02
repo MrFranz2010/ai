@@ -2448,7 +2448,7 @@ def validate_config(
             "Inserisci l'indirizzo API del provider personalizzato."
         )
     saved_keys = collect_api_keys(provider, api_key, api_keys)
-    api_key = saved_keys[provider]
+    api_key = saved_keys.get(provider, "")
     saved_models = collect_models(provider, model, models)
     if not isinstance(terminal_enabled, bool):
         raise ValueError("Impostazione terminale non valida.")
