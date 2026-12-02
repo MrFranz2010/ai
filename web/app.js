@@ -185,6 +185,13 @@ const wakePhraseInput = document.querySelector("#wake-phrase");
 const transcribeModelInput = document.querySelector("#transcribe-model");
 const wakeWindowInput = document.querySelector("#wake-window");
 const ttsAutoPlayInput = document.querySelector("#tts-auto-play");
+const ttsVoiceSelect = document.querySelector("#tts-voice");
+const ttsRateInput = document.querySelector("#tts-rate");
+const ttsRateValue = document.querySelector("#tts-rate-value");
+const ttsPitchInput = document.querySelector("#tts-pitch");
+const ttsPitchValue = document.querySelector("#tts-pitch-value");
+const ttsTestButton = document.querySelector("#tts-test");
+const ttsTestStatus = document.querySelector("#tts-test-status");
 const notificationsInput = document.querySelector("#notifications-enabled");
 const alertsEnabledInput = document.querySelector("#alerts-enabled");
 const alertsDiskInput = document.querySelector("#alerts-disk-percent");
@@ -267,6 +274,21 @@ function wakePhraseWords(phrase) {
   return normalizeWakeText(phrase).split(" ").filter(Boolean);
 }
 
+function editDistanceAtMostOne(left, right) {
+  if (Math.abs(left.length - right.length) > 1) return false;
+  let index = 0;
+  while (index < left.length && index < right.length && left[index] === right[index]) {
+    index += 1;
+  }
+  if (index === left.length && index === right.length) return true;
+  if (left.length === right.length) {
+    return left.slice(index + 1) === right.slice(index + 1);
+  }
+  return left.length > right.length
+    ? left.slice(index + 1) === right.slice(index)
+    : left.slice(index) === right.slice(index + 1);
+}
+
 function wakeWordMatches(spoken, phraseWord) {
   const heard = wakeTokenKey(spoken);
   const target = wakeTokenKey(phraseWord);
@@ -275,7 +297,14 @@ function wakeWordMatches(spoken, phraseWord) {
   // A made-up word ending in a hard sound comes back with an extra final vowel
   // or a different c/k spelling ("Nokk" -> "nokke", "nock", "knock").
   if (/k$/.test(target)) {
-    return wakeTokenKey(heard.replace(/[aeiou]$/, "")) === target;
+    if (wakeTokenKey(heard.replace(/[aeiou]$/, "")) === target) return true;
+    if (target === "nok" && ["noc", "nock", "noke", "nokke"].includes(heard)) {
+      return true;
+    }
+  }
+  // Una parola lunga detta con un suono vicino non deve spegnere la wake word.
+  if (target.length >= 4 && heard.length >= 4) {
+    return editDistanceAtMostOne(heard, target);
   }
   return false;
 }
@@ -362,6 +391,8 @@ let wakeListeningRequested = false;
 let wakeDictating = false;
 let wakeRestartTimer = null;
 let wakeRetryCount = 0;
+let speechActive = false;
+let speechSafetyTimer = null;
 let pendingAttachments = [];
 let planner = { events: [], tasks: [] };
 let taskFilter = "open";
@@ -1571,18 +1602,60 @@ async function loadMachineWindow(container) {
     refresh.addEventListener("click", () => loadMachineWindow(container));
     heading.append(refresh);
     const details = makeElement("dl", "system-details");
+    const load = Array.isArray(status.load_average)
+      ? status.load_average.join(" · ")
+      : "Non disponibile";
+    const battery = status.battery
+      ? `${status.battery.percent}% (${status.battery.status})`
+      : "Nessuna batteria";
     const rows = [
       ["Sistema operativo", status.operating_system],
       ["Versione Python", status.python_version],
       ["Processori disponibili", status.processor_count ?? "Non disponibile"],
+      ["Carico medio", load],
       ["Memoria", `${formatBytes(status.memory_available)} disponibili / ${formatBytes(status.memory_total)}`],
       ["Spazio disco", `${formatBytes(status.disk_free)} liberi / ${formatBytes(status.disk_total)}`],
+      ["Temperatura CPU", status.cpu_temperature_c != null ? `${status.cpu_temperature_c} °C` : "Non disponibile"],
+      ["Batteria", battery],
       ["Tempo dall'avvio", formatUptime(status.uptime_seconds)],
     ];
     for (const [label, value] of rows) {
       details.append(makeElement("dt", "", label), makeElement("dd", "", String(value)));
     }
-    container.replaceChildren(heading, details);
+    const controls = makeElement("div", "machine-controls");
+    const actionStatus = makeElement("p", "field-help", "");
+    actionStatus.setAttribute("role", "status");
+    const sendAction = async (payload, label) => {
+      actionStatus.textContent = `${label}…`;
+      try {
+        const actionResponse = await fetch("/api/machine", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const result = await readJsonResponse(actionResponse, "Azione non riuscita.");
+        if (!actionResponse.ok) throw new Error(result.error || "Azione non riuscita.");
+        actionStatus.textContent = result.message || "Fatto.";
+      } catch (error) {
+        actionStatus.textContent = error.message;
+      }
+    };
+    const actionButtons = [
+      ["Volume −", { action: "volume_down" }],
+      ["Silenzia", { action: "mute" }],
+      ["Volume +", { action: "volume_up" }],
+      ["Blocca schermo", { action: "lock" }],
+    ];
+    for (const [label, payload] of actionButtons) {
+      const button = makeElement("button", "calendar-today", label);
+      button.type = "button";
+      button.addEventListener("click", () => {
+        button.disabled = true;
+        void sendAction(payload, label).finally(() => { button.disabled = false; });
+      });
+      controls.append(button);
+    }
+    container.replaceChildren(heading, details, controls, actionStatus);
   } catch (error) {
     renderWindowError(container, error.message);
   }
@@ -1600,7 +1673,10 @@ function setAiMuted(muted, announce = true) {
   muteToggle.setAttribute("aria-label", label);
   muteToggle.title = label;
   setIcon(muteToggle, muted ? "volume-off" : "volume");
-  if (muted && "speechSynthesis" in window) window.speechSynthesis.cancel();
+  if (muted && "speechSynthesis" in window) {
+    window.speechSynthesis.cancel();
+    speechActive = false;
+  }
   try {
     localStorage.setItem(AI_MUTED_KEY, muted ? "1" : "0");
   } catch (error) {
@@ -1932,6 +2008,7 @@ function scheduleWakeRestart() {
   if (
     !wakeListeningRequested
     || voiceRecognition
+    || speechActive
   ) return;
   window.clearTimeout(wakeRestartTimer);
   const delay = Math.min(300 * (2 ** wakeRetryCount), 2000);
@@ -1944,6 +2021,10 @@ function scheduleWakeRestart() {
 }
 
 function startRecognition(mode) {
+  if (mode === "wake" && speechActive) {
+    setVoiceStatus("Ascolto sospeso mentre NOKK parla…");
+    return;
+  }
   const problem = voiceAvailabilityProblem();
   if (problem) {
     setVoiceStatus(problem);
@@ -1971,6 +2052,8 @@ function startRecognition(mode) {
   };
   recognition.onresult = (event) => {
     if (voiceRecognition !== recognition) return;
+    // Non ascoltare la voce sintetica di NOKK: eviterebbe di riconoscersi.
+    if (speechActive) return;
     if (mode === "dictation") {
       const base = dictationBase;
       let finalText = "";
@@ -2122,8 +2205,97 @@ function toggleWakeWord() {
   }
 }
 
-function speakText(text) {
-  if (aiMuted) return;
+const VOICE_PREFS_KEY = "nokk-voice-prefs";
+
+function loadVoicePrefs() {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(VOICE_PREFS_KEY) || "{}");
+    return {
+      uri: typeof saved.uri === "string" ? saved.uri : "",
+      rate: Number.isFinite(saved.rate) ? Math.min(2, Math.max(0.5, saved.rate)) : 1,
+      pitch: Number.isFinite(saved.pitch) ? Math.min(2, Math.max(0.5, saved.pitch)) : 1,
+    };
+  } catch {
+    return { uri: "", rate: 1, pitch: 1 };
+  }
+}
+
+function saveVoicePrefs() {
+  try {
+    window.localStorage.setItem(VOICE_PREFS_KEY, JSON.stringify({
+      uri: ttsVoiceSelect.value,
+      rate: Number(ttsRateInput.value),
+      pitch: Number(ttsPitchInput.value),
+    }));
+  } catch {
+    // La sintesi funziona anche senza preferenze salvate.
+  }
+}
+
+function updateVoiceOutputs() {
+  ttsRateValue.textContent = `${Number(ttsRateInput.value).toFixed(2)}×`;
+  ttsPitchValue.textContent = Number(ttsPitchInput.value).toFixed(2);
+}
+
+function populateVoiceOptions() {
+  if (!("speechSynthesis" in window) || !ttsVoiceSelect) return;
+  const voices = window.speechSynthesis.getVoices();
+  if (!voices.length) return;
+  const saved = loadVoicePrefs();
+  const current = ttsVoiceSelect.value || saved.uri;
+  ttsVoiceSelect.replaceChildren();
+  const fallback = document.createElement("option");
+  fallback.value = "";
+  fallback.textContent = "Voce predefinita del browser";
+  ttsVoiceSelect.append(fallback);
+  for (const voice of voices) {
+    const option = document.createElement("option");
+    option.value = voice.voiceURI;
+    option.textContent = `${voice.name} · ${voice.lang}`;
+    ttsVoiceSelect.append(option);
+  }
+  ttsVoiceSelect.value = voices.some((voice) => voice.voiceURI === current)
+    ? current
+    : "";
+}
+
+function initVoiceSettings() {
+  if (!ttsVoiceSelect) return;
+  const saved = loadVoicePrefs();
+  ttsRateInput.value = String(saved.rate);
+  ttsPitchInput.value = String(saved.pitch);
+  updateVoiceOutputs();
+  populateVoiceOptions();
+  if ("speechSynthesis" in window) {
+    window.speechSynthesis.addEventListener?.("voiceschanged", populateVoiceOptions);
+  }
+  ttsRateInput.addEventListener("input", () => {
+    updateVoiceOutputs();
+    saveVoicePrefs();
+  });
+  ttsPitchInput.addEventListener("input", () => {
+    updateVoiceOutputs();
+    saveVoicePrefs();
+  });
+  ttsVoiceSelect.addEventListener("change", saveVoicePrefs);
+  ttsTestButton.addEventListener("click", () => {
+    if (!("speechSynthesis" in window)) {
+      ttsTestStatus.textContent = "Questo browser non supporta la sintesi vocale.";
+      return;
+    }
+    ttsTestStatus.textContent = "Prova della voce…";
+    speakText(
+      "Ciao, sono NOKK. Questa è la voce che userò per leggere le risposte.",
+      { force: true },
+    );
+    window.setTimeout(() => {
+      ttsTestStatus.textContent = "Se non senti nulla, controlla il volume del sistema o scegli un'altra voce.";
+    }, 1200);
+  });
+}
+
+function speakText(text, { force = false } = {}) {
+  if (aiMuted && !force) return;
   if (!("speechSynthesis" in window) || !("SpeechSynthesisUtterance" in window)) {
     setVoiceStatus("Sintesi vocale non supportata da questo browser.");
     return;
@@ -2145,14 +2317,35 @@ function speakText(text) {
     .replace(/\n{3,}/g, "\n\n")
     .trim();
   const utterance = new SpeechSynthesisUtterance(speechText || text);
-  utterance.lang = "it-IT";
+  const prefs = loadVoicePrefs();
+  const voices = window.speechSynthesis.getVoices();
+  const voice = prefs.uri
+    ? voices.find((item) => item.voiceURI === prefs.uri)
+    : voices.find((item) => item.lang?.startsWith("it")) || null;
+  utterance.lang = voice?.lang || "it-IT";
+  if (voice) utterance.voice = voice;
+  utterance.rate = prefs.rate;
+  utterance.pitch = prefs.pitch;
+  window.speechSynthesis.cancel();
+  window.clearTimeout(speechSafetyTimer);
+  speechActive = true;
+  const finish = () => {
+    window.clearTimeout(speechSafetyTimer);
+    speechActive = false;
+    if (wakeListeningRequested && !voiceRecognition) scheduleWakeRestart();
+  };
+  // Alcuni browser non emettono onend dopo un annullamento.
+  speechSafetyTimer = window.setTimeout(finish, 20000);
   utterance.onstart = () => setVoiceStatus("Lettura vocale in corso…");
-  utterance.onend = () => setVoiceStatus("Lettura vocale terminata.");
+  utterance.onend = () => {
+    finish();
+    setVoiceStatus("Lettura vocale terminata.");
+  };
   utterance.onerror = (event) => {
+    finish();
     if (event.error === "canceled" || event.error === "interrupted") return;
     setVoiceStatus(`Lettura vocale non riuscita: ${event.error}.`);
   };
-  window.speechSynthesis.cancel();
   window.speechSynthesis.speak(utterance);
 }
 
@@ -4488,6 +4681,8 @@ document.querySelector("#usage-reset")?.addEventListener("click", () => {
   try { window.localStorage.removeItem(usageStorageKey); } catch {}
   renderUsage();
 });
+
+initVoiceSettings();
 
 loadConfig().catch((error) => {
   connectionLabel.textContent = error.message;

@@ -76,6 +76,35 @@ class SettingsWiringTests(unittest.TestCase):
         self.assertIn("nokkConversation?.highlight", history)
         self.assertIn('note.kind === "chat"', script)
         self.assertIn("highlightSearchResult", script)
+        self.assertIn('id="tts-voice"', page)
+        self.assertIn('id="tts-rate"', page)
+        for marker in ("speechActive", "editDistanceAtMostOne", "initVoiceSettings"):
+            self.assertIn(marker, script)
+
+
+class MachineControlTests(unittest.TestCase):
+    def test_status_is_read_only_and_has_the_new_metrics(self):
+        status = app.control_machine({"action": "status"})
+        for field in ("load_average", "cpu_temperature_c", "battery"):
+            self.assertIn(field, status)
+        self.assertNotIn("hostname", status)
+        self.assertNotIn("user", status)
+
+    def test_invalid_volume_and_urls_are_refused_before_running_commands(self):
+        with self.assertRaises(ValueError):
+            app.control_machine({"action": "volume", "value": 101})
+        with self.assertRaises(ValueError):
+            app.control_machine({"action": "open_url", "url": "file:///etc/passwd"})
+        with self.assertRaises(ValueError):
+            app.control_machine({"action": "spegni"})
+
+    def test_the_assistant_tool_is_registered(self):
+        tool = next(
+            item for item in app.APP_TOOLS if item["name"] == "control_machine"
+        )
+        actions = tool["parameters"]["properties"]["action"]["enum"]
+        self.assertIn("volume_up", actions)
+        self.assertIn("lock", actions)
 
 
 class FallbackConfigTests(unittest.TestCase):

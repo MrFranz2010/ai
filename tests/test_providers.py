@@ -121,7 +121,8 @@ class ProviderTests(unittest.TestCase):
                         for tool in payload["tools"][0]["functionDeclarations"]
                     ]
                 self.assertEqual(names, [
-                    "get_app_data", "manage_planner_item", "manage_workflow",
+                    "get_app_data", "control_machine", "manage_planner_item",
+                    "manage_workflow",
                     "save_timetable", "godseye", "world_view", "web_search",
                     "fetch_url",
                     "google_calendar", "home_assistant", "export_file",
@@ -129,7 +130,7 @@ class ProviderTests(unittest.TestCase):
                     "create_pull_request",
                 ])
                 if provider == "google":
-                    task_tool = payload["tools"][0]["functionDeclarations"][1]
+                    task_tool = payload["tools"][0]["functionDeclarations"][2]
                     self.assertEqual(
                         task_tool["parameters"]["properties"]["completed"]["type"],
                         "BOOLEAN",

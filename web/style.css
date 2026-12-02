@@ -1481,6 +1481,9 @@ a.message-attachment:hover { border-color: var(--text); }
 .system-details dt, .system-details dd { margin: 0; padding: 13px 10px; border-bottom: 1px solid var(--border); font-size: 12px; }
 .system-details dt { color: var(--muted); }
 .system-details dd { overflow-wrap: anywhere; }
+.machine-controls { display: flex; flex-wrap: wrap; gap: 7px; margin: 14px 10px 4px; }
+.machine-controls .calendar-today { flex: 1 1 auto; }
+.machine-controls + .field-help { margin: 4px 10px 12px; }
 .function-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 9px; }
 .function-card { display: flex; flex-direction: column; align-items: flex-start; gap: 7px; min-height: 120px; padding: 14px; color: var(--text); background: var(--sidebar); border: 1px solid var(--border); border-radius: 5px; text-align: left; cursor: pointer; }
 .function-card:hover { border-color: var(--accent); background: var(--panel); }
@@ -3295,3 +3298,9 @@ a:focus-visible {
 .update-changelog summary { cursor: pointer; font-size: 11px; font-weight: 600; color: var(--text); }
 .update-changelog ul { margin: 9px 0 0; padding-left: 17px; display: grid; gap: 6px; color: var(--muted); font-size: 10.5px; line-height: 1.5; }
 .update-changelog strong { color: var(--text); font-weight: 600; }
+
+/* Regolazione della voce */
+.voice-tuning { display: grid; gap: 6px; margin: 10px 0; }
+.voice-tuning label { display: flex; justify-content: space-between; gap: 10px; font-size: 11px; color: var(--muted); }
+.voice-tuning output { color: var(--text); font-variant-numeric: tabular-nums; }
+.voice-tuning input[type="range"] { width: 100%; accent-color: var(--accent); }
