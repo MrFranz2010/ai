@@ -965,6 +965,28 @@ class AppRouteTests(unittest.TestCase):
         self.assertIn("function stepCamera", script)
         self.assertNotIn("els.panelBody.append(back, frame, note)", script)
 
+    def test_the_ruler_marks_many_points_and_is_built_for_a_finger(self):
+        page = (app.APP_DIR / "web" / "globe.html").read_text(encoding="utf-8")
+        self.assertIn('id="measure-bar"', page)
+        self.assertIn('id="measure-total"', page)
+        self.assertIn('id="measure-undo"', page)
+        self.assertIn('id="measure-clear"', page)
+        script = (app.APP_DIR / "web" / "globe.js").read_text(encoding="utf-8")
+        # A tool of its own in the rail, not a corner of another panel.
+        self.assertIn('action: "measure"', script)
+        self.assertIn("function startMeasure", script)
+        self.assertIn("function addMeasurePoint", script)
+        self.assertIn("measurePoints.push", script)
+        self.assertIn("function removeLastMeasurePoint", script)
+        self.assertIn("function measureTotalKm", script)
+        # Every tap adds a point, and a tap near a marker measures the marker:
+        # a finger is wider than a pen, so the radius grows while measuring.
+        self.assertIn("nearestPin(event.point, measureActive ? 34 : 22)", script)
+        self.assertIn("function drawMeasure", script)
+        css = (app.APP_DIR / "web" / "globe.css").read_text(encoding="utf-8")
+        self.assertIn(".globe-measure-bar {", css)
+        self.assertIn("min-height: 44px", css)
+
     def test_the_globe_has_a_point_inspector_and_a_ruler(self):
         script = (app.APP_DIR / "web" / "globe.js").read_text(encoding="utf-8")
         self.assertIn("function inspectPoint", script)

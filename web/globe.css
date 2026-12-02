@@ -673,3 +673,46 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   .globe-viewer-stage .globe-camera-image { max-height: 64vh; }
   .globe-viewer-menu .globe-secondary { flex: 1 1 30%; }
 }
+
+/* The ruler's bar: the total and the two ways out, always under the thumb.
+   Every control is at least 44 px, the size a finger actually hits. */
+.globe-measure-bar {
+  position: absolute;
+  top: max(12px, env(safe-area-inset-top));
+  /* Left of the stage, not in the middle: the panel opens on the right and
+     the bar must never end up on top of it. */
+  left: 12px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 20px);
+  padding: 6px 8px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, .35);
+}
+.globe-measure-bar[hidden] { display: none; }
+.globe-measure-total {
+  min-width: 0;
+  padding: 0 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.globe-measure-bar .globe-secondary {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 14px;
+  font-size: 12px;
+}
+.globe-actions .globe-secondary,
+.globe-actions .globe-link {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
