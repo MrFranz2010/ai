@@ -2152,6 +2152,17 @@ class AppRouteTests(unittest.TestCase):
         self.assertNotIn("username", status)
         self.assertNotIn("workspace", status)
 
+    def test_head_requests_answer_without_a_body(self):
+        for path in ("/", "/style.css", "/api/health"):
+            with self.subTest(path=path):
+                request = Request(f"{self.base_url}{path}", method="HEAD")
+                with urlopen(request) as response:
+                    self.assertEqual(response.status, 200)
+                    self.assertEqual(response.read(), b"")
+        with self.assertRaises(HTTPError) as missing:
+            urlopen(Request(f"{self.base_url}/missing-page", method="HEAD"))
+        self.assertEqual(missing.exception.code, 404)
+
     def test_docx_upload_extracts_text_without_saving_the_file(self):
         document_buffer = io.BytesIO()
         document_xml = (
