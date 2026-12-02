@@ -9481,8 +9481,10 @@ class AppHandler(BaseHTTPRequestHandler):
             active_config["model"] = requested_model
             active_config["api_key"] = requested_key
         active_config = dict(active_config)
+        # Lo streaming è il comportamento predefinito: il client può
+        # disattivarlo solo inviando esplicitamente stream=false.
         active_config["stream"] = (
-            data.get("stream") is True
+            data.get("stream", True) is not False
             and active_config["provider"] in OPENAI_COMPATIBLE_PROVIDERS
         )
         if data.get("terminal_enabled") is False:
