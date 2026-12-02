@@ -6555,11 +6555,19 @@ def _globe_aircraft(rows, kind, limit=800):
         model = row.get("t")
         if isinstance(model, str) and model.strip():
             meta.append(model.strip())
-        items.append({
+        item = {
             "lat": float(lat), "lon": float(lon),
             "title": title or "Aereo", "meta": " · ".join(meta),
             "kind": kind, "hex": str(row.get("hex") or ""),
-        })
+        }
+        # The way the aircraft is pointing: the globe draws a small arrow, so a
+        # plane does not look like every other dot on the map.
+        heading = row.get("track")
+        if not isinstance(heading, (int, float)) and isinstance(row.get("true_heading"), (int, float)):
+            heading = row.get("true_heading")
+        if isinstance(heading, (int, float)) and math.isfinite(heading):
+            item["heading"] = float(heading) % 360
+        items.append(item)
         if len(items) >= limit:
             break
     return items
@@ -7195,6 +7203,81 @@ def camera_live_links(links):
         # about them again.
         pool.shutdown(wait=False)
     return live
+
+
+# A tap on the globe is a question about a place: who is there and how high is
+# the ground. Both answers come from public, keyless services.
+GLOBE_POINT_REVERSE_URL = "https://nominatim.openstreetmap.org/reverse"
+GLOBE_POINT_ELEVATION_URL = "https://api.open-meteo.com/v1/elevation"
+
+
+def _globe_point_coordinate(value, limit):
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise ValueError("Coordinate non valide.") from None
+    if not math.isfinite(number) or abs(number) > limit:
+        raise ValueError("Coordinate non valide.")
+    return number
+
+
+def globe_point(lat, lon):
+    """What is at these coordinates: the address the geocoder knows and the
+    height of the ground. A geocoder that is busy must not empty the panel, so
+    the coordinates are always the answer and the rest arrives when it can."""
+    key = ("point", round(lat, 4), round(lon, 4))
+
+    def build():
+        place = {
+            "lat": lat, "lon": lon, "address": "", "place": "",
+            "road": "", "postcode": "", "region": "", "country": "",
+            "kind": "", "osm": "", "elevation": None,
+        }
+        try:
+            payload = json.loads(_globe_request(
+                GLOBE_POINT_REVERSE_URL + "?" + urlencode({
+                    "format": "jsonv2", "lat": f"{lat:.6f}", "lon": f"{lon:.6f}",
+                    "zoom": 18, "addressdetails": 1, "accept-language": "it",
+                }),
+                timeout=12,
+            ))
+        except Exception:  # noqa: BLE001 - the coordinates are still an answer
+            payload = None
+        if isinstance(payload, dict):
+            tags = payload.get("address") or {}
+            place["address"] = str(payload.get("display_name") or "").strip()
+            place["place"] = str(
+                tags.get("village") or tags.get("town") or tags.get("city")
+                or tags.get("hamlet") or tags.get("municipality") or ""
+            ).strip()
+            place["road"] = str(tags.get("road") or "").strip()
+            place["postcode"] = str(tags.get("postcode") or "").strip()
+            place["region"] = str(tags.get("state") or tags.get("county") or "").strip()
+            place["country"] = str(tags.get("country") or "").strip()
+            place["kind"] = str(
+                payload.get("type") or payload.get("category") or ""
+            ).replace("_", " ").strip()
+            if payload.get("osm_id"):
+                place["osm"] = (
+                    "https://www.openstreetmap.org/"
+                    f"{payload.get('osm_type')}/{payload.get('osm_id')}"
+                )
+        try:
+            heights = json.loads(_globe_request(
+                GLOBE_POINT_ELEVATION_URL + "?" + urlencode({
+                    "latitude": f"{lat:.4f}", "longitude": f"{lon:.4f}",
+                }),
+                timeout=8,
+            ))
+            values = heights.get("elevation") if isinstance(heights, dict) else None
+            if isinstance(values, list) and values and isinstance(values[0], (int, float)):
+                place["elevation"] = float(values[0])
+        except Exception:  # noqa: BLE001 - a missing height is not a failure
+            pass
+        return place
+
+    # A place does not move: one call per fifty metres is enough for an hour.
+    return _globe_cached(key, build, seconds=3600)
 
 
 def globe_radio(lat, lon):
@@ -8922,6 +9005,21 @@ class AppHandler(BaseHTTPRequestHandler):
             self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
             self.wfile.write(body)
+            return
+        if self.path.split("?", 1)[0] == "/api/point":
+            values = {
+                key: item[0]
+                for key, item in parse_qs(urlsplit(self.path).query).items()
+            }
+            try:
+                place = globe_point(
+                    _globe_point_coordinate(values.get("lat"), 90),
+                    _globe_point_coordinate(values.get("lon"), 180),
+                )
+            except ValueError as error:
+                self._send_json(400, {"error": str(error)})
+                return
+            self._send_json(200, place)
             return
         if self.path.split("?", 1)[0] == "/api/globe":
             values = {

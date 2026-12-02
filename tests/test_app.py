@@ -842,6 +842,90 @@ class AppRouteTests(unittest.TestCase):
         self.assertIn("map.project([", script)
         self.assertIn('map.on("render", schedulePins)', script)
 
+    def test_a_point_on_the_globe_answers_with_address_and_height(self):
+        reverse = json.dumps({
+            "display_name": "Piazza Duomo, Milano, Lombardia, Italia",
+            "address": {"road": "Piazza del Duomo", "postcode": "20122",
+                        "city": "Milano", "state": "Lombardia", "country": "Italia"},
+            "type": "square", "osm_type": "way", "osm_id": 1234,
+        })
+        heights = json.dumps({"elevation": [122.0]})
+
+        def feed(url, data=None, timeout=None):
+            if "elevation" in url:
+                return heights
+            self.assertIn("nominatim", url)
+            return reverse
+
+        app.globe_cache.clear()
+        with patch("app._globe_request", side_effect=feed):
+            with urlopen(f"{self.base_url}/api/point?lat=45.4642&lon=9.19") as response:
+                place = json.loads(response.read())
+        self.assertIn("Piazza Duomo", place["address"])
+        self.assertEqual(place["place"], "Milano")
+        self.assertEqual(place["road"], "Piazza del Duomo")
+        self.assertEqual(place["region"], "Lombardia")
+        self.assertEqual(place["elevation"], 122.0)
+        self.assertTrue(place["osm"].startswith("https://www.openstreetmap.org/"))
+        # Coordinates outside the world are refused instead of sent on.
+        with self.assertRaises(HTTPError) as raised:
+            urlopen(f"{self.base_url}/api/point?lat=123&lon=9.19")
+        self.assertEqual(raised.exception.code, 400)
+
+    def test_a_point_is_still_answered_when_the_geocoder_is_down(self):
+        app.globe_cache.clear()
+        with patch("app._globe_request", side_effect=RuntimeError("HTTP 503")):
+            place = app.globe_point(45.4642, 9.19)
+        # The coordinates are the answer; only the address is missing.
+        self.assertEqual(place["lat"], 45.4642)
+        self.assertEqual(place["lon"], 9.19)
+        self.assertEqual(place["address"], "")
+        self.assertIsNone(place["elevation"])
+
+    def test_the_aircraft_carry_their_heading_for_the_trail(self):
+        items = app._globe_aircraft([
+            {"lat": 45.4, "lon": 9.1, "flight": "ITA123", "hex": "abc123",
+             "track": 271.5, "alt_baro": 30000, "gs": 420},
+            {"lat": 45.5, "lon": 9.2, "flight": "NOHEAD", "hex": "def456"},
+        ], "plane")
+        self.assertEqual(items[0]["heading"], 271.5)
+        self.assertNotIn("heading", items[1])
+
+    def test_the_globe_does_not_click_a_pin_behind_the_horizon(self):
+        script = (app.APP_DIR / "web" / "globe.js").read_text(encoding="utf-8")
+        # The far side of the globe projects onto the same pixels as the near
+        # one: without unprojecting the pixel, a pin on the other side of the
+        # world was clickable at high zoom while only ocean was visible.
+        self.assertIn("function projectVisible", script)
+        self.assertIn("map.unproject(point)", script)
+        self.assertIn("angularDistance(under.lat, under.lng, item.lat, item.lon)", script)
+        self.assertNotIn("onGlobe", script)
+        # The pins, the trails and the ruler all go through the same check.
+        self.assertIn("projectVisible(item, width, height)", script)
+        self.assertIn("projectVisible(from, width, height)", script)
+
+    def test_the_planes_leave_a_fading_trail_like_gods_eye_view(self):
+        script = (app.APP_DIR / "web" / "globe.js").read_text(encoding="utf-8")
+        self.assertIn("planeTrails", script)
+        self.assertIn("function trackPlanes", script)
+        self.assertIn("function drawTrails", script)
+        self.assertIn("trackPlanes(action, list)", script)
+        # A session cache would hand the same positions back to the refresh,
+        # and the trail would never grow.
+        self.assertIn("loadLayer(action, { fresh: true })", script)
+
+    def test_the_globe_has_a_point_inspector_and_a_ruler(self):
+        script = (app.APP_DIR / "web" / "globe.js").read_text(encoding="utf-8")
+        self.assertIn("function inspectPoint", script)
+        self.assertIn("/api/point?lat=", script)
+        self.assertIn("function startMeasure", script)
+        self.assertIn("function drawMeasure", script)
+        self.assertIn("compassPoint", script)
+        self.assertIn("function formatDms", script)
+        page = (app.APP_DIR / "web" / "globe.css").read_text(encoding="utf-8")
+        self.assertIn(".globe-facts", page)
+        self.assertIn(".globe-actions", page)
+
     def test_the_camera_race_stops_at_its_deadline(self):
         def stalled(url, data=None, timeout=None):
             time.sleep(3)
