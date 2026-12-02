@@ -7,7 +7,9 @@ the wording drifting apart.
 
 from urllib.request import urlopen
 
-THEMES = ("nuclear", "midnight", "sand")
+THEMES = (
+    "nuclear", "midnight", "sand", "focus", "search", "studio",
+)
 PAGES = ("/", "/hub", "/globe")
 
 
