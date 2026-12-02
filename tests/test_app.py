@@ -1005,6 +1005,22 @@ class AppRouteTests(unittest.TestCase):
         page = (app.APP_DIR / "web" / "globe.html").read_text(encoding="utf-8")
         self.assertIn("Un tocco accende o spegne un livello", page)
 
+    def test_the_radar_player_is_clear_of_the_panel_and_the_thumb(self):
+        css = (app.APP_DIR / "web" / "globe.css").read_text(encoding="utf-8")
+        bar = re.search(r"\.globe-radar-bar \{[^}]*\}", css)
+        self.assertIsNotNone(bar)
+        bar_css = bar.group(0)
+        # It used to start where the position button sits and run under the
+        # panel, with the time and the end of the slider hidden.
+        self.assertIn("left: 64px", bar_css)
+        self.assertIn("min-height: 44px", css)
+        script = (app.APP_DIR / "web" / "globe.js").read_text(encoding="utf-8")
+        self.assertIn("els.radarBar.style.right", script)
+        # The radar has no rows: the panel explains what the picture means
+        # instead of claiming the layer is unavailable.
+        self.assertIn("le macchie azzurre e gialle sono la pioggia", script)
+        self.assertIn('action === "radar" ? layer.label', script)
+
     def test_city_names_win_over_region_names(self):
         script = (app.APP_DIR / "web" / "globe.js").read_text(encoding="utf-8")
         # Cities are drawn at every zoom; regions and towns only once the map is
