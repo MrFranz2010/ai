@@ -1,6 +1,7 @@
 import base64
 import binascii
 import ctypes
+import hashlib
 import datetime
 import html
 import io
@@ -7350,8 +7351,11 @@ def _camera_page_pictures(page, base):
 
 
 def _camera_picture(link):
-    """The picture for one address, fetched once and resolved through the page
-    when the address is a webcam site instead of an image."""
+    """The picture for one address, with the address it really came from.
+
+    The address matters: to know whether the camera has a new frame, the next
+    question has to go to the picture itself, not to the page around it.
+    """
     try:
         body, kind = _camera_download(link)
     except (URLError, HTTPError, OSError, TimeoutError, ValueError):
@@ -7359,7 +7363,7 @@ def _camera_picture(link):
     if not body:
         return None
     if kind:
-        return (body, kind) if _camera_frame_wanted(body) else None
+        return (body, kind, link) if _camera_frame_wanted(body) else None
     if b"<html" not in body[:4096].lower() and b"<img" not in body[:65536].lower():
         return None
     page, base = body, link
@@ -7372,7 +7376,7 @@ def _camera_picture(link):
             except (URLError, HTTPError, OSError, TimeoutError, ValueError):
                 continue
             if picture_body and picture_kind and _camera_frame_wanted(picture_body):
-                return picture_body, picture_kind
+                return picture_body, picture_kind, picture
             if picture_body and b"<html" in picture_body[:4096].lower():
                 next_page, next_base = picture_body, picture
                 break
@@ -7405,7 +7409,213 @@ def camera_picture(url):
             )[:120]
             for key in oldest:
                 camera_pictures.pop(key, None)
-    return picture
+    return picture[:2] if picture else None
+
+
+# Watching a camera: the viewer asks again and again, and the answer is only
+# downloaded when it really changed. The picture address, its bytes and the
+# validators the camera sends are kept here.
+CAMERA_PROBE_INTERVAL = 0.8
+CAMERA_STREAM_SECONDS = 600
+camera_watch = {}
+camera_streams = {}
+
+
+def _camera_revalidate(picture_url, etag, modified):
+    """Ask the picture again, and let it answer "not changed" with 304."""
+    headers = {
+        "User-Agent": CAMERA_PICTURE_AGENT,
+        "Accept": "image/avif,image/webp,image/jpeg,image/png,*/*;q=0.8",
+        "Cache-Control": "no-cache",
+    }
+    if etag:
+        headers["If-None-Match"] = etag
+    if modified:
+        headers["If-Modified-Since"] = modified
+    request = Request(picture_url, headers=headers)
+    try:
+        with urlopen(request, timeout=CAMERA_PICTURE_TIMEOUT) as response:
+            header = (response.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            body = response.read(CAMERA_IMAGE_BYTES + 1)
+            if len(body) > CAMERA_IMAGE_BYTES:
+                return b"", "", etag, modified, False
+            return (
+                body,
+                _camera_kind(body, header),
+                response.headers.get("ETag"),
+                response.headers.get("Last-Modified"),
+                False,
+            )
+    except HTTPError as error:
+        if error.code == 304:
+            return b"", "", etag, modified, True
+        raise
+
+
+def camera_probe(url, force=False):
+    """The camera's newest frame and whether it is new.
+
+    Twice a second is enough to feel live, so an answer younger than that is
+    reused: a viewer that asks fast must not ask the camera twice for the very
+    same frame. The frame is only downloaded when the camera says it changed.
+    """
+    link = _camera_link(url)
+    if not link:
+        raise ValueError("Indirizzo della telecamera non valido.")
+    now = time.time()
+    with globe_cache_lock:
+        record = camera_watch.get(link)
+    if record and not force:
+        # A panorama of a few megabytes cannot be downloaded ten times a second:
+        # the bigger the frame, the longer the camera gets before it is asked
+        # again, which is also the pace those cameras really update at.
+        interval = max(CAMERA_PROBE_INTERVAL, len(record["body"]) / 300_000)
+        if now - record["at"] < interval:
+            return record
+    if record is None:
+        picture = _camera_picture(link)
+        if not picture:
+            return None
+        body, kind, picture_url = picture
+        record = {
+            "picture_url": picture_url,
+            "body": body,
+            "kind": kind,
+            "digest": hashlib.sha1(body).hexdigest(),
+            "etag": None,
+            "modified": None,
+            "at": now,
+            "changed": True,
+        }
+        with globe_cache_lock:
+            camera_watch[link] = record
+            if len(camera_watch) > 240:
+                oldest = sorted(camera_watch, key=lambda key: camera_watch[key]["at"])[:120]
+                for key in oldest:
+                    camera_watch.pop(key, None)
+        return record
+    try:
+        body, kind, etag, modified, unchanged = _camera_revalidate(
+            record["picture_url"], record["etag"], record["modified"]
+        )
+    except (URLError, HTTPError, OSError, TimeoutError, ValueError):
+        record["at"] = time.time()
+        record["changed"] = False
+        return record
+    record["at"] = time.time()
+    if unchanged or not body:
+        record["changed"] = False
+        return record
+    digest = hashlib.sha1(body).hexdigest()
+    record["changed"] = digest != record["digest"]
+    record.update({
+        "body": body,
+        "kind": kind or record["kind"],
+        "digest": digest,
+        "etag": etag,
+        "modified": modified,
+    })
+    return record
+
+
+def camera_is_live_stream(url):
+    """Does this camera hand back a video stream (MJPEG) instead of a photo?"""
+    link = _camera_link(url)
+    if not link:
+        raise ValueError("Indirizzo della telecamera non valido.")
+    now = time.time()
+    with globe_cache_lock:
+        known = camera_streams.get(link)
+    if known and now - known[0] < CAMERA_STREAM_SECONDS:
+        return known[1]
+    live = False
+    try:
+        request = Request(link, headers={
+            "User-Agent": CAMERA_PICTURE_AGENT,
+            "Accept": "multipart/x-mixed-replace,image/jpeg,*/*;q=0.8",
+        })
+        with urlopen(request, timeout=CAMERA_PICTURE_TIMEOUT) as response:
+            header = (response.headers.get("Content-Type") or "").lower()
+            live = header.startswith("multipart/x-mixed-replace")
+    except (URLError, HTTPError, OSError, TimeoutError, ValueError):
+        live = False
+    with globe_cache_lock:
+        camera_streams[link] = (time.time(), live)
+    return live
+
+
+def camera_send_image(handler, body, kind, changed=None):
+    handler.send_response(200)
+    handler.send_header("Content-Type", kind or "image/jpeg")
+    handler.send_header("Content-Length", str(len(body)))
+    handler.send_header("Cache-Control", "no-store")
+    handler.send_header("X-Content-Type-Options", "nosniff")
+    if changed is not None:
+        handler.send_header("X-Camera-Changed", "1" if changed else "0")
+    handler.end_headers()
+    handler.wfile.write(body)
+
+
+def camera_stream(handler, url):
+    """Relay a MJPEG camera as it sends it: an <img> then really moves.
+
+    A snapshot camera has no stream to relay, so it gets its newest frame
+    instead; the page falls back to asking for new frames as they appear.
+    """
+    link = _camera_link(url)
+    if not link:
+        handler._send_json(400, {"error": "Indirizzo della telecamera non valido."})
+        return
+    request = Request(link, headers={
+        "User-Agent": CAMERA_PICTURE_AGENT,
+        "Accept": "multipart/x-mixed-replace,image/jpeg,*/*;q=0.8",
+    })
+    try:
+        upstream = urlopen(request, timeout=CAMERA_PICTURE_TIMEOUT)
+    except (URLError, HTTPError, OSError, TimeoutError, ValueError):
+        record = camera_probe(link)
+        if record is None:
+            handler._send_json(502, {
+                "error": "Questa telecamera non manda una foto adesso.",
+            })
+            return
+        camera_send_image(handler, record["body"], record["kind"])
+        return
+    header = (upstream.headers.get("Content-Type") or "").lower()
+    if not header.startswith("multipart/x-mixed-replace"):
+        try:
+            body = upstream.read(CAMERA_IMAGE_BYTES + 1)
+        finally:
+            upstream.close()
+        kind = _camera_kind(body, "")
+        if not body or not kind:
+            handler._send_json(502, {
+                "error": "Questa telecamera non manda una foto adesso.",
+            })
+            return
+        camera_send_image(handler, body, kind)
+        return
+    handler.send_response(200)
+    handler.send_header("Content-Type", header)
+    handler.send_header("Cache-Control", "no-store")
+    handler.send_header("Connection", "close")
+    handler.end_headers()
+    handler.close_connection = True
+    deadline = time.time() + CAMERA_STREAM_SECONDS
+    try:
+        while time.time() < deadline:
+            chunk = (
+                upstream.read1(65536) if hasattr(upstream, "read1")
+                else upstream.read(16384)
+            )
+            if not chunk:
+                break
+            handler.wfile.write(chunk)
+            handler.wfile.flush()
+    except (BrokenPipeError, ConnectionResetError, TimeoutError, OSError):
+        pass
+    finally:
+        upstream.close()
 
 
 def _camera_live_known(link):
@@ -9420,24 +9630,31 @@ class AppHandler(BaseHTTPRequestHandler):
                 key: item[0]
                 for key, item in parse_qs(urlsplit(self.path).query).items()
             }
+            address = values.get("url", "")
             try:
-                picture = camera_picture(values.get("url", ""))
+                if values.get("stream") == "1":
+                    camera_stream(self, address)
+                    return
+                record = camera_probe(address)
+                if record is None:
+                    self._send_json(502, {
+                        "error": "Questa telecamera non manda una foto adesso.",
+                    })
+                    return
+                if values.get("probe") == "1":
+                    size = _camera_size(record["body"]) or (0, 0)
+                    self._send_json(200, {
+                        "changed": bool(record["changed"]),
+                        "live": camera_is_live_stream(address),
+                        "width": int(size[0]),
+                        "height": int(size[1]),
+                        "at": int(record["at"]),
+                    })
+                    return
             except ValueError as error:
                 self._send_json(400, {"error": str(error)})
                 return
-            if picture is None:
-                self._send_json(502, {
-                    "error": "Questa telecamera non manda una foto adesso.",
-                })
-                return
-            body, kind = picture
-            self.send_response(200)
-            self.send_header("Content-Type", kind)
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.end_headers()
-            self.wfile.write(body)
+            camera_send_image(self, record["body"], record["kind"], record["changed"])
             return
         if self.path.split("?", 1)[0] == "/api/point":
             values = {

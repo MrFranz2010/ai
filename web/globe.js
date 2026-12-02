@@ -2016,6 +2016,19 @@ function cameraImageUrl(address, stamp) {
   return `/api/camera?url=${encodeURIComponent(address)}&t=${stamp}`;
 }
 
+function cameraStreamUrl(address) {
+  return `/api/camera?url=${encodeURIComponent(address)}&stream=1`;
+}
+
+function cameraProbeUrl(address) {
+  return `/api/camera?url=${encodeURIComponent(address)}&probe=1&t=${Date.now()}`;
+}
+
+/* Every second and a bit, ask the hub whether the camera has another frame.
+   The frame itself is only downloaded when it really changed, so a still scene
+   costs a few hundred bytes and a live one moves as fast as the camera does. */
+const CAMERA_POLL_MS = 1100;
+
 /* The cameras of the layer, in the order the list shows them: the menu walks
    from one to the next without going back to the panel. */
 function cameraList() {
@@ -2053,34 +2066,78 @@ function showCameraStream(camera) {
   image.decoding = "async";
   image.hidden = false;
   els.viewerEmpty.hidden = true;
-  note.textContent = "Carico la foto…";
-  const refresh = () => {
-    image.src = cameraImageUrl(camera.stream, Date.now());
+  note.textContent = "Carico il fotogramma…";
+  const address = camera.stream;
+  let failures = 0;
+  let streaming = false;
+  const clock = () => new Date().toLocaleTimeString("it-IT", {
+    hour: "2-digit", minute: "2-digit", second: "2-digit",
+  });
+
+  /* The next frame is decoded off screen and swapped in when it is ready: a
+     timer that just rewrites src flickers, and on iPad it shows the old frame
+     until the new one is whole. */
+  const swapFrame = (url) => {
+    const next = new Image();
+    next.decoding = "async";
+    next.onload = () => {
+      image.src = url;
+      image.hidden = false;
+      els.viewerEmpty.hidden = true;
+    };
+    next.onerror = () => {
+      image.hidden = true;
+      els.viewerEmpty.hidden = false;
+    };
+    next.src = url;
   };
-  /* A roundshot panorama can be 14 000 pixels wide and a few megabytes: asking
-     for one every fifteen seconds on an iPad is wasteful, so it waits longer. */
-  const schedule = (delay) => {
-    stopCameraTimer();
-    cameraTimer = window.setInterval(refresh, delay);
+
+  const tick = async () => {
+    if (document.hidden || els.viewer.hidden || streaming) return;
+    try {
+      const response = await fetch(cameraProbeUrl(address), { cache: "no-store" });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "Telecamera non raggiungibile.");
+      failures = 0;
+      if (data.live) {
+        /* An MJPEG camera is already a stream: the <img> keeps receiving
+           frames, and there is nothing to poll. */
+        streaming = true;
+        image.src = cameraStreamUrl(address);
+        note.textContent = "● Diretta: il video arriva dalla telecamera.";
+        return;
+      }
+      if (data.changed) {
+        swapFrame(cameraImageUrl(address, Date.now()));
+        note.textContent = `● Diretta · fotogramma delle ${clock()}`;
+      }
+    } catch (error) {
+      failures += 1;
+      if (failures === 4) {
+        note.textContent = "Telecamera non raggiungibile adesso: riprovo…";
+        els.viewerRefresh.textContent = "Riprova";
+      }
+    }
   };
+
   image.onload = () => {
     image.hidden = false;
     els.viewerEmpty.hidden = true;
-    const wide = image.naturalWidth > 4096;
-    note.textContent = wide
-      ? "Panorama grande: la foto si aggiorna ogni minuto."
-      : "La foto si aggiorna da sola ogni 15 secondi.";
-    schedule(wide ? 60000 : 15000);
+    note.textContent = note.textContent.startsWith("●")
+      ? note.textContent
+      : "● Diretta · in attesa del prossimo fotogramma";
   };
   image.onerror = () => {
-    stopCameraTimer();
     image.hidden = true;
     els.viewerEmpty.hidden = false;
     note.textContent = "";
     els.viewerRefresh.textContent = "Riprova";
   };
-  refresh();
-  schedule(15000);
+  /* One first frame, then the probe loop: the fastest the camera goes, the
+     faster the picture moves. */
+  image.src = cameraImageUrl(address, Date.now());
+  cameraTimer = window.setInterval(tick, CAMERA_POLL_MS);
+  tick();
   setStatus(`Telecamera: ${camera.title || "senza nome"}.`);
 }
 

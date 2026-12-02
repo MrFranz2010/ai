@@ -788,6 +788,63 @@ class AppRouteTests(unittest.TestCase):
         page = (app.APP_DIR / "web" / "globe.css").read_text(encoding="utf-8")
         self.assertIn(".globe-camera-image", page)
 
+    def test_a_camera_is_asked_again_and_says_whether_the_frame_is_new(self):
+        link = "https://cam.example/frame.jpg"
+        body = b"\xff\xd8\xff" + b"0" * 8000
+        app.camera_watch.clear()
+        with patch("app._camera_public_host", return_value=True), \
+                patch("app._camera_picture",
+                      return_value=(body, "image/jpeg", "https://cam.example/frame.jpg")):
+            first = app.camera_probe(link)
+        self.assertTrue(first["changed"])
+        self.assertEqual(first["body"], body)
+        # The same bytes are not a new frame, and the camera can say so itself
+        # with a 304 without sending the picture at all.
+        with patch("app._camera_public_host", return_value=True):
+            app.camera_watch[link]["at"] = 0
+            with patch("app._camera_revalidate",
+                       return_value=(b"", "", "\"etag\"", None, True)):
+                self.assertFalse(app.camera_probe(link)["changed"])
+            app.camera_watch[link]["at"] = 0
+            with patch("app._camera_revalidate",
+                       return_value=(body, "image/jpeg", "\"etag\"", None, False)):
+                self.assertFalse(app.camera_probe(link)["changed"])
+            app.camera_watch[link]["at"] = 0
+            newer = body + b"1"
+            with patch("app._camera_revalidate",
+                       return_value=(newer, "image/jpeg", "\"etag2\"", None, False)):
+                changed = app.camera_probe(link)
+        self.assertTrue(changed["changed"])
+        self.assertEqual(changed["body"], newer)
+
+    def test_the_probe_answers_json_and_says_when_the_camera_is_a_stream(self):
+        body = b"\xff\xd8\xff" + b"0" * 8000
+        record = {"body": body, "kind": "image/jpeg", "at": time.time(),
+                  "changed": True}
+        with patch("app.camera_probe", return_value=record), \
+                patch("app.camera_is_live_stream", return_value=True):
+            with urlopen(
+                f"{self.base_url}/api/camera?url=https://cam.example/cam.jpg&probe=1"
+            ) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+        self.assertTrue(payload["changed"])
+        self.assertTrue(payload["live"])
+        self.assertEqual(payload["width"], 0)
+
+    def test_the_viewer_polls_the_hub_and_watches_streams(self):
+        script = (app.APP_DIR / "web" / "globe.js").read_text(encoding="utf-8")
+        # A photo camera is asked more than once a second; the frame is only
+        # downloaded when it changed, and swapped in without a flicker.
+        self.assertIn("const CAMERA_POLL_MS", script)
+        self.assertIn("&probe=1", script)
+        self.assertIn("&stream=1", script)
+        self.assertIn("function cameraStreamUrl", script)
+        self.assertIn("swapFrame", script)
+        # The old timer refreshed the same picture every 15 (or 60) seconds.
+        self.assertNotIn("si aggiorna da sola ogni 15 secondi", script)
+        self.assertNotIn("schedule(60000)", script)
+        self.assertIn("setInterval(tick, CAMERA_POLL_MS)", script)
+
     def test_the_hub_finds_the_picture_inside_a_webcam_page(self):
         page = (
             b'<html><head><meta property="og:image" content="/frame/live.jpg">'
