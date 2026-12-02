@@ -778,10 +778,12 @@ class AppRouteTests(unittest.TestCase):
             self.assertEqual(app.camera_live_links(["https://cam.example/b.jpg"]), set())
         self.assertEqual(dead.call_count, 1)
 
-    def test_the_globe_shows_the_camera_picture_in_the_panel(self):
+    def test_the_globe_shows_the_camera_picture_it_was_given(self):
         script = (app.APP_DIR / "web" / "globe.js").read_text(encoding="utf-8")
         self.assertIn("showCameraStream", script)
-        self.assertIn("globe-camera-image", script)
+        # The frame is an element of the viewer page, not one built per call.
+        page = (app.APP_DIR / "web" / "globe.html").read_text(encoding="utf-8")
+        self.assertIn("globe-camera-image", page)
         # The marker carries its own item, so a tap finds the stream.
         self.assertIn("projectedPins", script)
         # The picture is asked to this hub, not to the camera's own address: on
@@ -926,6 +928,28 @@ class AppRouteTests(unittest.TestCase):
         # A session cache would hand the same positions back to the refresh,
         # and the trail would never grow.
         self.assertIn("loadLayer(action, { fresh: true })", script)
+
+    def test_a_camera_opens_in_the_middle_with_its_own_menu(self):
+        page = (app.APP_DIR / "web" / "globe.html").read_text(encoding="utf-8")
+        # The picture lives in a viewer of its own, not in the side panel.
+        self.assertIn('id="globe-viewer"', page)
+        self.assertIn('id="viewer-image"', page)
+        self.assertIn('id="viewer-close"', page)
+        self.assertIn('id="viewer-prev"', page)
+        self.assertIn('id="viewer-next"', page)
+        self.assertIn('id="viewer-refresh"', page)
+        self.assertIn('id="viewer-link"', page)
+        self.assertIn("role=\"toolbar\"", page)
+        css = (app.APP_DIR / "web" / "globe.css").read_text(encoding="utf-8")
+        self.assertIn(".globe-viewer {", css)
+        self.assertIn(".globe-viewer-stage .globe-camera-image", css)
+        script = (app.APP_DIR / "web" / "globe.js").read_text(encoding="utf-8")
+        # It is no longer built inside the panel body, and the menu walks the
+        # list of the layer without going back to it.
+        self.assertIn("els.viewer.hidden = false", script)
+        self.assertIn("function cameraList", script)
+        self.assertIn("function stepCamera", script)
+        self.assertNotIn("els.panelBody.append(back, frame, note)", script)
 
     def test_the_globe_has_a_point_inspector_and_a_ruler(self):
         script = (app.APP_DIR / "web" / "globe.js").read_text(encoding="utf-8")

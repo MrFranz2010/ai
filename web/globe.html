@@ -115,6 +115,33 @@
     </section>
   </div>
 
+  <!-- The camera opens here, in the middle of the screen with its own menu:
+       a frame squeezed into the side panel was too small to read anything. -->
+  <div class="globe-viewer" id="globe-viewer" hidden>
+    <section class="globe-viewer-card" role="dialog" aria-modal="true" aria-labelledby="viewer-title">
+      <header class="globe-viewer-head">
+        <div class="globe-viewer-titles">
+          <h2 id="viewer-title">Telecamera</h2>
+          <p class="globe-note" id="viewer-meta"></p>
+        </div>
+        <button class="globe-icon-button" id="viewer-close" type="button" aria-label="Chiudi la telecamera">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </header>
+      <div class="globe-viewer-stage globe-camera-frame">
+        <img class="globe-camera-image" id="viewer-image" alt="Telecamera">
+        <p class="globe-empty" id="viewer-empty" hidden>Questa telecamera non manda una foto adesso.</p>
+      </div>
+      <p class="globe-note" id="viewer-note" role="status"></p>
+      <div class="globe-viewer-menu" role="toolbar" aria-label="Telecamera">
+        <button class="globe-secondary" id="viewer-prev" type="button">← Precedente</button>
+        <button class="globe-secondary" id="viewer-refresh" type="button">Aggiorna</button>
+        <button class="globe-secondary" id="viewer-next" type="button">Successiva →</button>
+        <a class="globe-link" id="viewer-link" href="#" target="_blank" rel="noreferrer noopener">Apri nel sito</a>
+      </div>
+    </section>
+  </div>
+
   <audio id="player" preload="none"></audio>
 
   <div class="globe-drawer-backdrop" id="globe-settings" hidden>

@@ -116,6 +116,17 @@ const els = {
   streamStatus: document.getElementById("stream-status"),
   themeSelect: document.getElementById("theme-select"),
   audio: document.getElementById("player"),
+  viewer: document.getElementById("globe-viewer"),
+  viewerTitle: document.getElementById("viewer-title"),
+  viewerMeta: document.getElementById("viewer-meta"),
+  viewerNote: document.getElementById("viewer-note"),
+  viewerImage: document.getElementById("viewer-image"),
+  viewerEmpty: document.getElementById("viewer-empty"),
+  viewerClose: document.getElementById("viewer-close"),
+  viewerPrev: document.getElementById("viewer-prev"),
+  viewerNext: document.getElementById("viewer-next"),
+  viewerRefresh: document.getElementById("viewer-refresh"),
+  viewerLink: document.getElementById("viewer-link"),
 };
 
 let map = null;
@@ -125,6 +136,7 @@ let loadToken = 0;
 let satelliteTles = [];
 let satelliteTimer = null;
 let cameraTimer = null;
+let cameraIndex = -1;
 let satelliteItems = [];
 let focusedSatellite = null;
 let layerSummary = "";
@@ -1463,9 +1475,21 @@ function renderPanelError(layer, message) {
 /* Cameras: the point is only where the camera stands. The OSM node carries the
    address of its picture, so it is shown here and refreshed like a stream. */
 
-function stopCameraStream() {
+function stopCameraTimer() {
   if (cameraTimer) window.clearInterval(cameraTimer);
   cameraTimer = null;
+}
+
+/* Closing the picture: the panel is the list, the viewer is the camera. */
+function stopCameraStream() {
+  stopCameraTimer();
+  cameraIndex = -1;
+  if (!els.viewer || els.viewer.hidden) return;
+  els.viewer.hidden = true;
+  els.viewerImage.removeAttribute("src");
+  els.viewerImage.hidden = false;
+  els.viewerEmpty.hidden = true;
+  els.viewerNote.textContent = "";
 }
 
 /* The camera's own address is often a site, not a picture: an <img> pointed at
@@ -1475,61 +1499,69 @@ function cameraImageUrl(address, stamp) {
   return `/api/camera?url=${encodeURIComponent(address)}&t=${stamp}`;
 }
 
+/* The cameras of the layer, in the order the list shows them: the menu walks
+   from one to the next without going back to the panel. */
+function cameraList() {
+  return (pinItems.get("cameras") || [])
+    .filter((item) => item && typeof item.stream === "string");
+}
+
+function stepCamera(step) {
+  const list = cameraList();
+  if (cameraIndex < 0 || !list.length) return;
+  const next = list[cameraIndex + step];
+  if (next) showCameraStream(next);
+}
+
+/* The picture opens in the middle of the screen, as large as the window
+   allows, with a menu of its own: a frame inside the side panel was too small
+   to see anything on an iPad. */
 function showCameraStream(camera) {
   if (!camera || typeof camera.stream !== "string") return;
   stopCameraStream();
-  openPanel(camera.title || "Telecamera", { pin: true });
-  els.panelBody.replaceChildren();
-  const back = element("button", "globe-secondary", "← Elenco");
-  back.type = "button";
-  back.addEventListener("click", () => {
-    if (lastView) renderPanel(lastView.action, lastView.data);
-  });
-  const frame = element("div", "globe-camera-frame");
-  const image = element("img", "globe-camera-image");
+  closePanel();
+  const list = cameraList();
+  cameraIndex = list.findIndex((item) => item.stream === camera.stream);
+  const image = els.viewerImage;
+  const note = els.viewerNote;
+  els.viewer.hidden = false;
+  els.viewerTitle.textContent = camera.title || "Telecamera";
+  els.viewerMeta.textContent = camera.meta || "";
+  els.viewerMeta.hidden = !camera.meta;
+  els.viewerPrev.disabled = cameraIndex <= 0;
+  els.viewerNext.disabled = cameraIndex < 0 || cameraIndex >= list.length - 1;
+  els.viewerLink.href = camera.stream;
+  els.viewerRefresh.textContent = "Aggiorna";
   image.alt = camera.title || "Telecamera";
   image.decoding = "async";
-  const note = element("p", "globe-note", "Carico la foto…");
+  image.hidden = false;
+  els.viewerEmpty.hidden = true;
+  note.textContent = "Carico la foto…";
   const refresh = () => {
     image.src = cameraImageUrl(camera.stream, Date.now());
   };
   /* A roundshot panorama can be 14 000 pixels wide and a few megabytes: asking
      for one every fifteen seconds on an iPad is wasteful, so it waits longer. */
   const schedule = (delay) => {
-    stopCameraStream();
+    stopCameraTimer();
     cameraTimer = window.setInterval(refresh, delay);
   };
-  image.addEventListener("load", () => {
+  image.onload = () => {
+    image.hidden = false;
+    els.viewerEmpty.hidden = true;
     const wide = image.naturalWidth > 4096;
     note.textContent = wide
       ? "Panorama grande: la foto si aggiorna ogni minuto."
       : "La foto si aggiorna da sola ogni 15 secondi.";
     schedule(wide ? 60000 : 15000);
-  });
-  image.addEventListener("error", () => {
-    stopCameraStream();
-    const retry = element("button", "globe-secondary", "Riprova");
-    retry.type = "button";
-    retry.addEventListener("click", () => showCameraStream(camera));
-    frame.replaceChildren(
-      element("p", "globe-empty",
-        "Questa telecamera non manda una foto adesso: aprila dal suo sito."),
-      retry,
-    );
+  };
+  image.onerror = () => {
+    stopCameraTimer();
+    image.hidden = true;
+    els.viewerEmpty.hidden = false;
     note.textContent = "";
-  });
-  frame.append(image);
-  els.panelBody.append(back, frame, note);
-  if (camera.meta) {
-    els.panelBody.append(element("p", "globe-note", camera.meta));
-  }
-  const link = document.createElement("a");
-  link.className = "globe-link";
-  link.href = camera.stream;
-  link.target = "_blank";
-  link.rel = "noreferrer noopener";
-  link.textContent = "Apri lo stream nel sito";
-  els.panelBody.append(link);
+    els.viewerRefresh.textContent = "Riprova";
+  };
   refresh();
   schedule(15000);
   setStatus(`Telecamera: ${camera.title || "senza nome"}.`);
@@ -1996,8 +2028,19 @@ els.settings.addEventListener("click", (event) => {
 });
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
-  if (!els.settings.hidden) closeSettings();
+  if (!els.viewer.hidden) stopCameraStream();
+  else if (!els.settings.hidden) closeSettings();
   else if (!els.panel.hidden) closePanel();
+});
+els.viewerClose.addEventListener("click", stopCameraStream);
+els.viewerRefresh.addEventListener("click", () => {
+  const camera = cameraList()[cameraIndex];
+  if (camera) showCameraStream(camera);
+});
+els.viewerPrev.addEventListener("click", () => stepCamera(-1));
+els.viewerNext.addEventListener("click", () => stepCamera(1));
+els.viewer.addEventListener("click", (event) => {
+  if (event.target === els.viewer) stopCameraStream();
 });
 els.godseyeSave.addEventListener("click", saveGodseyeAddress);
 els.godseyeUrl.addEventListener("keydown", (event) => {
