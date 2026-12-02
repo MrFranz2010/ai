@@ -2857,7 +2857,16 @@ a.message-attachment:hover { border-color: var(--text); }
   height: 14px;
   border-radius: 50%;
   border: 1px solid var(--border);
+  background: var(--swatch, var(--surface));
 }
+.theme-swatch-dot[data-theme-swatch="dark"] { --swatch: #191817; }
+.theme-swatch-dot[data-theme-swatch="light"] { --swatch: #f4f8fa; }
+.theme-swatch-dot[data-theme-swatch="nuclear"] { --swatch: #120f14; }
+.theme-swatch-dot[data-theme-swatch="midnight"] { --swatch: #080d1a; }
+.theme-swatch-dot[data-theme-swatch="sand"] { --swatch: #f6f0e6; }
+.theme-swatch-dot[data-theme-swatch="focus"] { --swatch: #0f1512; }
+.theme-swatch-dot[data-theme-swatch="search"] { --swatch: #eef7f6; }
+.theme-swatch-dot[data-theme-swatch="studio"] { --swatch: #0c1220; }
 
 .message.streaming .message-body { color: var(--text); }
 .message-streaming { margin: 0; white-space: pre-wrap; }

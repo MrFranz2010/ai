@@ -1743,7 +1743,7 @@ function renderThemeSwatches() {
     button.title = theme.note ? `${theme.label} · ${theme.note}` : theme.label;
     const dot = document.createElement("span");
     dot.className = "theme-swatch-dot";
-    dot.style.background = theme.color;
+    dot.dataset.themeSwatch = theme.id;
     const text = document.createElement("span");
     text.className = "theme-swatch-text";
     const name = document.createElement("strong");
