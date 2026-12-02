@@ -758,3 +758,10 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   align-items: center;
   justify-content: center;
 }
+
+/* The hint under "Livelli": small, but it says the rows are switches. */
+.globe-rail-note {
+  margin: -4px 0 8px;
+  padding: 0 2px;
+  font-size: 10.5px;
+}

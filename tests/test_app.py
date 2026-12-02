@@ -993,6 +993,33 @@ class AppRouteTests(unittest.TestCase):
         self.assertIn(".globe-measure-bar {", css)
         self.assertIn("min-height: 44px", css)
 
+    def test_several_layers_can_be_on_at_once_or_none(self):
+        script = (app.APP_DIR / "web" / "globe.js").read_text(encoding="utf-8")
+        # The rows of the rail are switches over a list, not a single choice.
+        self.assertIn("let enabledActions = [", script)
+        self.assertIn("enabledActions.includes(button.dataset.action)", script)
+        self.assertIn("enabledActions = [...enabledActions, action]", script)
+        self.assertIn("enabledActions = enabledActions.filter((entry) => entry !== action)", script)
+        # Each layer keeps its own request token and its own refresh timer, or
+        # the second answer would look stale and be thrown away.
+        self.assertIn("const loadTokens = new Map()", script)
+        self.assertIn("const refreshTimers = new Map()", script)
+        # The panel lists every layer that is on, and says when none is.
+        self.assertIn("function renderLayersPanel", script)
+        self.assertIn("Nessun livello acceso", script)
+        self.assertIn("actions: enabledActions", script)
+        page = (app.APP_DIR / "web" / "globe.html").read_text(encoding="utf-8")
+        self.assertIn("Un tocco accende o spegne un livello", page)
+
+    def test_city_names_win_over_region_names(self):
+        script = (app.APP_DIR / "web" / "globe.js").read_text(encoding="utf-8")
+        # Cities are drawn at every zoom; regions and towns only once the map is
+        # close enough to have room, otherwise they crowded the cities out.
+        self.assertIn('[\"==\", [\"get\", \"class\"], \"city\"],', script)
+        self.assertIn('\"state\"], [\">=\", [\"zoom\"], 4.5]', script)
+        self.assertIn('\"town\"], [\">=\", [\"zoom\"], 6]', script)
+        self.assertIn('[\"==\", [\"get\", \"capital\"], 2], 0', script)
+
     def test_the_inspected_point_is_ringed_and_your_position_is_marked(self):
         page = (app.APP_DIR / "web" / "globe.html").read_text(encoding="utf-8")
         self.assertIn('id="globe-locate"', page)
