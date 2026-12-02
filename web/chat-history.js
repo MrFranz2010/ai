@@ -1,5 +1,4 @@
 (() => {
-  const sidebar = document.querySelector(".sidebar");
   const newChatButton = document.querySelector("#new-chat");
   const historyPanel = document.createElement("section");
   historyPanel.className = "chat-history-panel";
@@ -20,35 +19,36 @@
   historySearch.setAttribute("aria-label", "Cerca nelle conversazioni");
   const historyList = document.createElement("div");
   historyList.className = "chat-history-list";
-  historyPanel.append(historyHeading, historySearch, historyList);
+  const saveStatus = document.createElement("div");
+  saveStatus.className = "chat-save-status";
+  saveStatus.setAttribute("role", "status");
+  const saveRetry = document.createElement("button");
+  saveRetry.type = "button";
+  saveRetry.className = "chat-save-retry";
+  saveRetry.textContent = "Riprova";
+  saveRetry.hidden = true;
+  historyPanel.append(historyHeading, historySearch, historyList, saveStatus);
   newChatButton.after(historyPanel);
-
-  const styles = document.createElement("style");
-  styles.textContent = `
-    .chat-history-panel { min-height: 0; max-height: 35vh; margin: 15px 0 8px; overflow-y: auto; }
-    .chat-history-heading { padding: 0 8px 7px; color: var(--muted); font-size: 9px; letter-spacing: 1.5px; }
-    .chat-history-list { display: grid; gap: 3px; }
-    .chat-history-row { display: flex; align-items: center; gap: 3px; min-width: 0; }
-    .chat-history-open { flex: 1; min-width: 0; overflow: hidden; padding: 8px; color: var(--text); background: transparent; border: 1px solid transparent; border-radius: 5px; text-align: left; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; cursor: pointer; }
-    .chat-history-open:hover, .chat-history-open.active { background: var(--panel-hover); border-color: var(--border); }
-    .chat-history-delete { flex: 0 0 27px; width: 27px; height: 27px; color: var(--muted); background: transparent; border: 0; border-radius: 5px; cursor: pointer; }
-    .chat-history-delete:hover { color: var(--text); background: var(--panel-hover); }
-    .chat-history-empty { margin: 5px 8px; color: var(--muted); font-size: 10px; }
-    .chat-history-heading { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-    .chat-history-export { padding: 2px 6px; color: var(--muted); background: transparent; border: 1px solid var(--border); border-radius: 4px; font-size: 9px; cursor: pointer; }
-    .chat-history-search { width: 100%; min-height: 30px; margin: 0 0 7px; padding: 0 8px; color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: 5px; font-size: 10px; }
-    .chat-history-snippet { margin: -1px 8px 5px; color: var(--muted); font-size: 9px; line-height: 1.4; }
-    @media (max-width: 820px) {
-      .chat-history-panel { width: 100%; max-height: 30vh; }
-    }
-  `;
-  document.head.append(styles);
 
   let chats = [];
   let activeChatId = null;
-  let saveTimer = null;
   let isLoadingChat = false;
+  let saveTimer = null;
+  let saveFailure = false;
   let chatQuery = "";
+
+  function setSaveState(kind) {
+    saveFailure = kind === "error";
+    saveStatus.textContent = kind === "saving"
+      ? "Salvataggio…"
+      : kind === "error"
+        ? "Non salvata su disco"
+        : kind === "saved"
+          ? "Salvata"
+          : "";
+    saveStatus.dataset.state = kind;
+    saveRetry.hidden = kind !== "error";
+  }
 
   function chatMeta() {
     try { return JSON.parse(window.localStorage.getItem("nokk-chat-meta") || "{}"); }
@@ -64,8 +64,15 @@
   }
 
   function togglePin(id) {
-    setChatMeta(id, { pinned: !chatMetaFor(id).pinned });
+    const chat = chats.find((item) => item.id === id);
+    if (!chat) return;
+    chat.pinned = !chat.pinned;
+    setChatMeta(id, { pinned: chat.pinned });
     renderChats();
+    saveChat(chat).catch((error) => {
+      setSaveState("error");
+      console.error("Impossibile fissare la chat:", error);
+    });
   }
 
   async function renameChat(chat) {
@@ -78,24 +85,16 @@
     chat.title = clean;
     if (chat.id === activeChatId) state().pageTitle.textContent = clean;
     renderChats();
-    try { await persistChat(chat); }
+    try { await saveChat(chat); }
     catch (error) { window.alert(error.message); }
   }
 
   function state() {
-    return {
-      conversation, welcome, input, pageTitle,
-      messages, sending, configured, addMessage, resizeComposer,
-    };
+    return { conversation, welcome, input, pageTitle, messages, sending, addMessage, resizeComposer };
   }
 
-  function makeChat() {
-    return {
-      id: crypto.randomUUID().replaceAll("-", ""),
-      title: "Nuova chat",
-      updated_at: Date.now(),
-      messages: [],
-    };
+  function newChatRecord() {
+    return { id: crypto.randomUUID().replaceAll("-", ""), title: "Nuova chat", updated_at: Date.now(), messages: [] };
   }
 
   function renderChats() {
@@ -104,7 +103,8 @@
     const query = chatQuery.trim().toLocaleLowerCase("it");
     const pinned = chatMeta();
     const ordered = [...chats].sort((left, right) => (
-      Number(Boolean(pinned[right.id]?.pinned)) - Number(Boolean(pinned[left.id]?.pinned))
+      Number(Boolean(right.pinned ?? pinned[right.id]?.pinned))
+      - Number(Boolean(left.pinned ?? pinned[left.id]?.pinned))
       || right.updated_at - left.updated_at
     ));
     const visible = query
@@ -141,7 +141,7 @@
       rename.setAttribute("aria-label", rename.title);
       rename.disabled = state().sending;
       rename.addEventListener("click", () => { void renameChat(chat); });
-      const pinnedChat = Boolean(chatMetaFor(chat.id).pinned);
+      const pinnedChat = Boolean(chat.pinned ?? chatMetaFor(chat.id).pinned);
       const pin = document.createElement("button");
       pin.type = "button";
       pin.className = "chat-history-delete chat-history-pin";
@@ -204,144 +204,166 @@
   });
   historyExport.addEventListener("click", exportChats);
 
-  function syncActiveMessages() {
-    const current = chats.find((chat) => chat.id === activeChatId);
-    if (!current) return;
-    current.messages = state().messages
+  function syncActive(touch = true) {
+    const chat = chats.find((item) => item.id === activeChatId);
+    if (!chat) return;
+    chat.messages = state().messages
       .filter((message) => ["user", "assistant"].includes(message.role))
       .map((message) => ({
         role: message.role,
         content: message.content,
         ...(message.artifacts?.length ? { artifacts: message.artifacts } : {}),
+        ...(message.attachments?.length ? {
+          attachments: message.attachments.map((attachment) => ({
+            name: attachment.name,
+            kind: attachment.kind,
+            ...(attachment.mime_type || attachment.type
+              ? { mime_type: attachment.mime_type || attachment.type }
+              : {}),
+          })),
+        } : {}),
       }));
-    current.updated_at = Date.now();
-    const firstUserMessage = current.messages.find((message) => message.role === "user");
-    const firstReply = current.messages.find((message) => message.role === "assistant");
+    if (touch) chat.updated_at = Date.now();
+    const firstUser = chat.messages.find((message) => message.role === "user");
+    const firstReply = chat.messages.find((message) => message.role === "assistant");
     if (
-      firstUserMessage
-      && (!current.title || current.title === "Nuova chat" || isGenericChatTitle(current.title))
+      firstUser
+      && (!chat.title || chat.title === "Nuova chat" || isGenericChatTitle(chat.title))
     ) {
-      current.title = summarizeChatTitle(
-        firstUserMessage.content,
+      chat.title = summarizeChatTitle(
+        firstUser.content,
         firstReply ? firstReply.content : "",
       );
     }
     renderChats();
   }
 
-  async function persistChat(chat = chats.find((item) => item.id === activeChatId)) {
+  async function saveChat(chat = chats.find((item) => item.id === activeChatId)) {
     if (!chat) return;
-    const response = await fetch("/api/chats", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "save", chat }),
-    });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error || "Salvataggio chat non riuscito.");
-    chats = result.chats || chats;
-    renderChats();
+    setSaveState("saving");
+    try {
+      const response = await fetch("/api/chats", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "save", chat }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Salvataggio chat non riuscito.");
+      chats = result.chats || chats;
+      setSaveState("saved");
+      renderChats();
+    } catch (error) {
+      setSaveState("error");
+      throw error;
+    }
   }
 
-  function scheduleSave() {
-    window.clearTimeout(saveTimer);
-    saveTimer = window.setTimeout(async () => {
+  saveRetry.addEventListener("click", () => {
+    setSaveState("saving");
+    saveChat().catch((error) => console.error("Nuovo tentativo non riuscito:", error));
+  });
+
+  function saveSoon() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(async () => {
       if (isLoadingChat) return;
-      syncActiveMessages();
-      try { await persistChat(); }
+      syncActive();
+      try { await saveChat(); }
       catch (error) { console.error("Impossibile salvare la conversazione:", error); }
     }, 350);
   }
 
-  function renderActiveChat(chat) {
+  function showChat(chat) {
     isLoadingChat = true;
     const current = state();
-    current.messages.splice(0, current.messages.length, ...chat.messages.map((item) => ({
-      role: item.role, content: item.content, artifacts: item.artifacts || [],
-    })));
-    current.conversation.replaceChildren(current.welcome);
-    for (const message of current.messages) {
-      current.addMessage(message.role, message.content, "", message.artifacts || []);
+    if (window.nokkConversation) {
+      window.nokkConversation.load(chat.messages || []);
+    } else {
+      current.messages.splice(0, current.messages.length);
+      current.conversation.replaceChildren(current.welcome);
     }
-    current.welcome.hidden = current.messages.length > 0;
-    current.input.value = "";
-    current.resizeComposer();
-    current.pageTitle.textContent = chat.messages.length
-      ? (chat.title || "Conversazione")
-      : "Una nuova conversazione";
+    current.pageTitle.textContent = chat.messages.length ? (chat.title || "Conversazione") : "Una nuova conversazione";
     activeChatId = chat.id;
     isLoadingChat = false;
     renderChats();
   }
 
-  function openChat(chatId) {
-    if (state().sending || chatId === activeChatId) return;
-    syncActiveMessages();
-    const chat = chats.find((item) => item.id === chatId);
-    if (chat) renderActiveChat(chat);
+  function openChat(id) {
+    if (state().sending || id === activeChatId) return;
+    syncActive(false);
+    const chat = chats.find((item) => item.id === id);
+    if (chat) showChat(chat);
   }
 
   async function createChat() {
     if (state().sending) return;
-    syncActiveMessages();
-    const chat = makeChat();
+    syncActive(false);
+    const active = chats.find((chat) => chat.id === activeChatId);
+    if (active && !active.messages.length) {
+      showChat(active);
+      return;
+    }
+    const chat = newChatRecord();
     chats.unshift(chat);
-    renderActiveChat(chat);
-    try { await persistChat(chat); }
-    catch (error) { console.error("Impossibile creare la conversazione:", error); }
+    showChat(chat);
   }
 
-  async function deleteChat(chatId) {
+  async function deleteChat(id) {
     if (state().sending) return;
-    const chat = chats.find((item) => item.id === chatId);
-    if (!chat || !window.confirm(`Eliminare la chat “${chat.title || "Nuova chat"}”?`)) return;
+    const chat = chats.find((item) => item.id === id);
+    if (!chat || !confirm(`Eliminare la chat “${chat.title || "Nuova chat"}”?`)) return;
     try {
       const response = await fetch("/api/chats", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "delete", id: chatId }),
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "delete", id }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Eliminazione chat non riuscita.");
       chats = result.chats || [];
-      if (activeChatId === chatId) {
-        if (!chats.length) chats.push(makeChat());
-        renderActiveChat(chats[0]);
-        await persistChat(chats[0]);
+      if (activeChatId === id) {
+        if (!chats.length) chats.push(newChatRecord());
+        showChat(chats[0]);
       } else renderChats();
-    } catch (error) { window.alert(error.message); }
+    } catch (error) { alert(error.message); }
   }
 
-  async function initializeChats() {
+  async function initialize() {
     try {
       const response = await fetch("/api/chats");
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Cronologia chat non disponibile.");
-      chats = result.chats || [];
-      if (!chats.length) chats = [makeChat()];
-      chats.sort((left, right) => right.updated_at - left.updated_at);
-      renderActiveChat(chats[0]);
-      if (!result.chats?.length) await persistChat(chats[0]);
+      const saved = Array.isArray(result.chats) ? result.chats : [];
+      // Le vecchie chat vuote non servono e affollavano solo la cronologia.
+      const empty = saved.filter((chat) => !(chat.messages || []).length);
+      chats = saved.filter((chat) => (chat.messages || []).length);
+      for (const chat of empty) {
+        await fetch("/api/chats", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "delete", id: chat.id }),
+        }).catch(() => {});
+      }
+      if (!chats.length) chats = [newChatRecord()];
+      chats.sort((a, b) => b.updated_at - a.updated_at);
+      showChat(chats[0]);
     } catch (error) {
-      const empty = document.createElement("p");
-      empty.className = "chat-history-empty";
-      empty.textContent = "Cronologia non disponibile";
-      historyList.replaceChildren(empty);
+      historyList.textContent = "Cronologia chat non disponibile";
       console.error("Impossibile caricare le conversazioni:", error);
     }
   }
 
-  newChatButton.addEventListener("click", () => {
-    window.setTimeout(() => { void createChat(); }, 0);
-  });
+  // Capture before the default new-chat handler clears the current messages.
+  newChatButton.addEventListener("click", (event) => {
+    event.stopImmediatePropagation();
+    void createChat();
+  }, true);
   document.querySelector("#chat-form").addEventListener("submit", () => {
     if (isLoadingChat) return;
-    window.setTimeout(() => {
-      syncActiveMessages();
-      scheduleSave();
+    setTimeout(() => {
+      syncActive();
+      saveSoon();
       const waitForReply = async () => {
         while (state().sending) await new Promise((resolve) => setTimeout(resolve, 200));
-        syncActiveMessages();
-        try { await persistChat(); }
+        syncActive();
+        try { await saveChat(); }
         catch (error) { console.error("Impossibile salvare la risposta:", error); }
       };
       void waitForReply();
@@ -353,16 +375,14 @@
     if (String(resource).split("?")[0] === "/api/chat" && options.body) {
       try {
         const body = JSON.parse(options.body);
-        if (Array.isArray(body.messages) && body.messages.length > 40) {
-          body.messages = body.messages.slice(-40);
+        if (Array.isArray(body.messages) && body.messages.length > 200) {
+          body.messages = body.messages.slice(-200);
           options = { ...options, body: JSON.stringify(body) };
         }
-      } catch (error) {
-        console.warn("Non è stato possibile limitare il contesto chat:", error);
-      }
+      } catch (error) { console.warn("Contesto chat non limitato:", error); }
     }
     return originalFetch(resource, options);
   };
 
-  void initializeChats();
+  void initialize();
 })();

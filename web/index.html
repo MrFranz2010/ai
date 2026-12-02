@@ -62,7 +62,7 @@
         aria-orientation="vertical" aria-label="Ridimensiona il menu"
         aria-valuemin="220" aria-valuemax="460" aria-valuenow="252" tabindex="0"></div>
       <button class="sidebar-close" id="sidebar-close" type="button" aria-label="Chiudi il menu"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button>
-      <a class="brand" href="/" aria-label="NOKK, home">
+              <a class="brand" href="/" aria-label="NOKK">
         <span class="brand-icon">N</span>
         <span class="brand-copy"><strong>NOKK</strong><small>AI</small></span>
       </a>
@@ -290,6 +290,9 @@
                 <button class="settings-tab" id="settings-tab-updates" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-updates" data-settings-tab="updates" tabindex="-1">
                   <span class="section-index">11</span><span>Aggiornamenti<small>Riavvia e aggiorna NOKK</small></span>
                 </button>
+                <button class="settings-tab" id="settings-tab-activity" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-activity" data-settings-tab="activity" tabindex="-1">
+                  <span class="section-index">12</span><span>Attività<small>Job e procedure in background</small></span>
+                </button>
               </div>
               <div class="settings-panels">
                 <section class="settings-panel" id="settings-panel-connection" role="tabpanel" aria-labelledby="settings-tab-connection" data-settings-panel="connection">
@@ -334,6 +337,27 @@
                   <input id="api-key" name="api_key" type="password" autocomplete="off"
                     placeholder="Incolla la chiave API">
                   <p class="field-help" id="api-key-help">Non inserire la chiave in una chat. Le chiamate al provider partono dal backend. La chiave resta salvata per ogni provider.</p>
+                  <div class="telegram-actions">
+                    <button class="telegram-action" id="provider-test" type="button">Prova connessione</button>
+                  </div>
+                  <p class="field-help" id="provider-test-status" role="status"></p>
+                  <label for="fallback-provider">Provider di riserva</label>
+                  <select id="fallback-provider" name="fallback_provider">
+                    <option value="">Nessuno</option>
+                    <option value="openai">OpenAI</option>
+                    <option value="anthropic">Anthropic</option>
+                    <option value="google">Google Gemini</option>
+                    <option value="mistral">Mistral AI</option>
+                    <option value="groq">Groq</option>
+                    <option value="deepseek">DeepSeek</option>
+                    <option value="xai">xAI (Grok)</option>
+                    <option value="openrouter">OpenRouter</option>
+                    <option value="ollama">Ollama</option>
+                    <option value="custom">API compatibile OpenAI</option>
+                  </select>
+                  <label for="fallback-model">Modello di riserva</label>
+                  <input id="fallback-model" name="fallback_model" maxlength="120" placeholder="Usato se il provider principale non risponde">
+                  <p class="field-help">Il fallback usa la chiave già salvata per quel provider. Lascia vuoto per disattivarlo.</p>
                 </section>
                 <section class="settings-panel" id="settings-panel-personality" role="tabpanel" aria-labelledby="settings-tab-personality" data-settings-panel="personality" hidden>
                   <label for="system-prompt">Istruzioni per NOKK</label>
@@ -450,7 +474,7 @@
                       <input id="api-enabled" type="checkbox">
                       <span>Abilita l’API HTTP e i webhook</span>
                     </label>
-                    <p class="field-help">Con l’API attiva, script e estensione del browser possono scrivere a NOKK usando una chiave. Le richieste esterne usano solo la chiave, non la password della pagina, e ogni chiave vale al massimo 60 richieste al minuto.</p>
+                    <p class="field-help">Con l’API attiva, script e estensione del browser possono scrivere a NOKK usando una chiave. Ogni chiave vale al massimo 60 richieste al minuto.</p>
                     <label for="api-key-name">Nome della nuova chiave</label>
                     <input id="api-key-name" type="text" maxlength="40" autocomplete="off" placeholder="Es. Estensione browser">
                     <div class="telegram-actions">
@@ -475,6 +499,12 @@
                       </table>
                     </div>
                     <p class="field-help">Stima locale: circa 4 caratteri per token e prezzi indicativi per milione di token. Non sostituisce la fattura del provider. I dati restano in questo browser.</p>
+                    <label for="daily-token-budget">Limite token al giorno (0 = nessun limite)</label>
+                    <input id="daily-token-budget" name="daily_token_budget" type="number" min="0" step="1000" value="0">
+                    <p class="field-help">Quando la stima dei token di oggi supera il limite, NOKK chiede conferma prima di inviare.</p>
+                    <label for="context-token-budget">Contesto massimo per risposta (token)</label>
+                    <input id="context-token-budget" name="context_token_budget" type="number" min="2000" max="200000" step="1000" value="16000">
+                    <p class="field-help">NOKK conserva la prima richiesta e i messaggi più recenti entro questo budget, invece di tagliare a un numero fisso di messaggi.</p>
                     <div class="telegram-actions">
                       <button class="telegram-action" id="usage-reset" type="button">Azzera i consumi</button>
                     </div>
@@ -494,15 +524,41 @@
                       <span class="update-badge" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-sparkle"></use></svg></span>
                       <div>
                         <p class="update-title">Versione installata</p>
-                        <p class="update-status" id="update-status" role="status">Controlla lo stato o riavvia NOKK senza usare il terminale.</p>
+                        <p class="update-status" id="update-status" role="status">Controlla lo stato o aggiorna NOKK senza usare il terminale.</p>
                       </div>
                     </div>
                     <div class="update-actions">
                       <button class="telegram-action" id="update-check" type="button">Controlla</button>
-                      <button class="save-button update-primary" id="update-apply" type="button">Riavvia servizio</button>
+                      <button class="save-button update-primary" id="update-apply" type="button">Aggiorna e riavvia</button>
                       <button class="telegram-action" id="update-restart" type="button">Solo riavvio</button>
+                      <button class="telegram-action" id="update-rollback" type="button">Ripristina versione precedente</button>
                     </div>
-                    <p class="field-help">Nell'hosting il nuovo codice arriva con il deploy automatico del repository: qui puoi riavviare il servizio senza usare il terminale.</p>
+                    <p class="field-help">L'aggiornamento usa Git in fast-forward e non tocca le modifiche locali. Dopo il riavvio la pagina si ricarica da sola: attendi qualche secondo.</p>
+                    <p class="field-help">Health check: <a href="/api/health" target="_blank" rel="noopener">/api/health</a>. Se la nuova versione non parte, “Ripristina versione precedente” torna all'ultimo commit applicato.</p>
+                    <details class="update-changelog" id="update-changelog" open>
+                      <summary>Novità di questa versione</summary>
+                      <ul>
+                        <li><strong>Sicurezza</strong> — di default NOKK ascolta solo su 127.0.0.1; per esporlo in LAN serve NOKK_PASSWORD.</li>
+                        <li><strong>Salvataggio chat</strong> — stato visibile, nuovo tentativo e copia di sicurezza chats.json.bak.</li>
+                        <li><strong>Contesto</strong> — budget in token al posto del taglio a 40 messaggi, con la prima richiesta sempre conservata.</li>
+                        <li><strong>Cronologia</strong> — allegati e chat fissate restano nel record salvato e seguono il dispositivo.</li>
+                        <li><strong>Streaming</strong> — risposte progressive native anche per Gemini e Anthropic.</li>
+                        <li><strong>Consumi</strong> — limite token giornaliero con conferma prima dell'invio.</li>
+                        <li><strong>Provider</strong> — prova connessione, modelli Ollama rilevati e provider di riserva.</li>
+                        <li><strong>Ricerca globale</strong> — Ctrl+K cerca chat, procedure, attività e memorie.</li>
+                        <li><strong>Attività di sfondo</strong> — pannello con job recenti, stato ed errori.</li>
+                        <li><strong>Aggiornamenti</strong> — ripristino della versione precedente e health check.</li>
+                      </ul>
+                    </details>
+                  </div>
+                </section>
+                <section class="settings-panel" id="settings-panel-activity" role="tabpanel" aria-labelledby="settings-tab-activity" data-settings-panel="activity" hidden>
+                  <div class="activity-settings">
+                    <p class="telegram-status" id="activity-summary" role="status">Nessuna attività recente.</p>
+                    <div class="telegram-actions">
+                      <button class="telegram-action" id="activity-refresh" type="button">Aggiorna elenco</button>
+                    </div>
+                    <ul class="activity-list" id="activity-list"></ul>
                   </div>
                 </section>
                 <section class="settings-panel" id="settings-panel-google-calendar" role="tabpanel" aria-labelledby="settings-tab-google-calendar" data-settings-panel="google-calendar" hidden>

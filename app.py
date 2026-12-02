@@ -88,6 +88,10 @@ from telegram_text import (
 
 
 HOST = "127.0.0.1"
+CONTEXT_BUDGET_DEFAULT = 16000
+CONTEXT_BUDGET_MIN = 2000
+CONTEXT_BUDGET_MAX = 200000
+DAILY_TOKEN_BUDGET_MAX = 50_000_000
 PORT = int(os.environ.get("PORT", "8000"))
 MAX_BODY_SIZE = 56 * 1024 * 1024
 MAX_UPLOAD_SIZE = 4 * 1024 * 1024
@@ -2056,6 +2060,39 @@ def custom_chat_endpoint(base_url):
     return f"{base}/chat/completions"
 
 
+def trim_chat_context(messages, budget_tokens=CONTEXT_BUDGET_DEFAULT):
+    """Keep the first request and the most recent messages within a token budget."""
+    if not isinstance(messages, list) or not messages:
+        return []
+    try:
+        budget = int(budget_tokens)
+    except (TypeError, ValueError):
+        budget = CONTEXT_BUDGET_DEFAULT
+    budget = max(CONTEXT_BUDGET_MIN, min(budget, CONTEXT_BUDGET_MAX))
+
+    def cost(message):
+        content = message.get("content")
+        return max(1, len(content or "") // 4) + 8
+
+    first_user = next(
+        (message for message in messages if message.get("role") == "user"), None
+    )
+    selected = []
+    used = cost(first_user) if first_user else 0
+    for message in reversed(messages):
+        if message is first_user:
+            continue
+        price = cost(message)
+        if selected and used + price > budget:
+            break
+        selected.append(message)
+        used += price
+    selected.reverse()
+    if first_user is not None and first_user not in selected:
+        selected.insert(0, first_user)
+    return selected
+
+
 def validate_config(
     provider,
     model,
@@ -2078,6 +2115,10 @@ def validate_config(
     alerts_disk_percent=ALERT_DISK_PERCENT_DEFAULT,
     alerts_memory_percent=ALERT_MEMORY_PERCENT_DEFAULT,
     mcp_servers=None,
+    context_token_budget=CONTEXT_BUDGET_DEFAULT,
+    daily_token_budget=0,
+    fallback_provider="",
+    fallback_model="",
 ):
     if not isinstance(provider, str) or provider not in PROVIDERS:
         raise ValueError("Provider non supportato nel file di configurazione.")
@@ -2169,6 +2210,38 @@ def validate_config(
                 f"{ALERT_PERCENT_MIN} e {ALERT_PERCENT_MAX}."
             )
     saved_mcp_servers = normalize_mcp_servers(mcp_servers)
+    if (
+        not isinstance(context_token_budget, int)
+        or isinstance(context_token_budget, bool)
+        or not CONTEXT_BUDGET_MIN <= context_token_budget <= CONTEXT_BUDGET_MAX
+    ):
+        raise ValueError(
+            "Il budget di contesto deve stare tra "
+            f"{CONTEXT_BUDGET_MIN} e {CONTEXT_BUDGET_MAX} token."
+        )
+    if (
+        not isinstance(daily_token_budget, int)
+        or isinstance(daily_token_budget, bool)
+        or not 0 <= daily_token_budget <= DAILY_TOKEN_BUDGET_MAX
+    ):
+        raise ValueError("Il limite token giornaliero non è valido.")
+    fallback_provider = (fallback_provider or "").strip()
+    fallback_model = (fallback_model or "").strip()
+    if bool(fallback_provider) != bool(fallback_model):
+        raise ValueError(
+            "Per il fallback indica sia il provider sia il modello, oppure lascia vuoto."
+        )
+    if fallback_provider:
+        if fallback_provider not in PROVIDERS:
+            raise ValueError("Provider di fallback non supportato.")
+        if not MODEL_PATTERN.fullmatch(fallback_model):
+            raise ValueError("Nome modello di fallback non valido.")
+        if fallback_provider == "openrouter" and fallback_model != OPENROUTER_FREE_MODEL:
+            raise ValueError("Il fallback OpenRouter deve usare openrouter/free.")
+        if not saved_keys.get(fallback_provider) and fallback_provider not in API_KEY_OPTIONAL_PROVIDERS:
+            raise ValueError(
+                "Salva prima la chiave API del provider di fallback."
+            )
     workspace_path = Path(workspace).expanduser()
     if not workspace_path.is_absolute() or not workspace_path.is_dir():
         raise ValueError("La cartella di lavoro deve esistere ed essere assoluta.")
@@ -2194,6 +2267,10 @@ def validate_config(
         "alerts_disk_percent": alerts_disk_percent,
         "alerts_memory_percent": alerts_memory_percent,
         "mcp_servers": saved_mcp_servers,
+        "context_token_budget": context_token_budget,
+        "daily_token_budget": daily_token_budget,
+        "fallback_provider": fallback_provider,
+        "fallback_model": fallback_model,
     }
 
 
@@ -2220,6 +2297,10 @@ def default_config():
         "alerts_disk_percent": ALERT_DISK_PERCENT_DEFAULT,
         "alerts_memory_percent": ALERT_MEMORY_PERCENT_DEFAULT,
         "mcp_servers": [],
+        "context_token_budget": CONTEXT_BUDGET_DEFAULT,
+        "daily_token_budget": 0,
+        "fallback_provider": "",
+        "fallback_model": "",
     }
 
 
@@ -2264,6 +2345,12 @@ def load_config_file():
                 "alerts_memory_percent", ALERT_MEMORY_PERCENT_DEFAULT
             ),
             mcp_servers=saved.get("mcp_servers", []),
+            context_token_budget=saved.get(
+                "context_token_budget", CONTEXT_BUDGET_DEFAULT
+            ),
+            daily_token_budget=saved.get("daily_token_budget", 0),
+            fallback_provider=saved.get("fallback_provider", ""),
+            fallback_model=saved.get("fallback_model", ""),
         )
     except ValueError as error:
         raise RuntimeError(f"File di configurazione non valido: {error}") from error
@@ -3599,6 +3686,8 @@ def build_provider_request(
             "max_tokens": 2048,
             "messages": tool_messages,
         }
+        if stream:
+            payload["stream"] = True
         if system:
             payload["system"] = system
         if tool_definitions:
@@ -3608,9 +3697,10 @@ def build_provider_request(
                 "input_schema": tool["parameters"],
             } for tool in tool_definitions]
     elif provider == "google":
+        action = "streamGenerateContent?alt=sse" if stream else "generateContent"
         url = (
             "https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{quote(model, safe='')}:generateContent"
+            f"{quote(model, safe='')}:{action}"
         )
         headers["x-goog-api-key"] = api_key
         payload = {"contents": tool_messages}
@@ -3724,6 +3814,145 @@ def _provider_error_message(payload):
     return str(message)
 
 
+def _parse_google_stream(response, job_id):
+    content_parts = []
+    calls = []
+    json_lines = []
+    json_mode = None
+    for raw_line in response:
+        if _job_cancelled(job_id):
+            return None
+        line = raw_line.decode("utf-8", errors="replace") if isinstance(raw_line, bytes) else str(raw_line)
+        line = line.strip()
+        if json_mode is None:
+            if not line:
+                continue
+            json_mode = line.startswith("{")
+        if json_mode:
+            json_lines.append(line)
+            continue
+        if not line.startswith("data:"):
+            continue
+        data = line[5:].strip()
+        if not data or data == "[DONE]":
+            continue
+        try:
+            event = json.loads(data)
+        except json.JSONDecodeError:
+            continue
+        error = _provider_error_message(event)
+        if error:
+            raise ValueError(error)
+        for candidate in event.get("candidates") or []:
+            for part in (candidate.get("content") or {}).get("parts") or []:
+                text = part.get("text")
+                if isinstance(text, str) and text:
+                    content_parts.append(text)
+                    _set_job_partial(job_id, "".join(content_parts))
+                call = part.get("functionCall")
+                if isinstance(call, dict) and call.get("name"):
+                    calls.append({
+                        "id": uuid.uuid4().hex,
+                        "name": call["name"],
+                        "arguments": call.get("args") or {},
+                    })
+    if json_mode:
+        try:
+            payload = json.loads("\n".join(json_lines))
+        except json.JSONDecodeError:
+            raise ValueError("Risposta del provider non valida.") from None
+        return parse_tool_response("google", payload)
+    assistant = {"role": "assistant", "content": "".join(content_parts)}
+    if calls:
+        assistant["tool_calls"] = [{
+            "id": call["id"],
+            "type": "function",
+            "function": {
+                "name": call["name"],
+                "arguments": json.dumps(call["arguments"]),
+            },
+        } for call in calls]
+    return assistant, calls
+
+
+def _parse_anthropic_stream(response, job_id):
+    content_parts = []
+    blocks = {}
+    json_lines = []
+    json_mode = None
+    for raw_line in response:
+        if _job_cancelled(job_id):
+            return None
+        line = raw_line.decode("utf-8", errors="replace") if isinstance(raw_line, bytes) else str(raw_line)
+        line = line.strip()
+        if json_mode is None:
+            if not line:
+                continue
+            json_mode = line.startswith("{")
+        if json_mode:
+            json_lines.append(line)
+            continue
+        if not line.startswith("data:"):
+            continue
+        data = line[5:].strip()
+        if not data or data == "[DONE]":
+            continue
+        try:
+            event = json.loads(data)
+        except json.JSONDecodeError:
+            continue
+        error = _provider_error_message(event)
+        if error:
+            raise ValueError(error)
+        kind = event.get("type")
+        index = event.get("index", 0)
+        if kind == "content_block_start":
+            block = event.get("content_block") or {}
+            if block.get("type") == "tool_use":
+                blocks[index] = {
+                    "id": block.get("id") or uuid.uuid4().hex,
+                    "name": block.get("name") or "",
+                    "json": "",
+                }
+        elif kind == "content_block_delta":
+            delta = event.get("delta") or {}
+            if delta.get("type") == "text_delta" and delta.get("text"):
+                content_parts.append(str(delta["text"]))
+                _set_job_partial(job_id, "".join(content_parts))
+            elif delta.get("type") == "input_json_delta":
+                entry = blocks.setdefault(
+                    index, {"id": uuid.uuid4().hex, "name": "", "json": ""}
+                )
+                entry["json"] += str(delta.get("partial_json") or "")
+    if json_mode:
+        try:
+            payload = json.loads("\n".join(json_lines))
+        except json.JSONDecodeError:
+            raise ValueError("Risposta del provider non valida.") from None
+        return parse_tool_response("anthropic", payload)
+    calls = []
+    for index in sorted(blocks):
+        entry = blocks[index]
+        if not entry["name"]:
+            continue
+        try:
+            arguments = json.loads(entry["json"] or "{}")
+        except json.JSONDecodeError:
+            raise ValueError("Argomenti dello strumento non validi.") from None
+        calls.append({"id": entry["id"], "name": entry["name"], "arguments": arguments})
+    assistant = {"role": "assistant", "content": "".join(content_parts)}
+    if calls:
+        assistant["tool_calls"] = [{
+            "id": call["id"],
+            "type": "function",
+            "function": {
+                "name": call["name"],
+                "arguments": json.dumps(call["arguments"]),
+            },
+        } for call in calls]
+    return assistant, calls
+
+
 def parse_stream_response(provider, response, job_id):
     """Read an OpenAI-compatible SSE stream and expose partial text.
 
@@ -3734,6 +3963,10 @@ def parse_stream_response(provider, response, job_id):
     Returns the same ``(assistant_message, tool_calls)`` pair as
     ``parse_tool_response``, or ``None`` when the job was cancelled.
     """
+    if provider == "google":
+        return _parse_google_stream(response, job_id)
+    if provider == "anthropic":
+        return _parse_anthropic_stream(response, job_id)
     if provider not in OPENAI_COMPATIBLE_PROVIDERS:
         raise ValueError("Streaming non supportato per questo provider.")
     if _job_cancelled(job_id):
@@ -4628,6 +4861,27 @@ def run_chat_job(job_id, messages, active_config, mode=None):
             system_prompt, build_current_datetime_context(), self_awareness,
         ) if part
     )
+    fallback_used = False
+
+    def switch_to_fallback():
+        nonlocal fallback_used
+        provider = active_config.get("fallback_provider")
+        model = active_config.get("fallback_model")
+        if fallback_used or not provider or not model or provider == "custom":
+            return False
+        keys = active_config.get("api_keys") or {}
+        key = keys.get(provider) or (active_config.get("api_key") if provider == active_config["provider"] else "")
+        if not key and provider not in API_KEY_OPTIONAL_PROVIDERS:
+            return False
+        active_config.update({
+            "provider": provider,
+            "model": model,
+            "api_key": key,
+            "base_url": "",
+        })
+        fallback_used = True
+        return True
+
     try:
         round_index = 0
         merge_system_prompt = False
@@ -4681,6 +4935,12 @@ def run_chat_job(job_id, messages, active_config, mode=None):
                     # instructions are then folded into the first user turn.
                     error.close()
                     merge_system_prompt = True
+                    continue
+                if (
+                    error.code in {401, 403, 404, 408, 409, 429}
+                    or error.code >= 500
+                ) and switch_to_fallback():
+                    error.close()
                     continue
                 raise _replayed_http_error(error, body)
             if not tool_calls:
@@ -8465,6 +8725,98 @@ def restart_nokk(delay=0.8):
     threading.Thread(target=_restart, daemon=True).start()
 
 
+def _provider_models_url(provider, base_url=""):
+    if provider == "custom":
+        base = normalize_base_url(base_url)
+        return f"{base}/models" if base else ""
+    if provider == "openrouter":
+        return "https://openrouter.ai/api/v1/models"
+    if provider == "ollama":
+        base = normalize_base_url(base_url) or "http://localhost:11434/v1"
+        return base.replace("/v1", "") + "/api/tags"
+    endpoint = OPENAI_COMPATIBLE_ENDPOINTS.get(provider)
+    if endpoint:
+        return endpoint.replace("/chat/completions", "/models")
+    if provider == "google":
+        return "https://generativelanguage.googleapis.com/v1beta/models"
+    if provider == "anthropic":
+        return "https://api.anthropic.com/v1/models"
+    return ""
+
+
+def probe_provider(provider, model, base_url=""):
+    """Check reachability and list models without sending a paid completion."""
+    if provider not in PROVIDERS:
+        raise ValueError("Provider non supportato.")
+    url = _provider_models_url(provider, base_url)
+    if not url:
+        raise ValueError("Questo provider non espone un elenco modelli.")
+    with config_lock:
+        active = config.copy()
+    api_key = (active.get("api_keys") or {}).get(provider, "")
+    headers = {"Accept": "application/json", "User-Agent": "NOKK"}
+    if provider == "anthropic":
+        if not api_key:
+            raise ValueError("Salva prima la chiave API di Anthropic.")
+        headers["x-api-key"] = api_key
+        headers["anthropic-version"] = "2023-06-01"
+    elif provider == "google":
+        if not api_key:
+            raise ValueError("Salva prima la chiave API di Google.")
+        url = f"{url}?key={api_key}"
+    elif provider not in API_KEY_OPTIONAL_PROVIDERS:
+        if not api_key:
+            raise ValueError("Salva prima la chiave API del provider.")
+        headers["Authorization"] = f"Bearer {api_key}"
+    request = Request(url, headers=headers, method="GET")
+    try:
+        with urlopen(request, timeout=8) as response:
+            payload = json.loads(response.read().decode("utf-8") or "{}")
+    except HTTPError as error:
+        raise ValueError(
+            f"Il provider ha risposto {error.code}: controlla chiave e indirizzo."
+        ) from None
+    except (URLError, OSError, ValueError) as error:
+        raise ValueError(f"Connessione non riuscita: {error}") from None
+    names = []
+    if provider == "ollama":
+        names = [item.get("name") for item in payload.get("models", []) if isinstance(item, dict)]
+    else:
+        for item in payload.get("data") or payload.get("models") or []:
+            if not isinstance(item, dict):
+                continue
+            name = item.get("id") or item.get("name")
+            if isinstance(name, str):
+                names.append(name.split("/")[-1])
+    names = [name for name in names if isinstance(name, str)][:200]
+    if not names:
+        return {
+            "ok": True,
+            "models": [],
+            "message": "Connessione riuscita, ma il provider non ha restituito modelli.",
+        }
+    matched = any(model == name or name.startswith(model) or model.startswith(name)
+                  for name in names)
+    message = f"Connessione riuscita: {len(names)} modelli disponibili."
+    if model and not matched:
+        message += f" Il modello “{model}” non compare nell'elenco."
+    return {"ok": True, "models": names, "message": message}
+
+
+def list_ollama_models(base_url=""):
+    base = normalize_base_url(base_url) or "http://localhost:11434/v1"
+    url = base.replace("/v1", "") + "/api/tags"
+    try:
+        with urlopen(Request(url, headers={"User-Agent": "NOKK"}), timeout=4) as response:
+            payload = json.loads(response.read().decode("utf-8") or "{}")
+    except (HTTPError, URLError, OSError, ValueError):
+        return []
+    return [
+        item["name"] for item in payload.get("models", [])
+        if isinstance(item, dict) and isinstance(item.get("name"), str)
+    ][:200]
+
+
 def check_nokk_update():
     """Nell'hosting il codice arriva dal deploy automatico, non da Git."""
     return {
@@ -8538,6 +8890,15 @@ class AppHandler(BaseHTTPRequestHandler):
             return
         if self.path.split("?", 1)[0] == "/api/search":
             self._send_search_results()
+            return
+        if self.path.split("?", 1)[0] == "/api/ollama-models":
+            base_url = (parse_qs(urlsplit(self.path).query).get("base_url") or [""])[0]
+            try:
+                models = list_ollama_models(base_url)
+            except ValueError as error:
+                self._send_json(400, {"error": str(error)})
+                return
+            self._send_json(200, {"models": models})
             return
         if self.path == "/api/api-keys":
             with api_lock:
@@ -8864,6 +9225,7 @@ class AppHandler(BaseHTTPRequestHandler):
             "/api/planner", "/api/reminders", "/api/telegram",
             "/api/google-calendar", "/api/api-keys", "/api/transcribe",
             "/api/world", "/api/godseye", "/api/hub", "/api/maintenance",
+            "/api/provider-test",
         } and not approval_match and not cancel_match:
             self._send_json(404, {"error": "Endpoint non trovato."})
             return
@@ -8897,6 +9259,17 @@ class AppHandler(BaseHTTPRequestHandler):
                 self._save_google_calendar(data)
             elif self.path == "/api/api-keys":
                 self._save_api_keys(data)
+            elif self.path == "/api/provider-test":
+                provider = data.get("provider")
+                model = data.get("model") or ""
+                base_url = data.get("base_url") or ""
+                if not isinstance(provider, str) or provider not in PROVIDERS:
+                    raise ValueError("Scegli un provider da verificare.")
+                if not isinstance(model, str) or len(model) > 120:
+                    raise ValueError("Modello non valido.")
+                if not isinstance(base_url, str):
+                    raise ValueError("Indirizzo API non valido.")
+                self._send_json(200, probe_provider(provider, model.strip(), base_url))
             elif self.path == "/api/maintenance":
                 self._maintenance(data)
             elif cancel_match:
@@ -8927,6 +9300,11 @@ class AppHandler(BaseHTTPRequestHandler):
             )
             restart_nokk()
             return
+        if action == "rollback":
+            raise ValueError(
+                "Il ripristino della versione precedente è disponibile "
+                "solo nell'app desktop."
+            )
         if action == "restart":
             self._send_json(200, {"restarting": True})
             restart_nokk()
@@ -9100,6 +9478,20 @@ class AppHandler(BaseHTTPRequestHandler):
             ),
             mcp_servers=data.get(
                 "mcp_servers", current_config.get("mcp_servers", [])
+            ),
+            context_token_budget=data.get(
+                "context_token_budget",
+                current_config.get("context_token_budget", CONTEXT_BUDGET_DEFAULT),
+            ),
+            daily_token_budget=data.get(
+                "daily_token_budget",
+                current_config.get("daily_token_budget", 0),
+            ),
+            fallback_provider=data.get(
+                "fallback_provider", current_config.get("fallback_provider", "")
+            ),
+            fallback_model=data.get(
+                "fallback_model", current_config.get("fallback_model", "")
             ),
         )
         with config_lock:
@@ -9587,10 +9979,7 @@ class AppHandler(BaseHTTPRequestHandler):
         active_config = dict(active_config)
         # Lo streaming è il comportamento predefinito: il client può
         # disattivarlo solo inviando esplicitamente stream=false.
-        active_config["stream"] = (
-            data.get("stream", True) is not False
-            and active_config["provider"] in OPENAI_COMPATIBLE_PROVIDERS
-        )
+        active_config["stream"] = data.get("stream", True) is not False
         if data.get("terminal_enabled") is False:
             active_config["terminal_enabled"] = False
         if data.get("local_terminal") is True:
@@ -9599,8 +9988,8 @@ class AppHandler(BaseHTTPRequestHandler):
         if not active_config["api_key"]:
             self._send_json(409, {"error": "Configura prima provider e chiave API."})
             return
-        if not isinstance(messages, list) or not 1 <= len(messages) <= 40:
-            raise ValueError("La conversazione deve contenere da 1 a 40 messaggi.")
+        if not isinstance(messages, list) or not 1 <= len(messages) <= 200:
+            raise ValueError("La conversazione deve contenere da 1 a 200 messaggi.")
         for message in messages:
             if (
                 not isinstance(message, dict)
@@ -9677,6 +10066,9 @@ class AppHandler(BaseHTTPRequestHandler):
             active_config["workspace"] = str(
                 Path(active_config["workspace"]).resolve()
             )
+        messages = trim_chat_context(
+            messages, active_config.get("context_token_budget", CONTEXT_BUDGET_DEFAULT)
+        )
         job_id = uuid.uuid4().hex
         with chat_jobs_lock:
             _prune_chat_jobs_locked()

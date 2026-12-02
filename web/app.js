@@ -196,7 +196,17 @@ const updateStatus = document.querySelector("#update-status");
 const updateCheckButton = document.querySelector("#update-check");
 const updateApplyButton = document.querySelector("#update-apply");
 const updateRestartButton = document.querySelector("#update-restart");
+const updateRollbackButton = document.querySelector("#update-rollback");
 const updateOpenButton = document.querySelector("#update-open");
+const fallbackProviderSelect = document.querySelector("#fallback-provider");
+const fallbackModelInput = document.querySelector("#fallback-model");
+const providerTestButton = document.querySelector("#provider-test");
+const providerTestStatus = document.querySelector("#provider-test-status");
+const dailyTokenBudgetInput = document.querySelector("#daily-token-budget");
+const contextTokenBudgetInput = document.querySelector("#context-token-budget");
+const activitySummary = document.querySelector("#activity-summary");
+const activityList = document.querySelector("#activity-list");
+const activityRefreshButton = document.querySelector("#activity-refresh");
 const themeToggle = document.querySelector("#theme-toggle");
 const themeSelect = document.querySelector("#theme-select");
 const themeSwatches = document.querySelector("#theme-swatches");
@@ -568,6 +578,24 @@ function updateProviderFields() {
     apiKeyHelp.textContent = "Non inserire la chiave in una chat. Le chiamate al provider partono dal backend. La chiave resta salvata per ogni provider.";
   }
   apiKeyInput.placeholder = apiKeyPlaceholder(provider);
+  if (isOllama) void loadOllamaModels();
+}
+
+async function loadOllamaModels() {
+  const list = document.querySelector("#ollama-models");
+  if (!list) return;
+  try {
+    const response = await fetch(`/api/ollama-models?base_url=${encodeURIComponent(baseUrlInput.value.trim())}`);
+    const result = await response.json();
+    if (!response.ok || !Array.isArray(result.models)) return;
+    list.replaceChildren(...result.models.map((name) => {
+      const option = document.createElement("option");
+      option.value = name;
+      return option;
+    }));
+  } catch {
+    // Ollama può essere spento: restano i suggerimenti statici.
+  }
 }
 
 function activateSettingsTab(name = "", { focus = false } = {}) {
@@ -598,6 +626,7 @@ function openSettings(sectionName = "") {
   settingsOverlay.hidden = false;
   activateSettingsTab(sectionName, { focus: true });
   renderUsage();
+  if (sectionName === "activity") void loadActivity();
 }
 
 function closeSettings() {
@@ -2877,6 +2906,7 @@ function addMessage(role, text, extraClass = "", attachments = []) {
   if (role === "user") appendAttachmentPreviews(body, attachments);
   if (role === "assistant") {
     renderMarkdown(body, text);
+    if (!extraClass) {
     const speakButton = document.createElement("button");
     speakButton.type = "button";
     speakButton.className = "speak-message";
@@ -2887,7 +2917,6 @@ function addMessage(role, text, extraClass = "", attachments = []) {
       if (aiMuted) setAiMuted(false);
       speakText(text);
     });
-    if (!extraClass) {
     messageActionsHost(body).append(speakButton);
     addCopyButton(body, text);
       addMessageAction(body, "Semplifica", "Riscrivi questa risposta in modo più semplice", () => {
@@ -3260,6 +3289,10 @@ async function loadConfig() {
   alertsMemoryInput.value = String(saved.alerts_memory_percent ?? 92);
   weatherEnabledInput.checked = saved.weather_enabled === true;
   weatherCityInput.value = saved.weather_city || "";
+  fallbackProviderSelect.value = saved.fallback_provider || "";
+  fallbackModelInput.value = saved.fallback_model || "";
+  dailyTokenBudgetInput.value = String(saved.daily_token_budget ?? 0);
+  contextTokenBudgetInput.value = String(saved.context_token_budget ?? 16000);
   refreshWeather();
   ttsAutoPlayInput.disabled = !(
     "speechSynthesis" in window
@@ -3494,9 +3527,7 @@ updateCheckButton.addEventListener("click", async () => {
   try {
     const result = await sendMaintenance("check");
     syncUpdateButton(result);
-    if (result.hosted) {
-      updateStatus.textContent = result.message;
-    } else if (result.dirty) {
+    if (result.dirty) {
       updateStatus.textContent = "Ci sono modifiche locali: l'aggiornamento automatico è disattivato finché non le metti da parte.";
     } else if (result.available) {
       const commits = (result.commits || []).slice(0, 5).join(" · ");
@@ -3516,13 +3547,101 @@ updateApplyButton.addEventListener("click", async () => {
   updateStatus.textContent = "Aggiornamento e riavvio…";
   try {
     const result = await sendMaintenance("update");
-    if (result.message) updateStatus.textContent = result.message;
+    const note = result.requirements_changed
+      ? " Dipendenze cambiate: reinstalla i requirements al prossimo avvio."
+      : "";
+    updateStatus.textContent = `Aggiornato a ${result.new_sha.slice(0, 8)}.${note}`;
     await waitForRestart();
   } catch (error) {
     updateStatus.textContent = error.message;
     updateApplyButton.disabled = false;
   }
 });
+
+updateRollbackButton.addEventListener("click", async () => {
+  if (!window.confirm("Ripristinare la versione precedente di NOKK e riavviare?")) return;
+  updateRollbackButton.disabled = true;
+  updateStatus.textContent = "Ripristino della versione precedente…";
+  try {
+    const result = await sendMaintenance("rollback");
+    updateStatus.textContent = `Ripristinato ${String(result.previous_sha || "").slice(0, 8)}.`;
+    await waitForRestart();
+  } catch (error) {
+    updateStatus.textContent = error.message;
+    updateRollbackButton.disabled = false;
+  }
+});
+
+providerTestButton.addEventListener("click", async () => {
+  providerTestButton.disabled = true;
+  providerTestStatus.textContent = "Verifica in corso…";
+  try {
+    const response = await fetch("/api/provider-test", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider: providerSelect.value,
+        model: modelInput.value.trim(),
+        base_url: baseUrlInput.value.trim(),
+      }),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Verifica non riuscita.");
+    providerTestStatus.textContent = result.message || "Connessione verificata.";
+  } catch (error) {
+    providerTestStatus.textContent = error.message;
+  } finally {
+    providerTestButton.disabled = false;
+  }
+});
+
+function todayTokenTotal() {
+  const day = new Date().toDateString();
+  return loadUsage()
+    .filter((entry) => new Date(entry.at || 0).toDateString() === day)
+    .reduce((total, entry) => total + (entry.input || 0) + (entry.output || 0), 0);
+}
+
+function confirmTokenBudget(extraTokens) {
+  const limit = Number.parseInt(dailyTokenBudgetInput.value, 10) || 0;
+  if (!limit || todayTokenTotal() + extraTokens <= limit) return true;
+  return window.confirm(
+    `Hai quasi raggiunto il limite di ${new Intl.NumberFormat("it-IT").format(limit)} token al giorno. Vuoi inviare comunque?`,
+  );
+}
+
+async function loadActivity() {
+  activitySummary.textContent = "Caricamento attività…";
+  try {
+    const response = await fetch("/api/jobs");
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Elenco non disponibile.");
+    const jobs = Array.isArray(result.jobs) ? result.jobs : [];
+    activityList.replaceChildren();
+    activitySummary.textContent = jobs.length
+      ? `${jobs.length} attività recenti (job della chat e richieste API).`
+      : "Nessuna attività recente.";
+    for (const job of jobs) {
+      const item = document.createElement("li");
+      const title = document.createElement("strong");
+      title.textContent = `${job.provider || "provider"} · ${job.model || "modello"}`;
+      const detail = document.createElement("small");
+      const when = job.created_at ? new Date(job.created_at * 1000).toLocaleString("it-IT") : "";
+      detail.textContent = [
+        job.status,
+        when,
+        job.duration_seconds != null ? `${job.duration_seconds}s` : "",
+        job.error || job.last_error || "",
+      ].filter(Boolean).join(" · ");
+      item.append(title, detail);
+      activityList.append(item);
+    }
+  } catch (error) {
+    activitySummary.textContent = error.message;
+  }
+}
+
+activityRefreshButton.addEventListener("click", () => void loadActivity());
 
 updateRestartButton.addEventListener("click", async () => {
   updateRestartButton.disabled = true;
@@ -3809,6 +3928,10 @@ settingsForm.addEventListener("submit", async (event) => {
         alerts_memory_percent: Number.parseInt(alertsMemoryInput.value, 10) || 92,
         weather_enabled: weatherEnabledInput.checked,
         weather_city: weatherCityInput.value.trim(),
+        fallback_provider: fallbackProviderSelect.value,
+        fallback_model: fallbackModelInput.value.trim(),
+        daily_token_budget: Number.parseInt(dailyTokenBudgetInput.value, 10) || 0,
+        context_token_budget: Number.parseInt(contextTokenBudgetInput.value, 10) || 16000,
       }),
     });
     const result = await response.json();
@@ -4072,6 +4195,49 @@ function attachRegenerate(row) {
   lastRegenerateRow = row;
 }
 
+function loadConversation(savedMessages = []) {
+  // Una conversazione ripresa dalla cronologia deve comportarsi come una
+  // appena scritta: righe mappate, "Modifica" e "Rigenera" disponibili.
+  messages.length = 0;
+  pendingAttachments = [];
+  renderPendingAttachments();
+  setActiveMode(null);
+  lastRegenerateRow = null;
+  conversation.replaceChildren(welcome);
+  for (const saved of Array.isArray(savedMessages) ? savedMessages : []) {
+    if (!saved || !["user", "assistant"].includes(saved.role)) continue;
+    const content = typeof saved.content === "string" ? saved.content : "";
+    const artifacts = Array.isArray(saved.artifacts) ? saved.artifacts : [];
+    const attachments = Array.isArray(saved.attachments) ? saved.attachments : [];
+    const message = { role: saved.role, content, artifacts, attachments };
+    messages.push(message);
+    const row = message.role === "user"
+      ? addMessage("user", content, "", attachments)
+      : addMessage("assistant", content, "", artifacts);
+    messageRows.set(message, row);
+    if (message.role === "user") {
+      addMessageAction(
+        row.querySelector(".message-body"),
+        "Modifica", "Modifica questo messaggio e riparti da qui",
+        () => editMessage(message),
+      );
+    }
+  }
+  welcome.hidden = messages.length > 0;
+  const last = messages[messages.length - 1];
+  if (last && last.role === "assistant") {
+    lastTurn = { messages: messages.slice(0, -1), mode: null };
+    attachRegenerate(messageRows.get(last));
+  } else {
+    lastTurn = null;
+  }
+  input.value = "";
+  resizeComposer();
+  conversation.scrollTop = conversation.scrollHeight;
+}
+
+window.nokkConversation = { load: loadConversation };
+
 async function requestReply(payloadMessages, mode) {
   sending = true;
   sendButton.disabled = true;
@@ -4135,6 +4301,7 @@ async function requestReply(payloadMessages, mode) {
 }
 
 async function sendChatMessage(messageText, attachments = [], mode = null) {
+  if (!confirmTokenBudget(estimateTokens(messageText))) return;
   welcome.hidden = true;
   if (messages.length === 0) pageTitle.textContent = summarizeChatTitle(messageText);
   const userMessage = { role: "user", content: messageText, attachments };

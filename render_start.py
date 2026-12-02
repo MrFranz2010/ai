@@ -326,10 +326,32 @@ def validate_chats(chats):
             artifacts = message.get("artifacts")
             if artifacts is not None:
                 safe_message["artifacts"] = validate_chat_artifacts(artifacts)
+            attachments = message.get("attachments")
+            if isinstance(attachments, list):
+                safe_attachments = []
+                for attachment in attachments[:10]:
+                    if (
+                        not isinstance(attachment, dict)
+                        or not isinstance(attachment.get("name"), str)
+                        or attachment.get("kind") not in {"text", "image"}
+                    ):
+                        continue
+                    item = {
+                        "name": attachment["name"][:200],
+                        "kind": attachment["kind"],
+                    }
+                    mime_type = attachment.get("mime_type") or attachment.get("type")
+                    if isinstance(mime_type, str) and mime_type.strip():
+                        item["mime_type"] = mime_type.strip()[:120]
+                    safe_attachments.append(item)
+                if safe_attachments:
+                    safe_message["attachments"] = safe_attachments
             safe_messages.append(safe_message)
         seen_ids.add(chat_id)
         validated.append({
-            "id": chat_id, "title": title, "updated_at": updated_at,
+            "id": chat_id, "title": title,
+            "pinned": bool(chat.get("pinned", False)),
+            "updated_at": updated_at,
             "messages": safe_messages,
         })
     return sorted(validated, key=lambda chat: chat["updated_at"], reverse=True)
@@ -410,6 +432,20 @@ class AuthenticatedAppHandler(app.AppHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _send_chat_styles(self):
+        try:
+            body = (app.APP_DIR / "web" / "chat-history.css").read_bytes()
+        except OSError:
+            self._send_json(404, {"error": "Stile cronologia chat non disponibile."})
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/css; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(body)
+
     def _send_user_memory_script(self):
         try:
             body = (app.APP_DIR / "web" / "user-memory.js").read_bytes()
@@ -429,6 +465,7 @@ class AuthenticatedAppHandler(app.AppHandler):
             body = (app.APP_DIR / "web" / "index.html").read_bytes()
             body = body.replace(
                 b"</head>",
+                b'<link rel="stylesheet" href="/chat-history.css">'
                 b'<script src="/chat-history.js" defer></script>'
                 b'<script src="/user-memory.js" defer></script></head>',
             )
@@ -464,6 +501,9 @@ class AuthenticatedAppHandler(app.AppHandler):
             return
         if self.path == "/chat-history.js":
             self._send_chat_script()
+            return
+        if self.path == "/chat-history.css":
+            self._send_chat_styles()
             return
         if self.path == "/user-memory.js":
             self._send_user_memory_script()

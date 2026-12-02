@@ -250,6 +250,7 @@ body.sidebar-resizing { cursor: col-resize; user-select: none; }
   scrollbar-color: #454052 transparent;
 }
 
+
 .conversation::-webkit-scrollbar { width: 8px; }
 .conversation::-webkit-scrollbar-thumb { background: #454052; border: 2px solid transparent; border-radius: 8px; background-clip: padding-box; }
 
@@ -2030,7 +2031,6 @@ a.message-attachment:hover { border-color: var(--text); }
   background: #2a1a15;
   border-color: #4a2a22;
 }
-:root[data-theme="dark"] .api-key-secret code { background: #1b1310; }
 
 /* ==========================================================================
    UI refresh — superfici, ritmo e micro-interazioni più moderne.
@@ -2441,6 +2441,7 @@ a.message-attachment:hover { border-color: var(--text); }
   :root[data-theme] .app-window { border-radius: 16px; }
 }
 :root[data-theme="dark"] .api-key-secret code { background: #1b1310; }
+
 
 /* Chat actions, draft and local usage estimate */
 .message-actions {
@@ -3093,6 +3094,7 @@ a:focus-visible {
 @media (prefers-reduced-motion: reduce) {
   .message.streaming .message-streaming::after { animation: none; opacity: .6; }
 }
+
 /* --- Temi con struttura: oltre alla tavolozza cambiano la home --- */
 
 :root[data-skin="focus"] {
@@ -3283,3 +3285,13 @@ a:focus-visible {
   color: var(--text);
   background-color: var(--page);
 }
+
+/* Attività di sfondo e changelog degli aggiornamenti */
+.activity-list { margin: 12px 0 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.activity-list li { display: grid; gap: 3px; padding: 9px 11px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
+.activity-list strong { font-size: 11px; font-weight: 600; color: var(--text); }
+.activity-list small { font-size: 10px; color: var(--muted); line-height: 1.45; }
+.update-changelog { margin-top: 14px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
+.update-changelog summary { cursor: pointer; font-size: 11px; font-weight: 600; color: var(--text); }
+.update-changelog ul { margin: 9px 0 0; padding-left: 17px; display: grid; gap: 6px; color: var(--muted); font-size: 10.5px; line-height: 1.5; }
+.update-changelog strong { color: var(--text); font-weight: 600; }

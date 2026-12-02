@@ -2271,6 +2271,10 @@ class AppRouteTests(unittest.TestCase):
             "alerts_disk_percent": 90,
             "alerts_memory_percent": 92,
             "mcp_servers": [],
+            "context_token_budget": 16000,
+            "daily_token_budget": 0,
+            "fallback_provider": "",
+            "fallback_model": "",
         })
         if os.name != "nt":
             self.assertEqual(app.CONFIG_FILE.stat().st_mode & 0o777, 0o600)
