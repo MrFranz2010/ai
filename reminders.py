@@ -48,6 +48,14 @@ _DAY_WITH_MONTH = re.compile(
     r"(?i)\b(\d{1,2})\s+(" + "|".join(MONTHS) + r")\b"
 )
 
+# Nuove regex per gestire mezzogiorno, mezzanotte e indicatori di fascia oraria
+_SERENE = re.compile(
+    r"(?i)\b(mattina|pomeriggio|sera|notte|mezzogiorno|mezzanotte)\b"
+)
+_SERALI = {"pomeriggio", "sera", "notte"}
+_MATTUTINI = {"mattina"}
+_SPECIAL = {"mezzogiorno": (12, 0), "mezzanotte": (0, 0)}
+
 
 def _clean_title(text):
     title = re.sub(r"\s+", " ", text).strip(" ,.;:-–")
@@ -109,6 +117,27 @@ def parse_reminder(text, now):
                 "Orario non valido: usa un'ora tra 0 e 23 e minuti tra 0 e 59."
             )
         working = f"{working[:match.start()]} {working[match.end():]}"
+
+    # Cerca indicatori di fascia oraria (mattina/pomeriggio/sera/notte/mezzogiorno/mezzanotte)
+    serene_match = _SERENE.search(working)
+    has_serale = False
+    if serene_match:
+        token = serene_match.group(1).lower()
+        if token in _SPECIAL:
+            # mezzogiorno / mezzanotte senza ora esplicita
+            if hour is None:
+                hour, minute = _SPECIAL[token]
+            working = f"{working[:serene_match.start()]} {working[serene_match.end():]}"
+        elif token in _SERALI:
+            has_serale = True
+            working = f"{working[:serene_match.start()]} {working[serene_match.end():]}"
+        elif token in _MATTUTINI:
+            has_serale = False
+            working = f"{working[:serene_match.start()]} {working[serene_match.end():]}"
+
+    # Conversione 12h→24h se c'è un indicatore serale e l'ora è in fascia 1-11
+    if hour is not None and has_serale and 1 <= hour <= 11:
+        hour += 12
 
     in_hours = _RELATIVE_HOURS.search(working)
     if in_hours:
