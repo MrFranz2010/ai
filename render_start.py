@@ -23,10 +23,38 @@ if not USERNAME or ":" in USERNAME:
 if len(PASSWORD) < 16:
     raise SystemExit("Set APP_PASSWORD to a password of at least 16 characters.")
 
+AUTH_STATE_NAME = "nokk-auth.json"
+
+
+def _read_auth_state():
+    """Utenti e sessioni: Supabase quando c'è, altrimenti file locale."""
+    if CHAT_STORAGE is not None:
+        saved = CHAT_STORAGE.load(AUTH_STATE_NAME)
+        return saved if isinstance(saved, dict) else {}
+    path = app.CONFIG_FILE.with_name(AUTH_STATE_NAME)
+    try:
+        with path.open("r", encoding="utf-8") as state_file:
+            saved = json.load(state_file)
+    except (FileNotFoundError, ValueError, OSError):
+        return {}
+    return saved if isinstance(saved, dict) else {}
+
+
+def _write_auth_state(state):
+    if CHAT_STORAGE is not None:
+        CHAT_STORAGE.save(AUTH_STATE_NAME, state)
+        return
+    app.save_json_file(app.CONFIG_FILE.with_name(AUTH_STATE_NAME), state)
+
+
 def configure_auth():
-    """Usa APP_USERNAME/APP_PASSWORD per il login dell'hosting."""
+    """Usa APP_USERNAME/APP_PASSWORD per l'amministratore dell'hosting."""
     app.AUTH = web_auth.AuthGate(
-        state_file=None, username=USERNAME, env_password=PASSWORD
+        state_file=None,
+        username=USERNAME,
+        env_password=PASSWORD,
+        read_state=_read_auth_state,
+        write_state=_write_auth_state,
     )
 
 
@@ -55,6 +83,10 @@ def config_from_state(saved):
             alerts_enabled=saved.get("alerts_enabled", False),
             alerts_disk_percent=saved.get("alerts_disk_percent", 90),
             alerts_memory_percent=saved.get("alerts_memory_percent", 92),
+            auto_compact=saved.get("auto_compact", app.AUTO_COMPACT_DEFAULT),
+            auto_compact_threshold=saved.get(
+                "auto_compact_threshold", app.AUTO_COMPACT_THRESHOLD_DEFAULT
+            ),
         )
     except ValueError as error:
         raise RuntimeError(f"Supabase configuration is invalid: {error}") from error
@@ -482,6 +514,8 @@ class AuthenticatedAppHandler(app.AppHandler):
             self._send_user_memory_script()
             return
         if self.path == "/api/chats":
+            if not self._require_permission("chat"):
+                return
             try:
                 with CHAT_LOCK:
                     chats = load_chats()
@@ -498,6 +532,8 @@ class AuthenticatedAppHandler(app.AppHandler):
                 return
         if self.path != "/api/chats":
             super().do_POST()
+            return
+        if not self._require_permission("chat"):
             return
         try:
             data = self._read_json()

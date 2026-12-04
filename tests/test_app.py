@@ -2396,6 +2396,8 @@ class AppRouteTests(unittest.TestCase):
             "fallback_model": "",
             "claude_plugins": [],
             "plugin_sources": [],
+            "auto_compact": True,
+            "auto_compact_threshold": 70,
         })
         if os.name != "nt":
             self.assertEqual(app.CONFIG_FILE.stat().st_mode & 0o777, 0o600)

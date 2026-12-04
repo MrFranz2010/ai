@@ -24,6 +24,21 @@ const settingsError = document.querySelector("#settings-error");
 const settingsSave = document.querySelector("#settings-save");
 const settingsTabs = [...document.querySelectorAll("[data-settings-tab]")];
 const settingsPanels = document.querySelector(".settings-panels");
+const settingsFilter = document.querySelector("#settings-filter");
+const settingsToggleButton = document.querySelector(".settings-button");
+const compactionStatus = document.querySelector("#chat-compaction-status");
+const autoCompactInput = document.querySelector("#auto-compact");
+const autoCompactThresholdInput = document.querySelector("#auto-compact-threshold");
+const userList = document.querySelector("#user-list");
+const usersStatus = document.querySelector("#users-status");
+const userUsernameInput = document.querySelector("#user-username");
+const userPasswordInput = document.querySelector("#user-password");
+const userRoleSelect = document.querySelector("#user-role");
+const userPermissionsBox = document.querySelector("#user-permissions");
+const userSaveButton = document.querySelector("#user-save");
+const userResetButton = document.querySelector("#user-reset");
+const userFormTitle = document.querySelector("#user-form-title");
+const userFormHelp = document.querySelector("#user-form-help");
 const telegramStatus = document.querySelector("#telegram-status");
 const telegramTokenInput = document.querySelector("#telegram-token");
 const telegramConnectButton = document.querySelector("#telegram-connect");
@@ -640,11 +655,124 @@ async function loadOllamaModels() {
   }
 }
 
+const SETTINGS_TAB_PERMISSION = {
+  connection: "connection",
+  personality: "settings",
+  voice: "settings",
+  appearance: "settings",
+  data: "settings",
+  usage: "settings",
+  tools: "tools",
+  plugins: "plugins",
+  telegram: "integrations",
+  "google-calendar": "integrations",
+  api: "integrations",
+  updates: "updates",
+  activity: "updates",
+  security: "security",
+  users: "users",
+};
+const SETTINGS_TAB_FALLBACK = ["chat", "settings"];
+// Finché /api/session non risponde si mostra tutto: il server protegge comunque.
+let sessionPermissions = new Set(
+  ["chat", "settings", "connection", "tools", "plugins", "integrations",
+   "updates", "security", "users"],
+);
+let sessionUser = null;
+let permissionCatalog = [];
+let contextTokenBudget = 16000;
+let autoCompactEnabled = true;
+let autoCompactThreshold = 70;
+let editingUsername = null;
+let compactionStatusTimer = null;
+
+function hasPermission(permission) {
+  return sessionPermissions.has(permission);
+}
+
+function settingsTabAllowed(tab) {
+  const permission = SETTINGS_TAB_PERMISSION[tab.dataset.settingsTab];
+  return !permission || hasPermission(permission);
+}
+
+function visibleSettingsTabs() {
+  return settingsTabs.filter((tab) => !tab.hidden && settingsTabAllowed(tab));
+}
+
+function updateSettingsGroupVisibility() {
+  const children = [...(settingsTabs[0]?.parentElement?.children || [])];
+  let heading = null;
+  let groupHasVisibleTab = false;
+  for (const child of children) {
+    if (child.classList.contains("settings-group")) {
+      if (heading) heading.hidden = !groupHasVisibleTab;
+      heading = child;
+      groupHasVisibleTab = false;
+    } else if (child.matches?.("[data-settings-tab]") && !child.hidden) {
+      groupHasVisibleTab = true;
+    }
+  }
+  if (heading) heading.hidden = !groupHasVisibleTab;
+}
+
+function applyPermissionUi() {
+  for (const tab of settingsTabs) {
+    const allowed = settingsTabAllowed(tab);
+    tab.hidden = !allowed;
+    tab.disabled = !allowed;
+  }
+  updateSettingsGroupVisibility();
+  const selected = settingsTabs.find(
+    (tab) => tab.getAttribute("aria-selected") === "true"
+  );
+  if (!selected || selected.hidden) {
+    const first = visibleSettingsTabs()[0];
+    if (first) activateSettingsTab(first.dataset.settingsTab);
+  }
+  const settingsAccess = [
+    "settings", "connection", "tools", "plugins", "integrations",
+    "updates", "security", "users",
+  ].some(hasPermission);
+  if (settingsToggleButton) settingsToggleButton.hidden = !settingsAccess;
+  const formAccess = ["settings", "connection", "tools", "plugins"].some(
+    hasPermission,
+  );
+  if (settingsSave) settingsSave.hidden = !formAccess;
+  if (!hasPermission("chat")) {
+    input.disabled = true;
+    input.placeholder = "Il tuo utente non può scrivere in chat.";
+    sendButton.disabled = true;
+  }
+}
+
+function applySession(session) {
+  sessionUser = session?.user || null;
+  sessionPermissions = new Set(
+    session?.permissions || session?.user?.permissions || SETTINGS_TAB_FALLBACK,
+  );
+  permissionCatalog = Array.isArray(session?.permission_catalog)
+    ? session.permission_catalog
+    : [];
+  applyPermissionUi();
+  renderUserPermissions();
+}
+
+async function loadSessionPermissions() {
+  try {
+    const response = await fetch("/api/session");
+    if (!response.ok) return;
+    applySession(await response.json());
+  } catch {
+    // Senza sessione la pagina resta utilizzabile: il server rifiuta comunque.
+  }
+}
+
 function activateSettingsTab(name = "", { focus = false } = {}) {
-  const target = settingsTabs.find((tab) => tab.dataset.settingsTab === name)
-    || settingsTabs.find((tab) => tab.textContent.includes(name))
-    || settingsTabs.find((tab) => tab.getAttribute("aria-selected") === "true")
-    || settingsTabs[0];
+  const available = visibleSettingsTabs();
+  const target = available.find((tab) => tab.dataset.settingsTab === name)
+    || available.find((tab) => tab.textContent.includes(name))
+    || available.find((tab) => tab.getAttribute("aria-selected") === "true")
+    || available[0];
   if (!target) return;
   for (const tab of settingsTabs) {
     const selected = tab === target;
@@ -655,7 +783,7 @@ function activateSettingsTab(name = "", { focus = false } = {}) {
   }
   if (settingsPanels) settingsPanels.scrollTop = 0;
   // The tab strip can be taller than its column: keep the chosen tab in sight.
-  target.scrollIntoView({ block: "nearest", inline: "nearest" });
+  target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   if (focus) {
     const panel = document.getElementById(target.getAttribute("aria-controls"));
     const firstField = panel?.querySelector("input:not([type=hidden]), select, textarea");
@@ -670,6 +798,7 @@ function openSettings(sectionName = "") {
   renderUsage();
   if (sectionName === "activity") void loadActivity();
   if (sectionName === "security") void loadSecuritySettings();
+  if (sectionName === "users") void loadUsers();
 }
 
 function closeSettings() {
@@ -3022,6 +3151,72 @@ function estimateTokens(text) {
   return Math.max(0, Math.ceil(String(text || "").length / 4));
 }
 
+function estimateConversationTokens(list) {
+  return (Array.isArray(list) ? list : []).reduce((total, message) => {
+    let cost = estimateTokens(message?.content) + 8;
+    for (const attachment of message?.attachments || []) {
+      cost += attachment?.kind === "image" ? 900 : estimateTokens(attachment?.content);
+    }
+    return total + cost;
+  }, 0);
+}
+
+function showCompactionStatus(text, timeout = 9000) {
+  if (!compactionStatus) return;
+  window.clearTimeout(compactionStatusTimer);
+  compactionStatus.textContent = text;
+  compactionStatus.hidden = !text;
+  if (text && timeout > 0) {
+    compactionStatusTimer = window.setTimeout(() => {
+      compactionStatus.hidden = true;
+    }, timeout);
+  }
+}
+
+async function compactConversation({ force = false } = {}) {
+  if (!messages.length) {
+    showCompactionStatus("Non c'è ancora niente da compattare.");
+    return false;
+  }
+  if (!force) showCompactionStatus("La chat è lunga: compattazione automatica...", 0);
+  try {
+    const response = await fetch("/api/chat/compact", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        messages,
+        budget: contextTokenBudget,
+        threshold: autoCompactThreshold,
+        force,
+      }),
+    });
+    const result = await readJsonResponse(response, "Compattazione non riuscita.");
+    if (!response.ok) throw new Error(result.error || "Compattazione non riuscita.");
+    if (!result.compacted) {
+      showCompactionStatus("La chat è già abbastanza compatta.");
+      return false;
+    }
+    messages.length = 0;
+    messages.push(...result.messages);
+    loadConversation(messages);
+    showCompactionStatus(
+      `Chat compattata: ${result.removed} messaggi riassunti `
+      + `(da circa ${result.tokens_before} a ${result.tokens_after} token).`,
+    );
+    return true;
+  } catch (error) {
+    showCompactionStatus(error.message);
+    return false;
+  }
+}
+
+async function maybeAutoCompactChat() {
+  if (!autoCompactEnabled) return false;
+  const used = estimateConversationTokens(messages);
+  if (used <= contextTokenBudget * (autoCompactThreshold / 100)) return false;
+  return compactConversation();
+}
+
 function loadUsage() {
   try {
     const parsed = JSON.parse(window.localStorage.getItem(usageStorageKey) || "[]");
@@ -3538,6 +3733,13 @@ async function loadConfig() {
   fallbackModelInput.value = saved.fallback_model || "";
   dailyTokenBudgetInput.value = String(saved.daily_token_budget ?? 0);
   contextTokenBudgetInput.value = String(saved.context_token_budget ?? 16000);
+  contextTokenBudget = Number.parseInt(saved.context_token_budget, 10) || 16000;
+  autoCompactEnabled = saved.auto_compact !== false;
+  autoCompactThreshold = Number.parseInt(saved.auto_compact_threshold, 10) || 70;
+  if (autoCompactInput) autoCompactInput.checked = autoCompactEnabled;
+  if (autoCompactThresholdInput) {
+    autoCompactThresholdInput.value = String(autoCompactThreshold);
+  }
   refreshWeather();
   ttsAutoPlayInput.disabled = !(
     "speechSynthesis" in window
@@ -3596,22 +3798,34 @@ document.addEventListener("keydown", (event) => {
 welcomeSetup.addEventListener("click", () => openSettings());
 document.querySelector("#settings-close").addEventListener("click", closeSettings);
 document.querySelector("#settings-cancel").addEventListener("click", closeSettings);
-settingsTabs.forEach((tab, index) => {
+settingsTabs.forEach((tab) => {
   tab.addEventListener("click", () => activateSettingsTab(tab.dataset.settingsTab));
   tab.addEventListener("keydown", (event) => {
     const keys = ["ArrowDown", "ArrowRight", "ArrowUp", "ArrowLeft", "Home", "End"];
     if (!keys.includes(event.key)) return;
     event.preventDefault();
+    const available = visibleSettingsTabs();
+    const index = available.indexOf(tab);
+    if (index < 0 || !available.length) return;
     let nextIndex = index;
-    if (event.key === "ArrowDown" || event.key === "ArrowRight") nextIndex = (index + 1) % settingsTabs.length;
-    if (event.key === "ArrowUp" || event.key === "ArrowLeft") nextIndex = (index - 1 + settingsTabs.length) % settingsTabs.length;
+    if (event.key === "ArrowDown" || event.key === "ArrowRight") nextIndex = (index + 1) % available.length;
+    if (event.key === "ArrowUp" || event.key === "ArrowLeft") nextIndex = (index - 1 + available.length) % available.length;
     if (event.key === "Home") nextIndex = 0;
-    if (event.key === "End") nextIndex = settingsTabs.length - 1;
-    const nextTab = settingsTabs[nextIndex];
+    if (event.key === "End") nextIndex = available.length - 1;
+    const nextTab = available[nextIndex];
     activateSettingsTab(nextTab.dataset.settingsTab);
     nextTab.focus();
   });
 });
+settingsFilter?.addEventListener("input", () => {
+  const query = settingsFilter.value.trim().toLocaleLowerCase("it");
+  for (const tab of settingsTabs) {
+    const matches = !query || tab.textContent.toLocaleLowerCase("it").includes(query);
+    tab.hidden = !settingsTabAllowed(tab) || !matches;
+  }
+  updateSettingsGroupVisibility();
+});
+void loadSessionPermissions();
 document.querySelector("#launcher-open").addEventListener("click", openLauncher);
 launcherInput.addEventListener("input", () => {
   launcherSelection = 0;
@@ -3916,10 +4130,226 @@ async function loadSecuritySettings() {
     const session = await response.json();
     if (!response.ok) throw new Error(session.error || "Stato della protezione non disponibile.");
     renderSecuritySettings(session);
+    applySession(session);
   } catch (error) {
     securityStatus.textContent = error.message;
   }
 }
+
+const roleLabels = {
+  admin: "Amministratore",
+  user: "Utente",
+  visitor: "Ospite",
+};
+const roleDefaults = {
+  admin: null,
+  user: ["chat", "settings"],
+  visitor: ["chat"],
+};
+
+function renderUserPermissions(selected = null) {
+  if (!userPermissionsBox) return;
+  const role = userRoleSelect?.value || "user";
+  const chosen = selected ?? roleDefaults[role] ?? ["chat"];
+  const isAdmin = role === "admin";
+  if (!permissionCatalog.length) {
+    userPermissionsBox.textContent = "Caricamento dei permessi...";
+    return;
+  }
+  userPermissionsBox.replaceChildren(...permissionCatalog.map((item) => {
+    const label = document.createElement("label");
+    label.className = "user-permission";
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.value = item.key;
+    checkbox.checked = isAdmin || chosen.includes(item.key);
+    checkbox.disabled = isAdmin;
+    const text = document.createElement("span");
+    const name = document.createElement("strong");
+    name.textContent = item.label || item.key;
+    const detail = document.createElement("small");
+    detail.textContent = item.description || "";
+    text.append(name, detail);
+    label.append(checkbox, text);
+    return label;
+  }));
+}
+
+function renderUserList(users) {
+  if (!userList) return;
+  if (!users.length) {
+    userList.textContent = "Nessun utente configurato.";
+    return;
+  }
+  userList.replaceChildren(...users.map((user) => {
+    const item = document.createElement("li");
+    item.className = "user-row";
+    const info = document.createElement("div");
+    const name = document.createElement("strong");
+    name.textContent = user.username;
+    if (sessionUser?.username === user.username) {
+      const badge = document.createElement("small");
+      badge.textContent = " · tu";
+      name.append(badge);
+    }
+    const detail = document.createElement("small");
+    const count = (user.permissions || []).length;
+    detail.textContent = `${roleLabels[user.role] || user.role}`
+      + ` · ${count} permess${count === 1 ? "o" : "i"}`
+      + (user.env ? " · password dall'ambiente" : "");
+    info.append(name, detail);
+    const actions = document.createElement("div");
+    actions.className = "user-row-actions";
+    if (!user.env) {
+      const edit = document.createElement("button");
+      edit.type = "button";
+      edit.className = "telegram-action";
+      edit.textContent = "Modifica";
+      edit.addEventListener("click", () => startEditUser(user));
+      actions.append(edit);
+      if (sessionUser?.username !== user.username) {
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "telegram-action telegram-disconnect";
+        remove.textContent = "Elimina";
+        remove.addEventListener("click", () => deleteUser(user.username));
+        actions.append(remove);
+      }
+    }
+    item.append(info, actions);
+    return item;
+  }));
+}
+
+function applyUserPayload(payload) {
+  if (Array.isArray(payload.permission_catalog) && payload.permission_catalog.length) {
+    permissionCatalog = payload.permission_catalog;
+  }
+  const users = Array.isArray(payload.users) ? payload.users : [];
+  renderUserList(users);
+  if (!editingUsername) renderUserPermissions();
+  const adminCount = users.filter((user) => user.role === "admin").length;
+  usersStatus.textContent = `${users.length} utent${users.length === 1 ? "e" : "i"}`
+    + ` · ${adminCount} amministrator${adminCount === 1 ? "e" : "i"}.`;
+}
+
+async function loadUsers() {
+  if (!userList) return;
+  usersStatus.textContent = "Caricamento utenti...";
+  try {
+    const response = await fetch("/api/users");
+    const result = await readJsonResponse(response, "Utenti non disponibili.");
+    if (!response.ok) throw new Error(result.error || "Utenti non disponibili.");
+    applyUserPayload(result);
+  } catch (error) {
+    usersStatus.textContent = error.message;
+  }
+}
+
+function resetUserForm() {
+  editingUsername = null;
+  if (userUsernameInput) {
+    userUsernameInput.value = "";
+    userUsernameInput.disabled = false;
+  }
+  if (userPasswordInput) {
+    userPasswordInput.value = "";
+    userPasswordInput.disabled = false;
+  }
+  if (userRoleSelect) userRoleSelect.value = "user";
+  if (userFormTitle) userFormTitle.textContent = "Nuovo utente";
+  if (userSaveButton) userSaveButton.textContent = "Crea utente";
+  if (userResetButton) userResetButton.hidden = true;
+  if (userFormHelp) {
+    userFormHelp.textContent = "Scegli ruolo e permessi. L'amministratore ha sempre tutti i permessi.";
+  }
+  renderUserPermissions();
+}
+
+function startEditUser(user) {
+  editingUsername = user.username;
+  if (userUsernameInput) {
+    userUsernameInput.value = user.username;
+    userUsernameInput.disabled = true;
+  }
+  if (userPasswordInput) userPasswordInput.value = "";
+  if (userRoleSelect) userRoleSelect.value = user.role;
+  renderUserPermissions(user.permissions || []);
+  if (userFormTitle) userFormTitle.textContent = `Modifica ${user.username}`;
+  if (userSaveButton) userSaveButton.textContent = "Salva modifiche";
+  if (userResetButton) userResetButton.hidden = false;
+  if (userFormHelp) {
+    userFormHelp.textContent = "Lascia la password vuota per non cambiarla. Cambiarla chiude le sessioni di questo utente.";
+  }
+  userUsernameInput?.focus();
+}
+
+async function saveUser() {
+  if (!userSaveButton) return;
+  const username = editingUsername || (userUsernameInput?.value || "").trim();
+  const password = userPasswordInput?.value || "";
+  const role = userRoleSelect?.value || "user";
+  const permissions = [...(userPermissionsBox?.querySelectorAll("input:checked") || [])]
+    .map((box) => box.value);
+  if (!username) {
+    usersStatus.textContent = "Inserisci un nome utente.";
+    return;
+  }
+  if (!editingUsername && password.length < 8) {
+    usersStatus.textContent = "La password deve avere almeno 8 caratteri.";
+    return;
+  }
+  userSaveButton.disabled = true;
+  try {
+    const body = {
+      action: editingUsername ? "update" : "create",
+      username,
+      role,
+      permissions,
+    };
+    if (password) body.password = password;
+    const response = await fetch("/api/users", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const result = await readJsonResponse(response, "Impossibile salvare l'utente.");
+    if (!response.ok) throw new Error(result.error || "Impossibile salvare l'utente.");
+    const message = editingUsername ? "Utente aggiornato." : "Utente creato.";
+    applyUserPayload(result);
+    resetUserForm();
+    usersStatus.textContent = message;
+  } catch (error) {
+    usersStatus.textContent = error.message;
+  } finally {
+    userSaveButton.disabled = false;
+  }
+}
+
+async function deleteUser(username) {
+  if (!window.confirm(`Eliminare l'utente “${username}”?`)) return;
+  try {
+    const response = await fetch("/api/users", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "delete", username }),
+    });
+    const result = await readJsonResponse(response, "Impossibile eliminare l'utente.");
+    if (!response.ok) throw new Error(result.error || "Impossibile eliminare l'utente.");
+    applyUserPayload(result);
+    usersStatus.textContent = "Utente eliminato.";
+  } catch (error) {
+    usersStatus.textContent = error.message;
+  }
+}
+
+userRoleSelect?.addEventListener("change", () => renderUserPermissions());
+userSaveButton?.addEventListener("click", () => void saveUser());
+userResetButton?.addEventListener("click", resetUserForm);
+
+document.querySelector("#settings-tab-users")?.addEventListener("click", () => {
+  void loadUsers();
+});
 
 async function sendSecurityPassword(body) {
   const response = await fetch("/api/password", {
@@ -4358,11 +4788,16 @@ settingsForm.addEventListener("submit", async (event) => {
         fallback_model: fallbackModelInput.value.trim(),
         daily_token_budget: Number.parseInt(dailyTokenBudgetInput.value, 10) || 0,
         context_token_budget: Number.parseInt(contextTokenBudgetInput.value, 10) || 16000,
+        auto_compact: autoCompactInput ? autoCompactInput.checked : true,
+        auto_compact_threshold: Number.parseInt(autoCompactThresholdInput?.value, 10) || 70,
       }),
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || "Configurazione non riuscita.");
     apiKeyInput.value = "";
+    contextTokenBudget = Number.parseInt(contextTokenBudgetInput.value, 10) || 16000;
+    autoCompactEnabled = autoCompactInput ? autoCompactInput.checked : true;
+    autoCompactThreshold = Number.parseInt(autoCompactThresholdInput?.value, 10) || 70;
     configuredProviders.add(providerSelect.value);
     savedModels[providerSelect.value] = modelInput.value.trim();
     apiKeyInput.placeholder = apiKeyPlaceholder(providerSelect.value);
@@ -4400,6 +4835,7 @@ const chatCommands = [
   { name: "/copia", hint: "Copia la conversazione negli appunti" },
   { name: "/esporta", hint: "Scarica la conversazione in Markdown" },
   { name: "/riassumi", hint: "Riassumi la conversazione in punti" },
+  { name: "/compatta", hint: "Comprimi i messaggi vecchi per liberare contesto" },
   { name: "/azioni", hint: "Estrai azioni e prossimi passi" },
   { name: "/nuova", hint: "Apri una nuova conversazione" },
   { name: "/aiuto", hint: "Elenca i comandi disponibili" },
@@ -4527,6 +4963,10 @@ async function handleChatCommand(rawText) {
   const argument = rest.join(" ").trim();
   if (!chatCommands.some((command) => command.name === name)) return false;
   welcome.hidden = true;
+  if (name === "/compatta") {
+    await compactConversation({ force: true });
+    return true;
+  }
   if (name === "/copia" || name === "/esporta") {
     const transcript = messages
       .filter((message) => ["user", "assistant"].includes(message.role) && message.content)
@@ -4842,6 +5282,7 @@ async function sendChatMessage(messageText, attachments = [], mode = null) {
     "Modifica", "Modifica questo messaggio e riparti da qui",
     () => editMessage(userMessage),
   );
+  await maybeAutoCompactChat();
   await requestReply(messages, mode);
 }
 

@@ -110,6 +110,73 @@ HOST = "127.0.0.1"
 CONTEXT_BUDGET_DEFAULT = 16000
 CONTEXT_BUDGET_MIN = 2000
 CONTEXT_BUDGET_MAX = 200000
+AUTO_COMPACT_DEFAULT = True
+AUTO_COMPACT_THRESHOLD_DEFAULT = 70
+AUTO_COMPACT_THRESHOLD_MIN = 30
+AUTO_COMPACT_THRESHOLD_MAX = 95
+COMPACT_KEEP_RECENT_DEFAULT = 8
+# Quale permesso serve per cambiare ogni gruppo di impostazioni. I campi non
+# elencati rientrano nelle preferenze personali ("settings").
+CONFIG_FIELD_PERMISSIONS = {
+    "provider": "connection",
+    "model": "connection",
+    "api_key": "connection",
+    "base_url": "connection",
+    "models": "connection",
+    "fallback_provider": "connection",
+    "fallback_model": "connection",
+    "terminal_enabled": "tools",
+    "approval_mode": "tools",
+    "workspace": "tools",
+    "mcp_servers": "tools",
+    "claude_plugins": "plugins",
+    "plugin_sources": "plugins",
+}
+POST_PATH_PERMISSIONS = {
+    "/api/chat": "chat",
+    "/api/workflows": "chat",
+    "/api/planner": "chat",
+    "/api/reminders": "chat",
+    "/api/extract": "chat",
+    "/api/transcribe": "chat",
+    "/api/world": "chat",
+    "/api/godseye": "chat",
+    "/api/hub": "chat",
+    "/api/machine": "chat",
+    "/api/plugins": "plugins",
+    "/api/mcp": "plugins",
+    "/api/telegram": "integrations",
+    "/api/google-calendar": "integrations",
+    "/api/api-keys": "integrations",
+    "/api/maintenance": "updates",
+    "/api/provider-test": "connection",
+    "/api/password": "security",
+    "/api/users": "users",
+    "/api/chat/compact": "chat",
+}
+GET_PATH_PERMISSIONS = {
+    "/api/users": "users",
+    "/api/plugins": "plugins",
+    "/api/mcp": "plugins",
+    "/api/doctor": "updates",
+    "/api/api-keys": "integrations",
+    "/api/telegram": "integrations",
+}
+
+
+def filter_config_submission(data, permissions):
+    """Tiene solo i campi che l'utente può cambiare; il resto resta com'è."""
+    if not isinstance(data, dict):
+        return {}, []
+    allowed = {}
+    locked = []
+    for key, value in data.items():
+        required = CONFIG_FIELD_PERMISSIONS.get(key, "settings")
+        if required in permissions:
+            allowed[key] = value
+        else:
+            locked.append(key)
+    return allowed, sorted(set(locked))
 DAILY_TOKEN_BUDGET_MAX = 50_000_000
 PORT = int(os.environ.get("PORT", "8000"))
 MAX_BODY_SIZE = 56 * 1024 * 1024
@@ -2543,6 +2610,140 @@ def trim_chat_context(messages, budget_tokens=CONTEXT_BUDGET_DEFAULT):
     return selected
 
 
+def _message_token_cost(message):
+    content = message.get("content")
+    cost = max(1, len(content or "") // 4) + 8
+    for attachment in message.get("attachments") or []:
+        if not isinstance(attachment, dict):
+            continue
+        if attachment.get("kind") == "text":
+            cost += max(1, len(attachment.get("content") or "") // 4)
+        elif attachment.get("kind") == "image":
+            cost += 900
+    return cost
+
+
+def estimate_chat_tokens(messages):
+    """Stima locale dei token di una conversazione (circa 4 caratteri)."""
+    return sum(_message_token_cost(message) for message in messages or [])
+
+
+def _compaction_line(message):
+    text = " ".join((message.get("content") or "").split())
+    names = [
+        attachment.get("name")
+        for attachment in message.get("attachments") or []
+        if isinstance(attachment, dict) and attachment.get("name")
+    ]
+    if names:
+        text = f"{text} [allegati: {', '.join(names)}]".strip()
+    if len(text) > 320:
+        text = text[:317].rstrip() + "…"
+    label = "Utente" if message.get("role") == "user" else "NOKK"
+    return f"- {label}: {text or '(messaggio vuoto)'}"
+
+
+def compact_chat_messages(
+    messages,
+    budget_tokens=CONTEXT_BUDGET_DEFAULT,
+    threshold_percent=AUTO_COMPACT_THRESHOLD_DEFAULT,
+    keep_recent=COMPACT_KEEP_RECENT_DEFAULT,
+    force=False,
+):
+    """Sostituisce i messaggi centrali con un riepilogo compatto.
+
+    Conserva la prima richiesta e la coda recente (compreso l'ultimo turno) e
+    riassume in modo deterministico il resto, senza chiamare il provider.
+    Restituisce anche i conteggi prima/dopo, così l'interfaccia può mostrare
+    che la chat è stata compattata automaticamente.
+    """
+    if not isinstance(messages, list) or not messages:
+        return {
+            "messages": [], "compacted": False, "removed": 0,
+            "tokens_before": 0, "tokens_after": 0, "summary": "",
+        }
+    try:
+        budget = int(budget_tokens)
+    except (TypeError, ValueError):
+        budget = CONTEXT_BUDGET_DEFAULT
+    budget = max(CONTEXT_BUDGET_MIN, min(budget, CONTEXT_BUDGET_MAX))
+    try:
+        threshold = int(threshold_percent)
+    except (TypeError, ValueError):
+        threshold = AUTO_COMPACT_THRESHOLD_DEFAULT
+    threshold = max(
+        AUTO_COMPACT_THRESHOLD_MIN, min(threshold, AUTO_COMPACT_THRESHOLD_MAX)
+    )
+    try:
+        keep_recent = int(keep_recent)
+    except (TypeError, ValueError):
+        keep_recent = COMPACT_KEEP_RECENT_DEFAULT
+    keep_recent = max(4, min(keep_recent, 24))
+    before = estimate_chat_tokens(messages)
+    if not force and before <= int(budget * threshold / 100):
+        return {
+            "messages": messages, "compacted": False, "removed": 0,
+            "tokens_before": before, "tokens_after": before, "summary": "",
+        }
+    first_index = next(
+        (index for index, message in enumerate(messages)
+         if message.get("role") == "user"),
+        None,
+    )
+    tail_start = max(0, len(messages) - keep_recent)
+    head = []
+    if first_index is not None and first_index < tail_start:
+        head = [messages[first_index]]
+        middle = messages[first_index + 1:tail_start]
+    else:
+        middle = messages[:tail_start]
+    tail = messages[tail_start:]
+    if not middle:
+        return {
+            "messages": messages, "compacted": False, "removed": 0,
+            "tokens_before": before, "tokens_after": before, "summary": "",
+        }
+    kept_tokens = estimate_chat_tokens(head + tail)
+    digest_tokens = max(200, budget - kept_tokens - 120)
+    digest_chars = min(digest_tokens * 4, 16000)
+    lines = []
+    used = 0
+    for message in reversed(middle):
+        line = _compaction_line(message)
+        if used + len(line) + 1 > digest_chars:
+            break
+        lines.append(line)
+        used += len(line) + 1
+    lines.reverse()
+    remitted = len(middle) - len(lines)
+    header = (
+        "Riepilogo compatto della conversazione precedente "
+        f"({len(middle)} messaggi, compattati automaticamente per restare nel "
+        "limite di contesto)."
+    )
+    if remitted > 0:
+        header += (
+            f" I {remitted} messaggi più vecchi sono stati omessi: chiedi "
+            "all'utente se serve un dettaglio che non trovi qui."
+        )
+    summary = header + "\n\n" + "\n".join(lines)
+    summary_message = {"role": "assistant", "content": summary}
+    compacted = head + [summary_message] + tail
+    after = estimate_chat_tokens(compacted)
+    while after > budget and len(lines) > 1:
+        lines.pop(0)
+        summary_message["content"] = header + "\n\n" + "\n".join(lines)
+        after = estimate_chat_tokens(compacted)
+    return {
+        "messages": compacted,
+        "compacted": True,
+        "removed": len(middle),
+        "tokens_before": before,
+        "tokens_after": after,
+        "summary": summary_message["content"],
+    }
+
+
 def validate_config(
     provider,
     model,
@@ -2571,6 +2772,8 @@ def validate_config(
     fallback_model="",
     claude_plugins=None,
     plugin_sources=None,
+    auto_compact=AUTO_COMPACT_DEFAULT,
+    auto_compact_threshold=AUTO_COMPACT_THRESHOLD_DEFAULT,
 ):
     if not isinstance(provider, str) or provider not in PROVIDERS:
         raise ValueError("Provider non supportato nel file di configurazione.")
@@ -2680,6 +2883,19 @@ def validate_config(
         or not 0 <= daily_token_budget <= DAILY_TOKEN_BUDGET_MAX
     ):
         raise ValueError("Il limite token giornaliero non è valido.")
+    if not isinstance(auto_compact, bool):
+        raise ValueError("Impostazione di compattazione automatica non valida.")
+    if (
+        not isinstance(auto_compact_threshold, int)
+        or isinstance(auto_compact_threshold, bool)
+        or not AUTO_COMPACT_THRESHOLD_MIN
+        <= auto_compact_threshold
+        <= AUTO_COMPACT_THRESHOLD_MAX
+    ):
+        raise ValueError(
+            "La soglia di compattazione deve stare tra "
+            f"{AUTO_COMPACT_THRESHOLD_MIN} e {AUTO_COMPACT_THRESHOLD_MAX}%."
+        )
     fallback_provider = (fallback_provider or "").strip()
     fallback_model = (fallback_model or "").strip()
     if bool(fallback_provider) != bool(fallback_model):
@@ -2728,6 +2944,8 @@ def validate_config(
         "fallback_model": fallback_model,
         "claude_plugins": saved_claude_plugins,
         "plugin_sources": saved_plugin_sources,
+        "auto_compact": auto_compact,
+        "auto_compact_threshold": auto_compact_threshold,
     }
 
 
@@ -2760,6 +2978,8 @@ def default_config():
         "fallback_model": "",
         "claude_plugins": [],
         "plugin_sources": [],
+        "auto_compact": AUTO_COMPACT_DEFAULT,
+        "auto_compact_threshold": AUTO_COMPACT_THRESHOLD_DEFAULT,
     }
 
 
@@ -2812,6 +3032,10 @@ def load_config_file():
             fallback_model=saved.get("fallback_model", ""),
             claude_plugins=saved.get("claude_plugins", []),
             plugin_sources=saved.get("plugin_sources", []),
+            auto_compact=saved.get("auto_compact", AUTO_COMPACT_DEFAULT),
+            auto_compact_threshold=saved.get(
+                "auto_compact_threshold", AUTO_COMPACT_THRESHOLD_DEFAULT
+            ),
         )
     except ValueError as error:
         raise RuntimeError(f"File di configurazione non valido: {error}") from error
@@ -5556,6 +5780,7 @@ def run_chat_job(job_id, messages, active_config, mode=None):
                     tool_content = tool_result["output"]
                 elif (
                     active_config.get("app_tools_enabled", True)
+                    and call["name"] not in excluded_app_tools
                     and call["name"] in {tool["name"] for tool in APP_TOOLS}
                 ):
                     try:
@@ -9786,18 +10011,64 @@ class AppHandler(BaseHTTPRequestHandler):
                 return value
         return ""
 
-    def _basic_credentials_ok(self):
-        """Le chiavi API e gli script possono usare l'header Basic."""
+    def _basic_user(self):
+        """Utente autenticato con l'header Basic, per script e chiavi API."""
         header = self.headers.get("Authorization", "")
         scheme, _, value = header.partition(" ")
         if scheme.lower() != "basic" or not value.strip():
-            return False
+            return None
         try:
             decoded = base64.b64decode(value.strip(), validate=True).decode("utf-8")
         except (binascii.Error, UnicodeDecodeError, ValueError):
-            return False
+            return None
         username, _, password = decoded.partition(":")
-        return AUTH.verify(username, password)
+        return AUTH.authenticate(username, password)
+
+    def _basic_credentials_ok(self):
+        return self._basic_user() is not None
+
+    def _current_user(self):
+        """Utente della sessione; in locale senza password vale l'amministratore."""
+        if not AUTH.enabled:
+            return {
+                "username": AUTH.username,
+                "role": web_auth.ROLE_ADMIN,
+                "permissions": list(web_auth.PERMISSIONS),
+                "local": True,
+            }
+        user = AUTH.session_profile(
+            self._cookie_value(web_auth.SESSION_COOKIE)
+        )
+        if user is not None:
+            return user
+        return self._basic_user()
+
+    def _permissions(self):
+        user = self._current_user()
+        if not user:
+            return set()
+        if user.get("role") == web_auth.ROLE_ADMIN:
+            return set(web_auth.PERMISSIONS)
+        return {
+            permission for permission in user.get("permissions") or []
+            if permission in web_auth.PERMISSIONS
+        }
+
+    def _require_permission(self, permission):
+        if permission in self._permissions():
+            return True
+        self._send_json(
+            403,
+            {
+                "error": "Il tuo utente non ha il permesso per questa operazione.",
+                "permission": permission,
+            },
+        )
+        return False
+
+    def _enforce_path_permission(self, mapping, path):
+        permission = mapping.get(path)
+        return permission is None or self._require_permission(permission)
 
     def _is_authenticated(self):
         if not AUTH.enabled:
@@ -9813,8 +10084,17 @@ class AppHandler(BaseHTTPRequestHandler):
             or path.startswith(API_PREFIX)
         )
 
-    def _session_cookie(self):
-        token = AUTH.issue_session()
+    def _is_forwarded(self):
+        """True quando la richiesta arriva da Internet (tunnel o proxy)."""
+        return bool(
+            self.headers.get("CF-Connecting-IP")
+            or self.headers.get("X-Forwarded-For")
+            or self.headers.get("X-Forwarded-Proto")
+            or self.headers.get("Forwarded")
+        )
+
+    def _session_cookie(self, username=None):
+        token = AUTH.issue_session(username)
         if not token:
             return ""
         value = (
@@ -9871,22 +10151,29 @@ class AppHandler(BaseHTTPRequestHandler):
         if not isinstance(username, str) or not isinstance(password, str):
             self._send_json(400, {"error": "Richiesta di accesso non valida."})
             return
-        if not AUTH.verify(username.strip(), password):
+        user = AUTH.authenticate(username.strip(), password)
+        if user is None:
             AUTH.fail(identity)
-            self._send_json(401, {"error": "Password errata."})
+            self._send_json(401, {"error": "Nome utente o password errati."})
             return
         AUTH.reset(identity)
-        self._record_login()
+        self._record_login(user["username"])
         self._send_json(
             200,
-            {"ok": True, "username": AUTH.username},
-            [("Set-Cookie", self._session_cookie())],
+            {
+                "ok": True,
+                "username": user["username"],
+                "role": user["role"],
+                "permissions": user["permissions"],
+            },
+            [("Set-Cookie", self._session_cookie(user["username"]))],
         )
 
-    def _record_login(self):
+    def _record_login(self, username=None):
         AUTH.record_login(
             self._client_identity(),
             web_auth.describe_platform(self.headers.get("User-Agent", "")),
+            username=username,
         )
 
     def _handle_logout(self, data=None):
@@ -9909,45 +10196,111 @@ class AppHandler(BaseHTTPRequestHandler):
 
     def _handle_session(self):
         authenticated = self._is_authenticated()
+        user = self._current_user() if authenticated else None
         self._send_json(
             200,
             {
                 "enabled": AUTH.enabled,
                 "authenticated": authenticated,
-                "username": AUTH.username,
+                "username": user["username"] if user else AUTH.username,
+                "user": user,
+                "permissions": list(self._permissions()) if authenticated else [],
+                "role": user.get("role") if user else None,
                 "source": AUTH.source,
                 "editable": AUTH.editable,
                 "min_length": web_auth.MIN_PASSWORD_LENGTH,
+                "roles": [
+                    {"key": role, "label": web_auth.ROLE_LABELS[role]}
+                    for role in web_auth.ROLES
+                ],
+                "permission_catalog": list(web_auth.PERMISSION_CATALOG),
                 "logins": AUTH.login_history() if authenticated else [],
             },
         )
 
+    def _users_payload(self):
+        return {
+            "users": AUTH.list_users(),
+            "roles": [
+                {"key": role, "label": web_auth.ROLE_LABELS[role]}
+                for role in web_auth.ROLES
+            ],
+            "permission_catalog": list(web_auth.PERMISSION_CATALOG),
+            "max_users": web_auth.MAX_USERS,
+            "editable": AUTH.editable,
+        }
+
+    def _handle_users(self, data=None):
+        if data is None:
+            self._send_json(200, self._users_payload())
+            return
+        action = data.get("action")
+        if action == "create":
+            AUTH.create_user(
+                data.get("username"),
+                data.get("password"),
+                data.get("role", web_auth.ROLE_USER),
+                data.get("permissions"),
+            )
+        elif action == "update":
+            username = data.get("username")
+            if not isinstance(username, str) or not username.strip():
+                raise ValueError("Indica l'utente da modificare.")
+            AUTH.update_user(
+                username.strip(),
+                role=data.get("role"),
+                permissions=(
+                    data.get("permissions")
+                    if "permissions" in data else None
+                ),
+                password=data.get("password") or None,
+            )
+        elif action == "delete":
+            username = data.get("username")
+            if not isinstance(username, str) or not username.strip():
+                raise ValueError("Indica l'utente da eliminare.")
+            current = self._current_user() or {}
+            if username.strip() == current.get("username"):
+                raise ValueError("Non puoi eliminare l'utente con cui sei entrato.")
+            AUTH.delete_user(username.strip())
+        else:
+            raise ValueError("Azione sugli utenti non valida.")
+        payload = self._users_payload()
+        payload["ok"] = True
+        self._send_json(200, payload)
+
     def _handle_password(self, data):
         action = data.get("action")
-        if not AUTH.editable:
-            raise ValueError(
-                "La password dell'hosting arriva da APP_PASSWORD: "
-                "cambiala tra i segreti del servizio e riavvia il deploy."
-            )
+        current_user = self._current_user() or {}
         if action == "set":
+            if not AUTH.editable and current_user.get("env"):
+                raise ValueError(
+                    "La password dell'amministratore è impostata dall'ambiente: "
+                    "cambiala lì e riavvia NOKK."
+                )
             try:
-                AUTH.set_password(data.get("password"))
+                AUTH.set_password(
+                    data.get("password"), current_user.get("username")
+                )
             except web_auth.PasswordError as error:
                 raise ValueError(str(error)) from None
             self._send_json(
                 200,
-                {"ok": True, "message": "Password attiva: serve per entrare da ora in poi."},
-                [("Set-Cookie", self._session_cookie())],
+                {"ok": True, "message": "Password aggiornata."},
+                [("Set-Cookie", self._session_cookie(current_user.get("username")))],
             )
             return
         if action == "clear":
             current = data.get("current_password")
-            if not AUTH.verify(AUTH.username, current if isinstance(current, str) else ""):
+            if not AUTH.verify(
+                current_user.get("username"),
+                current if isinstance(current, str) else "",
+            ):
                 raise ValueError("Password attuale non corretta.")
             AUTH.clear_password()
             self._send_json(
                 200,
-                {"ok": True, "message": "Protezione disattivata."},
+                {"ok": True, "message": "Protezione disattivata per tutti gli utenti."},
                 [("Set-Cookie", self._expired_cookie())],
             )
             return
@@ -10007,6 +10360,13 @@ class AppHandler(BaseHTTPRequestHandler):
             return
         if self.path.split("?", 1)[0] == "/api/session":
             self._handle_session()
+            return
+        if not self._enforce_path_permission(
+            GET_PATH_PERMISSIONS, self.path.split("?", 1)[0]
+        ):
+            return
+        if self.path.split("?", 1)[0] == "/api/users":
+            self._handle_users()
             return
         if self.path.startswith(API_PREFIX):
             self._handle_api_get()
@@ -10116,6 +10476,8 @@ class AppHandler(BaseHTTPRequestHandler):
                     "alerts_enabled": config["alerts_enabled"],
                     "alerts_disk_percent": config["alerts_disk_percent"],
                     "alerts_memory_percent": config["alerts_memory_percent"],
+                    "auto_compact": config["auto_compact"],
+                    "auto_compact_threshold": config["auto_compact_threshold"],
                     "workflows": list(workflows),
                 }
             self._send_json(200, public_config)
@@ -10408,6 +10770,7 @@ class AppHandler(BaseHTTPRequestHandler):
             "/api/world", "/api/godseye", "/api/hub", "/api/maintenance",
             "/api/provider-test", "/api/machine", "/api/login",
             "/api/password", "/api/plugins", "/api/mcp",
+            "/api/users", "/api/chat/compact",
         } and not approval_match and not cancel_match:
             self._send_json(404, {"error": "Endpoint non trovato."})
             return
@@ -10415,6 +10778,15 @@ class AppHandler(BaseHTTPRequestHandler):
             data = self._read_json()
             if not isinstance(data, dict):
                 raise ValueError("Il corpo della richiesta deve essere un oggetto JSON.")
+            required_permission = POST_PATH_PERMISSIONS.get(self.path)
+            if required_permission is not None and not self._require_permission(
+                required_permission
+            ):
+                return
+            if (approval_match or cancel_match) and not self._require_permission(
+                "chat"
+            ):
+                return
             if self.path == "/api/login":
                 self._handle_login(data)
                 return
@@ -10429,6 +10801,10 @@ class AppHandler(BaseHTTPRequestHandler):
                 self._mcp_action(data)
             elif self.path == "/api/config":
                 self._save_config(data)
+            elif self.path == "/api/users":
+                self._handle_users(data)
+            elif self.path == "/api/chat/compact":
+                self._compact_chat(data)
             elif self.path == "/api/world":
                 self._send_world(data)
             elif self.path == "/api/godseye":
@@ -10807,6 +11183,7 @@ class AppHandler(BaseHTTPRequestHandler):
     def _save_config(self, data):
         with config_lock:
             current_config = config.copy()
+        data, locked_fields = filter_config_submission(data, self._permissions())
         provider = data.get("provider", current_config["provider"])
         model = data.get("model", current_config["model"])
         if provider not in PROVIDERS:
@@ -10905,6 +11282,15 @@ class AppHandler(BaseHTTPRequestHandler):
             plugin_sources=data.get(
                 "plugin_sources", current_config.get("plugin_sources", [])
             ),
+            auto_compact=data.get(
+                "auto_compact", current_config.get("auto_compact", AUTO_COMPACT_DEFAULT)
+            ),
+            auto_compact_threshold=data.get(
+                "auto_compact_threshold",
+                current_config.get(
+                    "auto_compact_threshold", AUTO_COMPACT_THRESHOLD_DEFAULT
+                ),
+            ),
         )
         with config_lock:
             try:
@@ -10919,7 +11305,45 @@ class AppHandler(BaseHTTPRequestHandler):
                 })
                 return
             config.update(new_config)
-        self._send_json(200, {"ok": True})
+        self._send_json(
+            200,
+            {
+                "ok": True,
+                "locked": locked_fields,
+                "message": (
+                    "Alcune impostazioni non sono modificabili con il tuo "
+                    "utente e sono rimaste invariate."
+                    if locked_fields else "Impostazioni salvate."
+                ),
+            },
+        )
+
+    def _compact_chat(self, data):
+        messages = data.get("messages")
+        if not isinstance(messages, list) or not 1 <= len(messages) <= 200:
+            raise ValueError("La conversazione deve contenere da 1 a 200 messaggi.")
+        for message in messages:
+            if (
+                not isinstance(message, dict)
+                or message.get("role") not in {"user", "assistant"}
+                or not isinstance(message.get("content"), str)
+            ):
+                raise ValueError("Messaggio non valido nella conversazione.")
+        with config_lock:
+            active_config = config.copy()
+        budget = data.get(
+            "budget", active_config.get("context_token_budget", CONTEXT_BUDGET_DEFAULT)
+        )
+        threshold = data.get(
+            "threshold",
+            active_config.get(
+                "auto_compact_threshold", AUTO_COMPACT_THRESHOLD_DEFAULT
+            ),
+        )
+        result = compact_chat_messages(
+            messages, budget, threshold, force=data.get("force") is True
+        )
+        self._send_json(200, result)
 
     def _save_hub(self, data):
         with hub_lock:
@@ -11352,11 +11776,16 @@ class AppHandler(BaseHTTPRequestHandler):
         mode = data.get("mode")
         if mode is not None and mode not in CHAT_MODES:
             raise ValueError("Modalità di risposta non supportata.")
+        permissions = self._permissions()
         with config_lock:
             active_config = config.copy()
         requested_provider = data.get("provider")
         requested_model = data.get("model")
         if requested_provider is not None or requested_model is not None:
+            if "connection" not in permissions:
+                raise ValueError(
+                    "Il tuo utente non può cambiare provider o modello."
+                )
             if (
                 not isinstance(requested_provider, str)
                 or not isinstance(requested_model, str)
@@ -11389,6 +11818,17 @@ class AppHandler(BaseHTTPRequestHandler):
             active_config["model"] = requested_model
             active_config["api_key"] = requested_key
         active_config = dict(active_config)
+        # I permessi riducono ciò che l'assistente può fare per questo utente,
+        # anche se la configurazione globale abilita terminale o plugin.
+        if "tools" not in permissions:
+            active_config["terminal_enabled"] = False
+            active_config["local_terminal"] = False
+            active_config["self_update_allowed"] = False
+        else:
+            active_config["self_update_allowed"] = True
+        if "plugins" not in permissions:
+            active_config["mcp_servers"] = []
+            active_config["claude_plugins"] = []
         # Lo streaming è il comportamento predefinito: il client può
         # disattivarlo solo inviando esplicitamente stream=false.
         active_config["stream"] = data.get("stream", True) is not False
@@ -11478,9 +11918,18 @@ class AppHandler(BaseHTTPRequestHandler):
             active_config["workspace"] = str(
                 Path(active_config["workspace"]).resolve()
             )
-        messages = trim_chat_context(
-            messages, active_config.get("context_token_budget", CONTEXT_BUDGET_DEFAULT)
+        context_budget = active_config.get(
+            "context_token_budget", CONTEXT_BUDGET_DEFAULT
         )
+        if active_config.get("auto_compact", AUTO_COMPACT_DEFAULT):
+            messages = compact_chat_messages(
+                messages,
+                context_budget,
+                active_config.get(
+                    "auto_compact_threshold", AUTO_COMPACT_THRESHOLD_DEFAULT
+                ),
+            )["messages"]
+        messages = trim_chat_context(messages, context_budget)
         job_id = uuid.uuid4().hex
         with chat_jobs_lock:
             _prune_chat_jobs_locked()
