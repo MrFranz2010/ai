@@ -817,6 +817,36 @@ fn encode_term(text: &str) -> String {
     out
 }
 
+/// Deezer: stessa idea, ma trova anche catalogo italiano che iTunes non ha.
+const DEEZER_SEARCH_URL: &str = "https://api.deezer.com/search";
+
+pub fn deezer_search_url(artist: &str, title: &str) -> Option<String> {
+    let title = title.trim();
+    if title.is_empty() {
+        return None;
+    }
+    let mut term = String::new();
+    if !artist.trim().is_empty() {
+        term.push_str(artist.trim());
+        term.push(' ');
+    }
+    term.push_str(title);
+    Some(format!(
+        "{DEEZER_SEARCH_URL}?q={}&limit=1",
+        encode_term(&term)
+    ))
+}
+
+/// Copertina a 500 px dalla prima risposta di Deezer.
+pub fn parse_deezer_cover(payload: &Value) -> Option<String> {
+    let track = payload.get("data")?.as_array()?.first()?;
+    let cover = track.get("album")?.get("cover_big")?.as_str()?.trim();
+    if cover.is_empty() {
+        return None;
+    }
+    Some(cover.to_owned())
+}
+
 /// Copertina a 600 px dalla prima risposta della ricerca.
 pub fn parse_cover_url(payload: &Value) -> Option<String> {
     let url = payload
@@ -838,6 +868,22 @@ struct CoverState {
     search_key: String,
     search_url: Option<String>,
     searching: bool,
+    /// La ricerca per questa traccia è già tornata (anche senza nulla).
+    searched: bool,
+}
+
+/// Cerca la copertina: prima Deezer (trova anche il catalogo italiano che
+/// iTunes non ha), poi iTunes. Va chiamata da un thread: usa la rete.
+pub fn search_cover(artist: &str, title: &str) -> Option<String> {
+    let first = deezer_search_url(artist, title)
+        .and_then(|url| crate::api::http_json(&url, Duration::from_secs(6)).ok())
+        .and_then(|payload| parse_deezer_cover(&payload));
+    if first.is_some() {
+        return first;
+    }
+    cover_search_url(artist, title)
+        .and_then(|url| crate::api::http_json(&url, Duration::from_secs(6)).ok())
+        .and_then(|payload| parse_cover_url(&payload))
 }
 
 fn drain_covers(rx: &Receiver<(String, Option<String>)>, state: &mut CoverState) {
@@ -845,6 +891,7 @@ fn drain_covers(rx: &Receiver<(String, Option<String>)>, state: &mut CoverState)
         if key == state.search_key {
             state.search_url = found;
             state.searching = false;
+            state.searched = true;
         }
     }
 }
@@ -863,15 +910,14 @@ fn prepare_music(
             state.search_key = key.clone();
             state.search_url = None;
             state.searching = false;
+            state.searched = false;
         }
         if state.search_url.is_none() && !state.searching {
             state.searching = true;
             let (artist, title) = (music.artist.clone(), music.title.clone());
             let tx = covers.clone();
             std::thread::spawn(move || {
-                let found = cover_search_url(&artist, &title)
-                    .and_then(|url| crate::api::http_json(&url, Duration::from_secs(6)).ok())
-                    .and_then(|payload| parse_cover_url(&payload));
+                let found = search_cover(&artist, &title);
                 let _ = tx.send((key, found));
             });
         }
@@ -908,6 +954,11 @@ fn prepare_music(
         None => {
             state.key.clear();
             state.art = None;
+            // Ricerca già tornata senza niente: dirlo, invece di lasciare
+            // l'errore del player che non c'entra più.
+            if !from_player && state.searched {
+                music.art_error = "copertina non trovata per questo brano".to_owned();
+            }
         }
     }
     music
@@ -1173,6 +1224,24 @@ mod tests {
         let accented = cover_search_url("Måneskin", "Città").expect("ricerca");
         assert!(accented.contains("Citt%C3%A0"), "{accented}");
         assert_eq!(cover_search_url("", "   "), None);
+    }
+
+    #[test]
+    fn deezer_is_asked_for_a_cover_too() {
+        let url = deezer_search_url("Paky", "Auto tedesca").expect("ricerca");
+        assert!(url.contains("q=Paky%20Auto%20tedesca"), "{url}");
+        let payload: Value = serde_json::from_str(
+            r#"{"data":[{"title":"Auto tedesca","album":{"cover_big":"https://cdn-images.dzcdn.net/images/cover/a77a/500x500-000000-80-0-0.jpg"}}],"total":1}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            parse_deezer_cover(&payload).as_deref(),
+            Some("https://cdn-images.dzcdn.net/images/cover/a77a/500x500-000000-80-0-0.jpg")
+        );
+        let empty: Value = serde_json::from_str(r#"{"data":[],"total":0}"#).unwrap();
+        assert_eq!(parse_deezer_cover(&empty), None);
+        let broken: Value = serde_json::from_str(r#"{"error":{"type":"Exception"}}"#).unwrap();
+        assert_eq!(parse_deezer_cover(&broken), None);
     }
 
     #[test]

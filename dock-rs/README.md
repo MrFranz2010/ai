@@ -60,10 +60,12 @@ tentativo dopo, e se la copertina non arriva il motivo compare scritto sotto il
 brano nella scheda Musica (oltre che con `NOKK_DOCK_DEBUG=1`).
 
 Se il player non offre una copertina leggibile il dock la **cerca per artista e
-titolo** (`itunes.apple.com/search`, la migliore corrispondenza, portata a 600
-px) su un thread suo: la copertina arriva lo stesso anche quando il flusso WinRT
-non si lascia convertire. La ricerca parte una volta per brano e non blocca né
-la barra né i dati. I pulsanti indietro/play-pausa/avanti chiamano gli
+titolo** su un thread suo: prima Deezer (`api.deezer.com/search`, copertina a
+500 px, trova anche il catalogo italiano che iTunes non ha), poi iTunes
+(`itunes.apple.com/search`, 600 px). Così la copertina arriva anche quando il
+flusso WinRT non si lascia convertire. La ricerca parte una volta per brano,
+non blocca né la barra né i dati, e se nessuna delle due trova niente la scheda
+lo dice (“copertina non trovata per questo brano”). I pulsanti indietro/play-pausa/avanti chiamano gli
 stessi controlli, quindi funzionano con Spotify, VLC, i browser e così via.
 
 ## Compilazione e avvio
