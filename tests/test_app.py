@@ -2394,6 +2394,7 @@ class AppRouteTests(unittest.TestCase):
             "daily_token_budget": 0,
             "fallback_provider": "",
             "fallback_model": "",
+            "claude_plugins": [],
         })
         if os.name != "nt":
             self.assertEqual(app.CONFIG_FILE.stat().st_mode & 0o777, 0o600)

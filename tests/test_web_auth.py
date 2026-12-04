@@ -214,6 +214,30 @@ class LoginGateTests(unittest.TestCase):
         self.assertEqual(logins[1]["platform"], "Windows · Chrome")
         self.assertIsInstance(logins[1]["at"], int)
 
+    def test_the_login_history_prefers_the_cloudflare_address(self):
+        browser = (
+            "Mozilla/5.0 (X11; Linux x86_64; rv:121.0) "
+            "Gecko/20100101 Firefox/121.0"
+        )
+        response, raw = self.request(
+            "POST",
+            "/api/login",
+            {"username": "nokk", "password": self.PASSWORD},
+            extra_headers={
+                "User-Agent": browser,
+                "CF-Connecting-IP": "203.0.113.7",
+                "X-Forwarded-For": "10.0.0.1, 198.51.100.9",
+            },
+        )
+        self.assertEqual(response.status, 200, raw)
+        cookie = self.login()
+        response, raw = self.request("GET", "/api/session", cookie=cookie)
+        self.assertEqual(response.status, 200)
+        logins = json.loads(raw)["logins"]
+        self.assertEqual(logins[0]["ip"], "127.0.0.1")
+        self.assertEqual(logins[1]["ip"], "203.0.113.7")
+        self.assertEqual(logins[1]["platform"], "Linux · Firefox")
+
     def test_wrong_password_is_rejected_and_limited(self):
         response, _ = self.request(
             "POST", "/api/login", {"username": "nokk", "password": "sbagliata"}
