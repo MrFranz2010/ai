@@ -643,25 +643,29 @@ fn percent_decode(text: &str) -> String {
 }
 
 /// Legge la copertina del brano: file locale oppure URL, poi la riduce a 128 px.
-pub fn load_artwork(url: &str) -> Option<Arc<Artwork>> {
+/// L'errore dice perché non c'è, così il dock lo può mostrare.
+pub fn load_artwork(url: &str) -> Result<Arc<Artwork>, String> {
     if url.is_empty() {
-        return None;
+        return Err("nessuna copertina dal lettore".to_owned());
     }
     let bytes = if let Some(path) = url.strip_prefix("file://") {
-        std::fs::read(percent_decode(path)).ok()?
+        std::fs::read(percent_decode(path)).map_err(|error| format!("file non leggibile: {error}"))?
     } else if url.starts_with("http://") || url.starts_with("https://") {
-        crate::api::http_bytes(url, Duration::from_secs(8)).ok()?
+        crate::api::http_bytes(url, Duration::from_secs(8))
+            .map_err(|error| format!("download non riuscito: {error}"))?
     } else {
-        return None;
+        return Err("indirizzo della copertina non riconosciuto".to_owned());
     };
-    let image = image::load_from_memory(&bytes).ok()?.to_rgba8();
+    let image = image::load_from_memory(&bytes)
+        .map_err(|error| format!("immagine non leggibile: {error}"))?
+        .to_rgba8();
     let (width, height) = (image.width(), image.height());
     let picture = if width > ART_SIZE || height > ART_SIZE {
         image::imageops::resize(&image, ART_SIZE, ART_SIZE, image::imageops::FilterType::Lanczos3)
     } else {
         image.clone()
     };
-    Some(Arc::new(Artwork {
+    Ok(Arc::new(Artwork {
         key: url.to_owned(),
         width: picture.width(),
         height: picture.height(),
@@ -714,24 +718,27 @@ pub fn spawn(settings: WeatherSettings) -> (Receiver<Snapshot>, Sender<WeatherSe
         let mut art_key = String::new();
         let mut art: Option<Arc<Artwork>> = None;
         loop {
-            let music = read_music();
+            let mut music = read_music();
             if music.art != art_key {
                 match load_artwork(&music.art) {
-                    Some(loaded) => {
+                    Ok(loaded) => {
                         art_key = music.art.clone();
                         art = Some(loaded);
                     }
                     // Nessuna copertina dal lettore: si toglie quella vecchia.
-                    None if music.art.is_empty() => {
+                    Err(_) if music.art.is_empty() => {
                         art_key.clear();
                         art = None;
                     }
-                    // Caricamento fallito: si tiene quella vecchia e si riprova
-                    // alla lettura dopo, il file può non essere pronto.
-                    None => {
+                    // Caricamento fallito: niente copertina sbagliata, si riprova
+                    // alla lettura dopo (il file può non essere pronto) e il
+                    // motivo resta scritto sotto il brano.
+                    Err(reason) => {
+                        art = None;
                         if std::env::var_os("NOKK_DOCK_DEBUG").is_some() {
-                            eprintln!("dock: copertina «{}» non caricata", music.art);
+                            eprintln!("dock: copertina «{}» non caricata: {reason}", music.art);
                         }
+                        music.art_error = reason;
                     }
                 }
             }
@@ -878,7 +885,10 @@ mod tests {
         assert_eq!(art.key, url);
         assert_eq!((art.width, art.height), (4, 4));
         assert_eq!(art.rgba.len(), 4 * 4 * 4);
-        assert!(load_artwork("").is_none());
+        assert!(load_artwork("").is_err());
+        // Il motivo arriva con l'errore, così il dock lo può mostrare.
+        let missing = load_artwork("file:///percorso/che/non/esiste.png").unwrap_err();
+        assert!(missing.contains("file non leggibile"), "{missing}");
         let _ = std::fs::remove_file(&path);
     }
 

@@ -1019,6 +1019,11 @@ impl Dock {
                 if !music.album.is_empty() {
                     ui.label(RichText::new(music.album.clone()).size(11.0).color(palette.muted));
                 }
+                // Senza copertina il motivo sta qui, invece di restare nascosto
+                // in un log che su Windows non si vede.
+                if cover.is_none() && !music.art_error.is_empty() {
+                    ui.label(RichText::new(music.art_error.clone()).size(9.5).color(palette.muted));
+                }
             });
         });
         // Avanzamento della traccia, quando il player lo sa dire.

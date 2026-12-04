@@ -48,9 +48,19 @@ try {
     }
     if (-not (Test-Path -LiteralPath $file)) {
       $stream = Await ($thumb.OpenReadAsync()) ([Windows.Storage.Streams.IRandomAccessStreamWithContentType])
-      $source = [System.IO.WindowsRuntimeStreamExtensions]::AsStreamForRead($stream)
-      $target = [System.IO.File]::Create($file)
-      try { $source.CopyTo($target) } finally { $target.Dispose(); $source.Dispose() }
+      # Il flusso si legge con i tipi WinRT (DataReader) invece che con
+      # WindowsRuntimeStreamExtensions: quella conversione dipende dalla
+      # versione di PowerShell e falliva senza dire niente.
+      $size = [int]$stream.Size
+      if ($size -gt 0) {
+        $reader = [Windows.Storage.Streams.DataReader]::new($stream.GetInputStreamAt(0))
+        $null = Await ($reader.LoadAsync([uint32]$size)) ([uint32])
+        $bytes = New-Object byte[] $size
+        $reader.ReadBytes($bytes)
+        $reader.Dispose()
+        [System.IO.File]::WriteAllBytes($file, $bytes)
+      }
+      $stream.Dispose()
     }
     if ((Test-Path -LiteralPath $file) -and ((Get-Item -LiteralPath $file).Length -gt 0)) {
       $art = 'file://' + ($file -replace '\\', '/')

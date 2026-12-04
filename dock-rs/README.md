@@ -45,8 +45,11 @@ sistema** (SMTC), gli stessi dei tasti multimediali. Se ne occupa `src/media_win
 che scrive in `%TEMP%` un piccolo script PowerShell e lo esegue senza aprire
 console: da lì arrivano brano, artista, album, stato, posizione e anche la
 copertina, salvata una volta sola in `%TEMP%\nokk-art-<hash>.png` e letta come
-qualsiasi altra immagine (PNG o JPEG, come la fornisce il player); se il file
-resta vuoto viene riscritto al tentativo dopo. I pulsanti indietro/play-pausa/avanti chiamano gli
+qualsiasi altra immagine (PNG, JPEG o BMP, come la fornisce il player); il flusso
+WinRT si legge con `DataReader` invece di `WindowsRuntimeStreamExtensions`, che
+dipende dalla versione di PowerShell e falliva in silenzio. Se resta vuoto viene
+riscritto al tentativo dopo, e se la copertina non arriva il motivo compare
+scritto sotto il brano nella scheda Musica (oltre che con `NOKK_DOCK_DEBUG=1`). I pulsanti indietro/play-pausa/avanti chiamano gli
 stessi controlli, quindi funzionano con Spotify, VLC, i browser e così via.
 
 ## Compilazione e avvio
