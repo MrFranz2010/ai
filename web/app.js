@@ -3785,6 +3785,11 @@ async function refreshUpdateButton() {
     const result = await sendMaintenance("check");
     syncUpdateButton(result);
     renderUpdateChangelog(result);
+    if (result.hosted) {
+      updateStatus.textContent = result.message || "L'hosting si aggiorna con il deploy del repository.";
+    } else if (!result.dirty) {
+      updateStatus.textContent = `NOKK è aggiornato (${result.branch}).`;
+    }
   } catch {
     updateOpenButton.hidden = true;
   }
