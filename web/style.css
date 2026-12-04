@@ -3320,3 +3320,11 @@ a:focus-visible {
 .voice-tuning label { display: flex; justify-content: space-between; gap: 10px; font-size: 11px; color: var(--muted); }
 .voice-tuning output { color: var(--text); font-variant-numeric: tabular-nums; }
 .voice-tuning input[type="range"] { width: 100%; accent-color: var(--accent); }
+
+/* Il campo del messaggio non mostra il contorno di selezione. */
+.composer:focus-within,
+:root[data-theme] .composer:focus-within,
+:root[data-skin] .composer:focus-within {
+  outline: none;
+  box-shadow: 0 12px 45px rgba(0, 0, 0, .2);
+}

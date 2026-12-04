@@ -258,6 +258,29 @@ pertinente. Hook e marketplace dei plugin non vengono eseguiti e i plugin non
 aggiungono permessi: restano validi i limiti del terminale e delle conferme.
 Un plugin invalido viene saltato senza bloccare la chat.
 
+I comandi dei plugin compaiono anche nella chat come `/nome`, con la descrizione
+nel menu che si apre digitando la barra. Se il nome è già usato da un comando
+integrato vince quello integrato; per evitare ambiguità puoi scrivere
+`/plugin:nome`. L'invio espande le istruzioni del comando nel messaggio e la
+risposta arriva come normale turno di chat, con gli argomenti indicati dopo il
+comando.
+
+## Comandi con `/` nella chat
+
+Digitando `/` compare l'elenco dei comandi, filtrabile man mano che scrivi;
+Tab o Invio completano il nome, le frecce scorrono, Esc chiude. Quelli
+integrati sono:
+
+- `/promemoria <testo>`, `/compiti`, `/meteo`;
+- `/codice`, `/studio`, `/analista`, che impostano la modalità della chat;
+- `/riassumi`, `/azioni`, `/copia`, `/esporta`, che lavorano sulla conversazione;
+- `/nuova`, che apre una conversazione vuota, e `/aiuto`, che elenca i comandi
+  disponibili, compresi quelli dei plugin.
+
+Il testo dopo il comando è l'argomento: per esempio `/codice sistemami il test`
+attiva la modalità e invia subito la richiesta. Un comando sconosciuto viene
+inviato come messaggio normale.
+
 ### Come integrare un plugin
 
 1. **Procura la cartella del plugin.** Va bene un plugin scaricato da un
@@ -380,6 +403,37 @@ che esegue i comandi sul proprio computer può inviare `terminal_enabled: false`
 e `local_terminal: true` nella richiesta di chat: il server toglie il tool
 terminale e lascia che sia il client a proporre ed eseguire i comandi locali.
 La configurazione salvata del server non viene modificata.
+
+## Terminale, file e approvazione
+
+Il terminale dell'assistente lavora con la cartella di lavoro configurata come
+punto di partenza, non come prigione: i comandi girano con i permessi dell'utente
+che avvia NOKK e possono leggere e scrivere qualsiasi percorso a cui quell'utente
+ha accesso. L'impostazione **Approvazione dei comandi** ha tre modalità:
+
+- **Chiedi conferma per ogni comando** (predefinita): il comando resta in attesa
+  finché non lo approvi dalla chat.
+- **Automatico solo per letture consentite**: `pwd`, `ls` e la lettura dei file
+  passano da soli, tutto il resto aspetta la conferma.
+- **Nessun limite**: ogni comando parte subito, senza conferme, e vale per la
+  lettura e la scrittura dei file. È la modalità per sviluppare davvero: clonare
+  repository, installare pacchetti, compilare e avviare applicazioni.
+
+Le tre modalità hanno gli stessi tempi: un comando può restare attivo fino a
+cinque minuti e restituisce fino a 60.000 caratteri di output. Per server e build
+più lunghi conviene avviarli in background con l'output su un file
+(`nohup ./avvia.sh > app.log 2>&1 &`) e leggere il log: la chat non aspetta un
+processo che resta aperto. Con “Nessun limite” l'assistente può usare `git clone`,
+`pip install`, `npm install`, `apt-get install -y` quando l'utente ha i permessi,
+creare progetti, compilare e avviare server. Le installazioni di sistema possono
+richiedere `sudo`, che in una sessione non interattiva fallisce se chiede la
+password: in quel caso installa i pacchetti necessari all'utente o chiedi di
+farlo a mano.
+
+“Nessun limite” toglie la rete di sicurezza: qualsiasi istruzione, anche quella
+contenuta in un file o in una pagina letta dall'assistente, può diventare un
+comando eseguito. Attivala solo su una macchina tua e con contenuti di cui ti
+fidi; la diagnostica la segnala come avviso.
 
 ## Diagnostica
 
