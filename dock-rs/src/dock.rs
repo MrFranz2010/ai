@@ -71,6 +71,9 @@ struct Layout {
     anchor: Anchor,
     /// Pixels of transparent air between the drawing and the window edge.
     margin: f32,
+    /// Distanza dal bordo superiore dello schermo, in forma pillola: il notch
+    /// nasce sempre attaccato.
+    top_gap: f32,
     /// Forma a notch: la barra nasce dal bordo dello schermo, con gli angoli
     /// in alto squadrati, invece di restare una pillola staccata.
     notch: bool,
@@ -83,6 +86,7 @@ impl Default for Layout {
             expanded: DEFAULT_EXPANDED,
             anchor: Anchor::Center,
             margin: DEFAULT_MARGIN,
+            top_gap: 0.0,
             notch: false,
         }
     }
@@ -107,6 +111,16 @@ impl Layout {
     /// Come `compact_window`, per il pannello aperto.
     fn expanded_window(&self) -> Vec2 {
         self.expanded + self.air()
+    }
+
+    /// Coordinata superiore della finestra: la pillola può stare staccata dal
+    /// bordo dello schermo (`top_gap`), il notch ci nasce attaccato.
+    fn screen_y(&self) -> f32 {
+        if self.notch {
+            0.0
+        } else {
+            self.top_gap
+        }
     }
 
     fn from_config(root: &Value) -> Self {
@@ -142,6 +156,7 @@ impl Layout {
             expanded,
             anchor,
             margin: read("margin", DEFAULT_MARGIN, 0.0, 24.0),
+            top_gap: read("top_gap", 0.0, 0.0, 64.0),
             notch: read_bool("notch", false),
         }
     }
@@ -392,6 +407,8 @@ pub struct Dock {
     settings_open: f32,
     /// Ultima dimensione chiesta alla finestra.
     size: Vec2,
+    /// Ultima ordinata chiesta alla finestra (distanza dal bordo dello schermo).
+    window_y: f32,
     left_at: Option<Instant>,
     config_path: PathBuf,
     api_ready: bool,
@@ -455,6 +472,7 @@ impl Dock {
             target_open: false,
             settings_open: 0.0,
             size: layout.compact_window(),
+            window_y: 0.0,
             left_at: None,
             config_path,
             api_ready,
@@ -595,14 +613,20 @@ impl Dock {
         let actual = ctx.input(|input| input.viewport().inner_rect).map(|r| r.size());
         let stale = actual.is_some_and(|actual| (actual - target).length() > 2.0);
         let asked_early = self.last_size.elapsed() < Duration::from_millis(400);
-        if (target - self.size).length() > 0.5 || (stale && !asked_early) {
+        // La spaziatura dal bordo si cambia dalle impostazioni: la finestra si
+        // sposta subito, senza aspettare un'apertura.
+        let y = self.layout.screen_y();
+        let moved = (y - self.window_y).abs() > 0.5;
+        if (target - self.size).length() > 0.5 || (stale && !asked_early) || moved {
             self.size = target;
             self.last_size = Instant::now();
+            self.window_y = y;
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(target));
-            // La finestra resta agganciata dove dice `layout.anchor`.
+            // La finestra resta agganciata dove dicono `layout.anchor` e la
+            // spaziatura dal bordo.
             if let Some(monitor) = ctx.input(|input| input.viewport().monitor_size) {
                 let x = self.origin_x(monitor.x, target.x);
-                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(x, 0.0)));
+                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(x, y)));
             }
         }
     }
@@ -1403,6 +1427,45 @@ impl Dock {
                     }
                 });
 
+                // Forma e posizione stanno in alto: sono le prime cose da
+                // scegliere, e più in basso finirebbero fuori dal pannello.
+                ui.label(RichText::new("Forma").size(10.5).color(palette.muted));
+                ui.horizontal(|ui| {
+                    for (notch, name) in [(false, "Pillola"), (true, "Notch")] {
+                        let active = self.layout.notch == notch;
+                        if chip(ui, name, active, &palette) {
+                            section(&mut self.root, "layout")["notch"] = serde_json::json!(notch);
+                            self.layout = Layout::from_config(&self.root);
+                            self.save();
+                        }
+                    }
+                });
+                // Il notch nasce attaccato al bordo: la distanza vale solo per
+                // la pillola, quindi si mostra solo lì.
+                if !self.layout.notch {
+                    self.size_slider(
+                        ui,
+                        "spaziatura dallo schermo",
+                        "layout",
+                        "top_gap",
+                        self.layout.top_gap,
+                        0.0..=64.0,
+                    );
+                }
+
+                ui.label(RichText::new("Posizione").size(10.5).color(palette.muted));
+                ui.horizontal(|ui| {
+                    for anchor in [Anchor::Left, Anchor::Center, Anchor::Right] {
+                        let active = self.layout.anchor == anchor;
+                        if chip(ui, anchor.label(), active, &palette) {
+                            section(&mut self.root, "layout")["anchor"] =
+                                Value::String(anchor.key().to_owned());
+                            self.layout = Layout::from_config(&self.root);
+                            self.save();
+                        }
+                    }
+                });
+
                 ui.label(RichText::new("Dimensioni").size(10.5).color(palette.muted));
                 self.size_slider(ui, "angoli", "theme", "radius", self.radius as f32, 8.0..=34.0);
                 let compact = self.layout.compact;
@@ -1447,39 +1510,6 @@ impl Dock {
                     self.layout.margin,
                     0.0..=24.0,
                 );
-
-                ui.label(RichText::new("Forma").size(10.5).color(palette.muted));
-                ui.horizontal(|ui| {
-                    for (notch, name) in [(false, "Pillola"), (true, "Notch")] {
-                        let active = self.layout.notch == notch;
-                        if chip(ui, name, active, &palette) {
-                            section(&mut self.root, "layout")["notch"] = serde_json::json!(notch);
-                            self.layout = Layout::from_config(&self.root);
-                            self.save();
-                        }
-                    }
-                });
-
-                ui.label(RichText::new("Posizione").size(10.5).color(palette.muted));
-                ui.horizontal(|ui| {
-                    for anchor in [Anchor::Left, Anchor::Center, Anchor::Right] {
-                        let active = self.layout.anchor == anchor;
-                        if chip(ui, anchor.label(), active, &palette) {
-                            section(&mut self.root, "layout")["anchor"] =
-                                Value::String(anchor.key().to_owned());
-                            self.layout = Layout::from_config(&self.root);
-                            self.save();
-                            if let Some(monitor) =
-                                ui.ctx().input(|input| input.viewport().monitor_size)
-                            {
-                                let x = self.origin_x(monitor.x, self.size.x);
-                                ui.ctx().send_viewport_cmd(egui::ViewportCommand::OuterPosition(
-                                    egui::pos2(x, 0.0),
-                                ));
-                            }
-                        }
-                    }
-                });
 
                 ui.label(RichText::new("Schede").size(10.5).color(palette.muted));
                 ui.horizontal(|ui| {
@@ -1602,11 +1632,13 @@ impl eframe::App for Dock {
             if let Some(monitor) = ctx.input(|input| input.viewport().monitor_size) {
                 self.placed = true;
                 let size = self.layout.compact_window();
+                let y = self.layout.screen_y();
                 self.size = size;
+                self.window_y = y;
                 self.last_size = Instant::now();
                 ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
                 let x = self.origin_x(monitor.x, size.x);
-                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(x, 0.0)));
+                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(x, y)));
             }
         }
         // La cornice che il sistema disegna attorno alla finestra non c'entra
@@ -2038,6 +2070,21 @@ mod layout_tests {
         let notch = Layout::from_config(&json!({ "layout": { "margin": 10.0, "notch": true } }));
         assert_eq!(notch.air(), Vec2::new(20.0, 10.0));
         assert_eq!(notch.compact_window(), notch.compact + Vec2::new(20.0, 10.0));
+    }
+
+    #[test]
+    fn the_pill_can_keep_its_distance_from_the_screen_edge() {
+        let spaced = Layout::from_config(&json!({ "layout": { "top_gap": 18.0 } }));
+        assert_eq!(spaced.top_gap, 18.0);
+        assert_eq!(spaced.screen_y(), 18.0);
+        // Senza spaziatura la pillola tocca il bordo come prima.
+        assert_eq!(Layout::from_config(&json!({})).screen_y(), 0.0);
+        // Il notch nasce dal bordo: la spaziatura non lo stacca.
+        let notch = Layout::from_config(&json!({ "layout": { "top_gap": 18.0, "notch": true } }));
+        assert_eq!(notch.screen_y(), 0.0);
+        // Fuori misura: si ferma al massimo previsto.
+        let huge = Layout::from_config(&json!({ "layout": { "top_gap": 900.0 } }));
+        assert_eq!(huge.top_gap, 64.0);
     }
 
     #[test]

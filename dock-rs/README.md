@@ -136,9 +136,9 @@ subito e finisce in `dock.json`.
 | --- | --- |
 | Tema | `theme.preset`: `nokk`, `midnight`, `graphite`, `mint`, `sand` |
 | Accento | `theme.accent`: bianco, blu, ambra, menta, arancio o rosa; «automatico» toglie la chiave e torna al colore del preset |
-| Dimensioni | `theme.radius` e `layout.*`: angoli, larghezza e altezza della pillola e del pannello |
-| Forma | `layout.notch`: pillola staccata o notch attaccato al bordo superiore |
+| Forma | `layout.notch`: pillola staccata o notch attaccato al bordo superiore; sotto, lo slider `layout.top_gap`, la spaziatura dal bordo dello schermo (solo pillola) |
 | Posizione | `layout.anchor`: sinistra, centro o destra |
+| Dimensioni | `theme.radius` e `layout.*`: angoli, larghezza e altezza della pillola e del pannello, margine trasparente |
 | Schede | l'elenco `widgets`: una scheda spenta sparisce dal rail e dalla pillola, l'ultima non si può spegnere |
 | Città del meteo | `weather.city`; latitudine e longitudine vengono azzerate e ricalcolate |
 
@@ -205,6 +205,7 @@ configurazione del dock.
     "panel_height": 306,
     "anchor": "center",
     "margin": 6,
+    "top_gap": 0,
     "notch": false
   },
   "widgets": ["music", "weather", "clock", "clipboard", "nokk"]
@@ -228,7 +229,8 @@ configurazione del dock.
 | `layout.panel_width` / `panel_height` | `560` / `306` | misura del pannello aperto (420–960 × 240–640; mai più piccolo della pillola) |
 | `layout.anchor` | `center` | dove sta la barra in cima: `left`, `center` o `right` |
 | `layout.margin` | `6` | px trasparenti attorno al disegno (0–24); la finestra cresce di 2× margine, la pillola resta della misura scelta |
-| `layout.notch` | `false` | forma a notch: la barra nasce dal bordo superiore, angoli in alto squadrati e niente margine lì, invece della pillola staccata |
+| `layout.top_gap` | `0` | distanza in px dal bordo superiore dello schermo, **solo in forma pillola** (0–64); a 0 la pillola tocca il bordo |
+| `layout.notch` | `false` | forma a notch: la barra nasce dal bordo superiore (`top_gap` ignorato), angoli in alto squadrati e niente margine lì, invece della pillola staccata |
 
 L'accento viene corretto da solo se non si legge: se è quasi dello stesso
 colore del pannello (per esempio nero su pannello nero) viene schiarito verso il
