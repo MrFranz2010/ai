@@ -58,14 +58,11 @@ if ($null -eq $session) {
       }
       if (-not (Test-Path -LiteralPath $file)) {
         $raw = Await ($thumb.OpenReadAsync()) ([Windows.Storage.Streams.IRandomAccessStreamWithContentType])
-        # Il cast non è decorativo: l'oggetto che torna da Await è un
-        # __ComObject senza membri, e solo il cast all'interfaccia proiettata
-        # rende visibili Size, GetInputStreamAt e gli altri metodi WinRT.
-        $stream = [Windows.Storage.Streams.IRandomAccessStreamWithContentType]$raw
         $bytes = $null
-        # Prima strada: conversione .NET del flusso, la più semplice.
+        # Prima strada: conversione .NET del flusso, passando l'oggetto così
+        # com'è (la conversione la fa il binding del metodo .NET).
         try {
-          $source = [System.IO.WindowsRuntimeStreamExtensions]::AsStreamForRead($stream)
+          $source = [System.IO.WindowsRuntimeStreamExtensions]::AsStreamForRead($raw)
           $memory = New-Object System.IO.MemoryStream
           $source.CopyTo($memory)
           $bytes = $memory.ToArray()
@@ -74,9 +71,11 @@ if ($null -eq $session) {
         } catch {
           $artError = 'flusso: ' + $_.Exception.Message
         }
-        # Seconda strada: lettura a blocchi con DataReader, senza chiedere Size.
+        # Seconda strada: cast all'interfaccia (che a volte riesce) e lettura a
+        # blocchi con DataReader, senza chiedere Size.
         if ($null -eq $bytes) {
           try {
+            $stream = [Windows.Storage.Streams.IRandomAccessStreamWithContentType]$raw
             $reader = [Windows.Storage.Streams.DataReader]::new($stream.GetInputStreamAt(0))
             $chunks = New-Object 'System.Collections.Generic.List[byte]'
             while ($true) {

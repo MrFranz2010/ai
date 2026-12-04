@@ -779,6 +779,140 @@ pub fn load_artwork(url: &str) -> Result<Arc<Artwork>, String> {
     }))
 }
 
+// ------------------------------------------------------- copertina di riserva
+
+/// Ricerca della copertina per artista e titolo, quando il player non ne dà
+/// una leggibile. Non è un lusso: i controlli media di Windows espongono un
+/// flusso WinRT che PowerShell a volte non riesce a convertire.
+const COVER_SEARCH_URL: &str = "https://itunes.apple.com/search";
+
+pub fn cover_search_url(artist: &str, title: &str) -> Option<String> {
+    let title = title.trim();
+    if title.is_empty() {
+        return None;
+    }
+    let mut term = String::new();
+    if !artist.trim().is_empty() {
+        term.push_str(artist.trim());
+        term.push(' ');
+    }
+    term.push_str(title);
+    Some(format!(
+        "{COVER_SEARCH_URL}?term={}&media=music&limit=1",
+        encode_term(&term)
+    ))
+}
+
+/// Percent-encoding dei byte UTF-8: «è» diventa `%C3%A8`, lo spazio `%20`.
+fn encode_term(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.as_bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*byte as char)
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+/// Copertina a 600 px dalla prima risposta della ricerca.
+pub fn parse_cover_url(payload: &Value) -> Option<String> {
+    let url = payload
+        .get("results")?
+        .as_array()?
+        .first()?
+        .get("artworkUrl100")?
+        .as_str()?;
+    Some(url.replace("100x100", "600x600"))
+}
+
+/// Dove sta la copertina mentre i brani si susseguono.
+#[derive(Default)]
+struct CoverState {
+    /// Indirizzo dell'ultima copertina provata e quella già decodificata.
+    key: String,
+    art: Option<Arc<Artwork>>,
+    /// Traccia per cui si è cercata una copertina, e quella trovata.
+    search_key: String,
+    search_url: Option<String>,
+    searching: bool,
+}
+
+fn drain_covers(rx: &Receiver<(String, Option<String>)>, state: &mut CoverState) {
+    while let Ok((key, found)) = rx.try_recv() {
+        if key == state.search_key {
+            state.search_url = found;
+            state.searching = false;
+        }
+    }
+}
+
+/// Aggiunge al brano la copertina: prima quella del player, poi una cercata per
+/// artista e titolo. Non blocca: la ricerca sta su un thread suo.
+fn prepare_music(
+    state: &mut CoverState,
+    covers: &Sender<(String, Option<String>)>,
+    mut music: Music,
+) -> Music {
+    let from_player = !music.art.is_empty();
+    if !from_player && music.active && !music.title.is_empty() {
+        let key = format!("{}|{}", music.artist.trim(), music.title.trim());
+        if key != state.search_key {
+            state.search_key = key.clone();
+            state.search_url = None;
+            state.searching = false;
+        }
+        if state.search_url.is_none() && !state.searching {
+            state.searching = true;
+            let (artist, title) = (music.artist.clone(), music.title.clone());
+            let tx = covers.clone();
+            std::thread::spawn(move || {
+                let found = cover_search_url(&artist, &title)
+                    .and_then(|url| crate::api::http_json(&url, Duration::from_secs(6)).ok())
+                    .and_then(|payload| parse_cover_url(&payload));
+                let _ = tx.send((key, found));
+            });
+        }
+    }
+    let wanted = if from_player {
+        Some(music.art.clone())
+    } else {
+        state.search_url.clone()
+    };
+    match wanted {
+        Some(url) => {
+            if url != state.key {
+                state.key = url.clone();
+                match load_artwork(&url) {
+                    Ok(loaded) => {
+                        state.art = Some(loaded);
+                        music.art_error.clear();
+                    }
+                    Err(reason) => {
+                        state.art = None;
+                        // Quella del player può non essere ancora scritta: si
+                        // riprova alla lettura dopo. Una cercata in rete no.
+                        if from_player {
+                            state.key.clear();
+                        }
+                        if std::env::var_os("NOKK_DOCK_DEBUG").is_some() {
+                            eprintln!("dock: copertina «{url}» non caricata: {reason}");
+                        }
+                        music.art_error = reason;
+                    }
+                }
+            }
+        }
+        None => {
+            state.key.clear();
+            state.art = None;
+        }
+    }
+    music
+}
+
 // ---------------------------------------------------------------- ciclo
 
 /// Avvia il thread che aggiorna lo snapshot e restituisce il canale.
@@ -822,35 +956,10 @@ pub fn spawn(settings: WeatherSettings) -> (Receiver<Snapshot>, Sender<WeatherSe
     // quando cambia indirizzo.
     let (music_tx, music_rx) = mpsc::channel::<(Music, Option<Arc<Artwork>>)>();
     std::thread::spawn(move || {
-        let mut art_key = String::new();
-        let mut art: Option<Arc<Artwork>> = None;
-        // Prepara il brano (copertina compresa) e lo manda all'interfaccia.
-        let mut emit = |mut music: Music| -> bool {
-            if music.art != art_key {
-                match load_artwork(&music.art) {
-                    Ok(loaded) => {
-                        art_key = music.art.clone();
-                        art = Some(loaded);
-                    }
-                    // Nessuna copertina dal lettore: si toglie quella vecchia.
-                    Err(_) if music.art.is_empty() => {
-                        art_key.clear();
-                        art = None;
-                    }
-                    // Caricamento fallito: niente copertina sbagliata, si riprova
-                    // alla lettura dopo (il file può non essere pronto) e il
-                    // motivo resta scritto sotto il brano.
-                    Err(reason) => {
-                        art = None;
-                        if std::env::var_os("NOKK_DOCK_DEBUG").is_some() {
-                            eprintln!("dock: copertina «{}» non caricata: {reason}", music.art);
-                        }
-                        music.art_error = reason;
-                    }
-                }
-            }
-            music_tx.send((music, art.clone())).is_ok()
-        };
+        let mut cover = CoverState::default();
+        // La ricerca della copertina viaggia su un thread suo: la rete non deve
+        // fermare lo scorrere del brano.
+        let (cover_tx, cover_rx) = mpsc::channel::<(String, Option<String>)>();
 
         // Su Windows le righe arrivano da un processo PowerShell già avviato:
         // niente più secondi di attesa a ogni lettura.
@@ -859,7 +968,9 @@ pub fn spawn(settings: WeatherSettings) -> (Receiver<Snapshot>, Sender<WeatherSe
             let (lines_tx, lines_rx) = mpsc::channel();
             crate::media_windows::spawn_reader(lines_tx);
             while let Ok(text) = lines_rx.recv() {
-                if !emit(parse_smtc(&text)) {
+                drain_covers(&cover_rx, &mut cover);
+                let music = prepare_music(&mut cover, &cover_tx, parse_smtc(&text));
+                if music_tx.send((music, cover.art.clone())).is_err() {
                     return;
                 }
             }
@@ -867,7 +978,9 @@ pub fn spawn(settings: WeatherSettings) -> (Receiver<Snapshot>, Sender<WeatherSe
 
         #[cfg(not(target_os = "windows"))]
         loop {
-            if !emit(read_music()) {
+            drain_covers(&cover_rx, &mut cover);
+            let music = prepare_music(&mut cover, &cover_tx, read_music());
+            if music_tx.send((music, cover.art.clone())).is_err() {
                 return;
             }
             std::thread::sleep(MUSIC_EVERY);
@@ -1049,6 +1162,31 @@ mod tests {
         assert_eq!(bytes_text(1536), "1,5 KB");
         assert_eq!(bytes_text(6 * 1024 * 1024 * 1024), "6,0 GB");
         assert_eq!(rate_text(2 * 1024 * 1024), "2,0 MB/s");
+    }
+
+    #[test]
+    fn a_missing_cover_is_searched_by_artist_and_title() {
+        let url = cover_search_url("Sfera Ebbasta", "Bang Bang").expect("ricerca");
+        assert!(url.contains("term=Sfera%20Ebbasta%20Bang%20Bang"), "{url}");
+        assert!(url.contains("media=music"), "{url}");
+        // Le lettere accentate finiscono in UTF-8 percent-encoded.
+        let accented = cover_search_url("Måneskin", "Città").expect("ricerca");
+        assert!(accented.contains("Citt%C3%A0"), "{accented}");
+        assert_eq!(cover_search_url("", "   "), None);
+    }
+
+    #[test]
+    fn the_search_answer_becomes_a_bigger_cover() {
+        let payload: Value = serde_json::from_str(
+            r#"{"resultCount":1,"results":[{"trackName":"Bang Bang","artworkUrl100":"https://is1-ssl.mzstatic.com/a/100x100bb.jpg"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            parse_cover_url(&payload),
+            Some("https://is1-ssl.mzstatic.com/a/600x600bb.jpg".to_owned())
+        );
+        let empty: Value = serde_json::from_str(r#"{"results":[]}"#).unwrap();
+        assert_eq!(parse_cover_url(&empty), None);
     }
 
     #[test]
