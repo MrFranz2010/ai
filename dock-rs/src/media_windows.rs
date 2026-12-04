@@ -50,23 +50,29 @@ try {
       $stream = Await ($thumb.OpenReadAsync()) ([Windows.Storage.Streams.IRandomAccessStreamWithContentType])
       # Il flusso si legge con i tipi WinRT (DataReader) invece che con
       # WindowsRuntimeStreamExtensions: quella conversione dipende dalla
-      # versione di PowerShell e falliva senza dire niente.
-      $size = [int]$stream.Size
-      if ($size -gt 0) {
-        $reader = [Windows.Storage.Streams.DataReader]::new($stream.GetInputStreamAt(0))
-        $null = Await ($reader.LoadAsync([uint32]$size)) ([uint32])
-        $bytes = New-Object byte[] $size
-        $reader.ReadBytes($bytes)
-        # I byte si scrivono subito: gli oggetti WinRT arrivano qui come
-        # [System.__ComObject] e non hanno Dispose(), quindi non si chiudono a
-        # mano — il processo finisce subito dopo e li rilascia da solo.
-        [System.IO.File]::WriteAllBytes($file, $bytes)
+      # versione di PowerShell e falliva senza dire niente. Non si chiede
+      # `$stream.Size`: su alcuni flussi vale 0 anche con la copertina pronta,
+      # e la lettura si fermava lì. Si legge a blocchi finché arriva 0.
+      $reader = [Windows.Storage.Streams.DataReader]::new($stream.GetInputStreamAt(0))
+      $chunks = New-Object 'System.Collections.Generic.List[byte]'
+      while ($true) {
+        $loaded = Await ($reader.LoadAsync([uint32]65536)) ([uint32])
+        if ($loaded -le 0) { break }
+        $block = New-Object byte[] $loaded
+        $reader.ReadBytes($block)
+        $chunks.AddRange($block)
+      }
+      # I byte si scrivono subito: gli oggetti WinRT arrivano qui come
+      # [System.__ComObject] e non hanno Dispose(), quindi non si chiudono a
+      # mano — il processo finisce subito dopo e li rilascia da solo.
+      if ($chunks.Count -gt 0) {
+        [System.IO.File]::WriteAllBytes($file, $chunks.ToArray())
       }
     }
     if ((Test-Path -LiteralPath $file) -and ((Get-Item -LiteralPath $file).Length -gt 0)) {
       $art = 'file://' + ($file -replace '\\', '/')
     } else {
-      $artError = 'copertina vuota'
+      $artError = 'copertina vuota (0 byte)'
     }
   } else {
     $artError = 'il lettore non offre la copertina'
