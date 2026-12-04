@@ -57,10 +57,11 @@ try {
         $null = Await ($reader.LoadAsync([uint32]$size)) ([uint32])
         $bytes = New-Object byte[] $size
         $reader.ReadBytes($bytes)
-        $reader.Dispose()
+        # I byte si scrivono subito: gli oggetti WinRT arrivano qui come
+        # [System.__ComObject] e non hanno Dispose(), quindi non si chiudono a
+        # mano — il processo finisce subito dopo e li rilascia da solo.
         [System.IO.File]::WriteAllBytes($file, $bytes)
       }
-      $stream.Dispose()
     }
     if ((Test-Path -LiteralPath $file) -and ((Get-Item -LiteralPath $file).Length -gt 0)) {
       $art = 'file://' + ($file -replace '\\', '/')
