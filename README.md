@@ -251,6 +251,81 @@ pertinente. Hook e marketplace dei plugin non vengono eseguiti e i plugin non
 aggiungono permessi: restano validi i limiti del terminale e delle conferme.
 Un plugin invalido viene saltato senza bloccare la chat.
 
+### Come integrare un plugin
+
+1. **Procura la cartella del plugin.** Va bene un plugin scaricato da un
+   marketplace o da un repository, oppure una cartella di plugin già usata da
+   Claude Code (per esempio sotto `~/.claude/plugins/`). Con git:
+
+   ```bash
+   mkdir -p ~/plugins
+   git clone https://github.com/esempio/mio-plugin.git ~/plugins/mio-plugin
+   ```
+
+   Se il repository contiene più plugin, puoi indicare la cartella che li
+   racchiude: NOKK legge quelli che hanno il manifest.
+
+2. **Controlla la struttura.** Un plugin valido ha il manifest e almeno uno
+   tra skill, comandi, agenti o server MCP:
+
+   ```text
+   mio-plugin/
+   ├── .claude-plugin/plugin.json
+   ├── skills/riassumi/SKILL.md
+   ├── commands/review/pr.md
+   ├── agents/helper.md
+   └── .mcp.json
+   ```
+
+   In `plugin.json` servono almeno `name` e `description`; in ogni `SKILL.md`
+   servono `name` e `description` nel frontmatter, perché è la descrizione che
+   l'assistente usa per capire quando leggere la skill:
+
+   ```markdown
+   ---
+   name: riassumi
+   description: Riassume un documento lungo in punti chiave.
+   ---
+
+   Leggi il documento indicato e restituisci al massimo dieci punti.
+   ```
+
+3. **Aggiungi il percorso alla configurazione.** In `config.json` (accanto a
+   NOKK) inserisci il percorso **assoluto** in `claude_plugins`:
+
+   ```json
+   {
+     "claude_plugins": ["/home/tuo-utente/plugins/mio-plugin"]
+   }
+   ```
+
+   I percorsi relativi vengono rifiutati e le cartelle devono esistere. Se
+   modifichi il file a mano, riavvia NOKK: la configurazione viene letta
+   all'avvio, e le altre impostazioni salvate dalla pagina Impostazioni non
+   cancellano `claude_plugins`.
+
+4. **Verifica che NOKK lo legga.** Da terminale, nella cartella di NOKK:
+
+   ```bash
+   python - <<'EOF'
+   from claude_plugins import load_claude_plugins
+   catalogo = load_claude_plugins(["/home/tuo-utente/plugins/mio-plugin"])
+   print(catalogo.list())
+   print(catalogo.warnings)
+   EOF
+   ```
+
+   L'elenco deve contenere le voci `skill:`, `command:` e `agent:`. Poi chiedi
+   in chat per esempio «elenca i plugin configurati» oppure «usa la skill
+   riassumi su questo testo»: l'assistente chiama `claude_plugin` e segue il
+   contenuto.
+
+Se qualcosa non compare: un percorso relativo o inesistente blocca solo quella
+voce con un avviso, un manifest mancante o illeggibile fa saltare il plugin
+(il motivo appare nei log come `Plugin Claude Code: ...`), un server MCP con lo
+stesso nome di uno in `mcp_servers` viene ignorato, e oltre 200 elementi tra
+skill, comandi e agenti i successivi non vengono letti.
+
 Il terminale della pagina web agisce sulla macchina che ospita NOKK. Un client
 che esegue i comandi sul proprio computer può inviare `terminal_enabled: false`
 e `local_terminal: true` nella richiesta di chat: il server toglie il tool
