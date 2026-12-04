@@ -44,14 +44,20 @@ della città e previsione oraria. La batteria si legge da `/sys/class/power_supp
 
 Su Windows `playerctl` non esiste: la scheda Musica legge i **controlli media di
 sistema** (SMTC), gli stessi dei tasti multimediali. Se ne occupa `src/media_windows.rs`,
-che scrive in `%TEMP%` un piccolo script PowerShell e lo esegue senza aprire
-console: da lì arrivano brano, artista, album, stato, posizione e anche la
-copertina, salvata una volta sola in `%TEMP%\nokk-art-<hash>.png` e letta come
-qualsiasi altra immagine (PNG, JPEG o BMP, come la fornisce il player); il flusso
-WinRT si legge con `DataReader` invece di `WindowsRuntimeStreamExtensions`, che
-dipende dalla versione di PowerShell e falliva in silenzio. Se resta vuoto viene
-riscritto al tentativo dopo, e se la copertina non arriva il motivo compare
-scritto sotto il brano nella scheda Musica (oltre che con `NOKK_DOCK_DEBUG=1`). I pulsanti indietro/play-pausa/avanti chiamano gli
+che scrive in `%TEMP%` uno script PowerShell e lo tiene **vivo**: un solo processo
+manda una riga JSON ogni 700 ms (avviarne uno a ogni lettura costava secondi di
+`Add-Type` e WinRT, ed è per questo che il brano arrivava con molto ritardo). Se
+il processo muore, il thread lo riavvia e nel frattempo fa una lettura singola.
+
+Da lì arrivano brano, artista, album, stato, posizione e anche la copertina,
+salvata una volta sola in `%TEMP%\nokk-art-<hash>.png` e letta come qualsiasi
+altra immagine (PNG, JPEG o BMP). Il flusso WinRT va **convertito con un cast
+esplicito** all'interfaccia (`IRandomAccessStreamWithContentType`): l'oggetto che
+torna da `Await` è un `__ComObject` senza `Size` né `GetInputStreamAt` finché non
+lo si casta. Poi i byte si leggono con `WindowsRuntimeStreamExtensions` e, se
+non basta, a blocchi con `DataReader`. Se resta vuoto viene riscritto al
+tentativo dopo, e se la copertina non arriva il motivo compare scritto sotto il
+brano nella scheda Musica (oltre che con `NOKK_DOCK_DEBUG=1`). I pulsanti indietro/play-pausa/avanti chiamano gli
 stessi controlli, quindi funzionano con Spotify, VLC, i browser e così via.
 
 ## Compilazione e avvio
@@ -269,7 +275,7 @@ mancante» nel footer. La chiave non finisce mai nei log.
 Ogni fonte ha il suo thread e uno `Snapshot` viene composto ogni 250 ms: una
 lettura lenta non ferma le altre e l'interfaccia non blocca mai il disegno.
 
-- musica: `playerctl metadata --format` con separatore `\x1f` (stato, titolo,
+- musica (Linux): `playerctl metadata --format` con separatore `\x1f` (stato, titolo,
   artista, album, posizione, durata, copertina) e `playerctl
   play-pause/next/previous`; la copertina si scarica solo quando cambia indirizzo
   (`file://` o `http(s)://`), viene ridotta a 128 px e diventa una texture. Il

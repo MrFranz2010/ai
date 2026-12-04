@@ -413,18 +413,6 @@ fn run(program: &str, args: &[&str]) -> Result<String, String> {
     }
 }
 
-/// Su Windows i controlli media di sistema passano da `media_windows`.
-#[cfg(target_os = "windows")]
-fn read_music() -> Music {
-    match crate::media_windows::metadata() {
-        Ok(text) => parse_smtc(&text),
-        Err(error) => Music {
-            message: error,
-            ..Music::default()
-        },
-    }
-}
-
 /// JSON dei controlli media di Windows (SMTC) in uno stato.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 fn parse_smtc(text: &str) -> Music {
@@ -797,8 +785,9 @@ pub fn load_artwork(url: &str) -> Result<Arc<Artwork>, String> {
 ///
 /// Il primo snapshot arriva subito (ora e batteria), il meteo appena la rete
 /// risponde.
-/// Ogni quanto si rilegge la musica: è la lettura più cara (PowerShell su
-/// Windows). La posizione intanto avanza da sola, quindi non si vede.
+/// Ogni quanto si rilegge la musica su Linux. Su Windows un solo processo
+/// PowerShell resta vivo e manda una riga ogni 700 ms.
+#[cfg(not(target_os = "windows"))]
 const MUSIC_EVERY: Duration = Duration::from_secs(2);
 /// Ogni quanto il ciclo principale ricompone lo snapshot.
 const TICK: Duration = Duration::from_millis(250);
@@ -835,8 +824,8 @@ pub fn spawn(settings: WeatherSettings) -> (Receiver<Snapshot>, Sender<WeatherSe
     std::thread::spawn(move || {
         let mut art_key = String::new();
         let mut art: Option<Arc<Artwork>> = None;
-        loop {
-            let mut music = read_music();
+        // Prepara il brano (copertina compresa) e lo manda all'interfaccia.
+        let mut emit = |mut music: Music| -> bool {
             if music.art != art_key {
                 match load_artwork(&music.art) {
                     Ok(loaded) => {
@@ -860,7 +849,25 @@ pub fn spawn(settings: WeatherSettings) -> (Receiver<Snapshot>, Sender<WeatherSe
                     }
                 }
             }
-            if music_tx.send((music, art.clone())).is_err() {
+            music_tx.send((music, art.clone())).is_ok()
+        };
+
+        // Su Windows le righe arrivano da un processo PowerShell già avviato:
+        // niente più secondi di attesa a ogni lettura.
+        #[cfg(target_os = "windows")]
+        {
+            let (lines_tx, lines_rx) = mpsc::channel();
+            crate::media_windows::spawn_reader(lines_tx);
+            while let Ok(text) = lines_rx.recv() {
+                if !emit(parse_smtc(&text)) {
+                    return;
+                }
+            }
+        }
+
+        #[cfg(not(target_os = "windows"))]
+        loop {
+            if !emit(read_music()) {
                 return;
             }
             std::thread::sleep(MUSIC_EVERY);
