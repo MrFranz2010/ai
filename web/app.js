@@ -3785,6 +3785,12 @@ async function refreshUpdateButton() {
     const result = await sendMaintenance("check");
     syncUpdateButton(result);
     renderUpdateChangelog(result);
+    const version = result.head ? ` ${result.head}` : "";
+    if (result.available) {
+      updateStatus.textContent = `Aggiornamento disponibile: ${result.behind} commit su ${result.branch}.`;
+    } else if (!result.dirty) {
+      updateStatus.textContent = `NOKK è aggiornato (${result.branch}${version}).`;
+    }
   } catch {
     updateOpenButton.hidden = true;
   }
