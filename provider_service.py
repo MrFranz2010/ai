@@ -98,7 +98,9 @@ def build_provider_request(
         tool_definitions.append(runtime.TERMINAL_TOOL)
     if enable_app_tools:
         tool_definitions.extend(
-            tool for tool in runtime.ALL_APP_TOOLS if tool["name"] not in excluded
+            tool for tool in getattr(
+                runtime, "ALL_APP_TOOLS", runtime.APP_TOOLS,
+            ) if tool["name"] not in excluded
         )
     if extra_tools:
         tool_definitions.extend(extra_tools)

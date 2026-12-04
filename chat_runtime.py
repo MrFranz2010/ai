@@ -57,7 +57,7 @@ def _build_chat_context(runtime, messages, active_config, mode):
         excluded_app_tools = tuple(excluded_app_tools) + ("claude_plugin",)
     if not active_config.get("self_update_allowed", True):
         excluded_app_tools = tuple(excluded_app_tools) + tuple(
-            tool["name"] for tool in runtime.SELF_UPDATE_TOOLS
+            tool["name"] for tool in getattr(runtime, "SELF_UPDATE_TOOLS", ())
         )
     system_prompt = "\n\n".join(
         prompt for prompt in (
@@ -149,7 +149,7 @@ def _build_chat_context(runtime, messages, active_config, mode):
             "stay cached for a few minutes, so prefer one or two searches with "
             "different wording."
         )
-        if runtime.GITHUB_TOKEN:
+        if getattr(runtime, "GITHUB_TOKEN", ""):
             app_prompt += (
                 " You can inspect NOKK's own source code with "
                 "list_repository_files and read_repository_file, and open a pull "
@@ -415,7 +415,12 @@ def run_chat_job(runtime, job_id, messages, active_config, mode=None):
                 elif (
                     active_config.get("app_tools_enabled", True)
                     and call["name"] not in excluded_app_tools
-                    and call["name"] in {tool["name"] for tool in runtime.ALL_APP_TOOLS}
+                    and call["name"] in {
+                        tool["name"]
+                        for tool in getattr(
+                            runtime, "ALL_APP_TOOLS", runtime.APP_TOOLS,
+                        )
+                    }
                 ):
                     try:
                         app_result = runtime.execute_app_tool(

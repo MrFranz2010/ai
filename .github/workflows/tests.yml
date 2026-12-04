@@ -40,3 +40,17 @@ jobs:
       - run: python -m pip install playwright
       - run: python -m playwright install --with-deps chromium
       - run: python -m unittest discover -s tests -p "test_frontend_smoke.py"
+
+  core-sync:
+    name: core modules match
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: main
+      - uses: actions/checkout@v4
+        with:
+          ref: copilot/supabase-config-storage
+          path: hosting
+      - run: python main/scripts/check_core_sync.py main hosting
