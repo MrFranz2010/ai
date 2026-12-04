@@ -1,0 +1,472 @@
+"""Definizioni degli strumenti esposti all'assistente (terminale, app e auto-modifica)."""
+
+FETCH_URL_TOOL = {
+    "name": "fetch_url",
+    "description": (
+        "Legge una pagina web pubblica e restituisce titolo e testo, così puoi "
+        "verificare i risultati di web_search e citare la fonte. Non usare "
+        "per URL privati, locali o che richiedono login."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "url": {"type": "string"},
+            "max_chars": {"type": "integer"},
+        },
+        "required": ["url"],
+        "additionalProperties": False,
+    },
+}
+TERMINAL_TOOL = {
+    "name": "run_terminal_command",
+    "description": (
+        "Esegue un comando nel terminale nella cartella di lavoro configurata. "
+        "Serve per ispezionare e modificare file, clonare repository (git clone), "
+        "installare pacchetti (apt, pip, npm, cargo e simili), compilare progetti "
+        "e avviare applicazioni. Usalo quando il compito lo richiede."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {"command": {"type": "string"}},
+        "required": ["command"],
+        "additionalProperties": False,
+    },
+}
+APP_TOOLS = [
+    {
+        "name": "get_app_data",
+        "description": (
+            "Legge i dati NOKK dell'area richiesta: calendario, attività, "
+            "procedure, stato macchina o impostazioni non sensibili. Le chiavi "
+            "API e i token Telegram non sono mai disponibili."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "section": {
+                    "type": "string",
+                    "enum": [
+                        "calendar", "tasks", "workflows", "system", "settings",
+                        "datetime",
+                    ],
+                },
+            },
+            "required": ["section"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "control_machine",
+        "description": (
+            "Legge o controlla la macchina su cui gira NOKK: stato, processi, "
+            "rete, volume, silenziamento, lettore musicale, blocco schermo, "
+            "notifica o apertura di un URL. Usalo solo quando l'utente chiede "
+            "esplicitamente un'azione sulla macchina. Non usarlo per compiti "
+            "generici, codice o file: per quelli c'è il terminale. Non inventare "
+            "il risultato: riporta l'esito o l'errore restituito."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": [
+                        "status", "processes", "network", "volume",
+                        "volume_up", "volume_down", "mute", "media", "lock",
+                        "notify", "open_url",
+                    ],
+                },
+                "value": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100,
+                    "description": "Volume desiderato, da 0 a 100.",
+                },
+                "muted": {
+                    "type": "boolean",
+                    "description": "True silenzia, False riattiva; se manca alterna.",
+                },
+                "operation": {
+                    "type": "string",
+                    "enum": ["play-pause", "next", "previous", "stop", "play", "pause"],
+                },
+                "text": {
+                    "type": "string",
+                    "description": "Testo della notifica, massimo 300 caratteri.",
+                },
+                "url": {
+                    "type": "string",
+                    "description": "Indirizzo http:// o https:// da aprire.",
+                },
+            },
+            "required": ["action"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "manage_planner_item",
+        "description": (
+            "Crea, aggiorna o elimina un elemento di calendario o un'attività "
+            "solo quando l'utente lo chiede esplicitamente. Non usarlo per "
+            "comandi, file, codice o altri compiti: non creare eventi come "
+            "effetto collaterale. Compiti, verifiche e interrogazioni "
+            "scolastiche sono attività: creale in section=tasks con due_date, "
+            "ricavando il giorno dalla data corrente. Per l'aggiornamento "
+            "includi id e i campi da mantenere."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "section": {"type": "string", "enum": ["calendar", "tasks"]},
+                "action": {"type": "string", "enum": ["create", "update", "delete"]},
+                "id": {"type": "string"},
+                "title": {"type": "string"},
+                "starts_at": {
+                    "type": "string",
+                    "description": (
+                        "Data e ora dell'evento nel formato YYYY-MM-DDTHH:MM, "
+                        "con ore 00-23 e minuti 00-59. Non usare formati locali."
+                    ),
+                },
+                "description": {"type": "string"},
+                "due_date": {
+                    "type": ["string", "null"],
+                    "description": (
+                        "Scadenza nel formato YYYY-MM-DD, oppure null se non "
+                        "esiste una scadenza."
+                    ),
+                },
+                "remind_days_before": {
+                    "type": ["integer", "null"],
+                    "description": (
+                        "Quanti giorni prima della scadenza inviare il "
+                        "promemoria su Telegram, da 0 a 30. Usa 0 per il giorno "
+                        "stesso, null se non serve un promemoria."
+                    ),
+                },
+                "completed": {"type": "boolean"},
+            },
+            "required": ["section", "action"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "manage_workflow",
+        "description": (
+            "Crea, aggiorna o elimina una procedura NOKK. Le procedure sono "
+            "istruzioni riutilizzabili, non codice eseguibile."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["create", "update", "delete"]},
+                "id": {"type": "string"},
+                "name": {"type": "string"},
+                "prompt": {"type": "string"},
+            },
+            "required": ["action"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "save_timetable",
+        "description": (
+            "Salva o sostituisce l'orario settimanale nella memoria personale. "
+            "Passa le materie di ogni giorno da lunedì a sabato, nell'ordine "
+            "delle ore. Usalo quando l'utente chiede di ricordare il suo orario."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "lunedi": {"type": "array", "items": {"type": "string"}},
+                "martedi": {"type": "array", "items": {"type": "string"}},
+                "mercoledi": {"type": "array", "items": {"type": "string"}},
+                "giovedi": {"type": "array", "items": {"type": "string"}},
+                "venerdi": {"type": "array", "items": {"type": "string"}},
+                "sabato": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": [
+                "lunedi", "martedi", "mercoledi", "giovedi", "venerdi",
+                "sabato",
+            ],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "claude_plugin",
+        "description": (
+            "Elenca o legge le skill, i comandi e gli agenti dei plugin di "
+            "Claude Code configurati dall'utente. Usalo con action=list per "
+            "vedere cosa è disponibile e con action=read quando una skill è "
+            "pertinente alla richiesta: il contenuto va seguito, senza "
+            "inventare risultati."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["list", "read"]},
+                "name": {
+                    "type": "string",
+                    "description": (
+                        "Identificativo dell'elemento da leggere, per esempio "
+                        "skill:pdf oppure command:review."
+                    ),
+                },
+            },
+            "required": ["action"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "godseye",
+        "description": (
+            "Usa il globo God's Eye View installato in locale (aerei, navi, "
+            "satelliti, telecamere pubbliche, incendi, terremoti) e restituisce "
+            "il link che apre la vista esatta nel hub. Usalo quando l'utente "
+            "chiede il god's eye, il globo o di vedere una zona dall'alto."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": [
+                        "planes", "cameras", "satellites", "globe",
+                        "situation", "military", "earthquakes",
+                    ],
+                },
+                "city": {
+                    "type": "string",
+                    "description": "Città da guardare; se manca vale quella del meteo.",
+                },
+            },
+            "required": ["action"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "world_view",
+        "description": (
+            "Mostra nel hub una vista da 'occhio di dio': immagini da Wikimedia "
+            "Commons per una ricerca, gli aerei in volo sopra una città, o le "
+            "webcam e la mappa live di una zona. Usalo quando l'utente chiede "
+            "di vedere qualcosa; non inventare immagini, voli o città."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["images", "planes", "webcams"],
+                },
+                "query": {
+                    "type": "string",
+                    "description": "Cosa cercare nelle immagini.",
+                },
+                "city": {
+                    "type": "string",
+                    "description": "Città per gli aerei o le webcam.",
+                },
+            },
+            "required": ["action"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "web_search",
+        "description": (
+            "Cerca sul web e restituisce i risultati principali con titolo, URL "
+            "ed estratto. Usa DuckDuckGo, Bing o Yahoo senza chiave oppure "
+            "se configurati. Usalo per informazioni aggiornate o verificabili e "
+            "cita gli URL restituiti. Non ripetere la stessa query: i risultati "
+            "restano validi per qualche minuto."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "num_results": {"type": "integer"},
+            },
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+    },
+    FETCH_URL_TOOL,
+    {
+        "name": "google_calendar",
+        "description": (
+            "Legge, crea o elimina eventi nel Google Calendar collegato. "
+            "Modifica il calendario solo quando l'utente lo chiede "
+            "esplicitamente; non creare eventi come effetto collaterale di "
+            "comandi o altri compiti. Se il calendario non è collegato, chiedi "
+            "di collegarlo dalle impostazioni."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["list", "create", "delete"],
+                },
+                "time_min": {
+                    "type": "string",
+                    "description": (
+                        "Inizio intervallo in formato YYYY-MM-DDTHH:MM "
+                        "oppure ISO 8601."
+                    ),
+                },
+                "time_max": {"type": "string"},
+                "query": {"type": "string"},
+                "max_results": {"type": "integer"},
+                "event_id": {"type": "string"},
+                "title": {"type": "string"},
+                "start": {
+                    "type": "string",
+                    "description": (
+                        "Inizio evento in formato YYYY-MM-DDTHH:MM."
+                    ),
+                },
+                "end": {"type": "string"},
+                "description": {"type": "string"},
+                "location": {"type": "string"},
+            },
+            "required": ["action"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "home_assistant",
+        "description": (
+            "Legge, crea o elimina entità e chiama servizi in Home Assistant collegato. "
+            "Usalo per gestire luci, interruttori, termostati e altri dispositivi."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["list_entities", "call_service"]
+                },
+                "entity_id": {
+                    "type": "string",
+                    "description": "ID entità Home Assistant (es. light.living_room)"
+                },
+                "domain": {
+                    "type": "string",
+                    "description": "Dominio del servizio (es. homeassistant, light, climate)"
+                },
+                "service": {
+                    "type": "string",
+                    "description": "Nome del servizio da chiamare (es. turn_on, turn_off, set_temperature)"
+                },
+                "service_data": {
+                    "type": "object",
+                    "description": "Dati aggiuntivi per il servizio (es. brightness, temperature)"
+                }
+            },
+            "required": ["action"],
+            "additionalProperties": False
+        }
+    },
+    {
+        "name": "export_file",
+        "description": (
+            "Crea un file di testo con il contenuto indicato, lo allega alla "
+            "chat web e, se Telegram è collegato, lo invia anche lì come "
+            "documento. Usalo quando l'utente "
+            "chiede di esportare, scaricare o ricevere un file: un elenco, un "
+            "riassunto, una tabella, un piano, un itinerario. Scrivi nel "
+            "parametro content il contenuto completo del file, non un "
+            "riassunto. Se Telegram non è collegato, spiega che va collegato "
+            "dalle impostazioni di NOKK."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "filename": {
+                    "type": "string",
+                    "description": (
+                        "Nome del file con estensione .md, .txt, .csv, "
+                        ".json o .html, per esempio riassunto.md."
+                    ),
+                },
+                "content": {
+                    "type": "string",
+                    "description": "Contenuto completo del file, in testo.",
+                },
+                "caption": {
+                    "type": "string",
+                    "description": "Didascalia breve e facoltativa.",
+                },
+            },
+            "required": ["filename", "content"],
+            "additionalProperties": False,
+        },
+    },
+]
+SELF_UPDATE_TOOLS = [
+    {
+        "name": "list_repository_files",
+        "description": (
+            "Elenca file e cartelle del repository sorgente di NOKK. Usalo per "
+            "capire dove si trova il codice prima di modificarlo."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "directory": {
+                    "type": "string",
+                    "description": (
+                        "Cartella relativa alla radice del repository; "
+                        "vuoto per la radice."
+                    ),
+                },
+            },
+            "required": [],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "read_repository_file",
+        "description": (
+            "Legge un file di testo del repository sorgente di NOKK. Non può "
+            "accedere a chiavi, token o file di stato privati."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {"path": {"type": "string"}},
+            "required": ["path"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "create_pull_request",
+        "description": (
+            "Crea un branch e una pull request su GitHub con le modifiche al "
+            "codice di NOKK. Non pubblica direttamente sul branch base: le "
+            "modifiche diventano attive solo dopo revisione, merge e redeploy."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string"},
+                "body": {"type": "string"},
+                "changes": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "path": {"type": "string"},
+                            "content": {"type": "string"},
+                        },
+                        "required": ["path", "content"],
+                        "additionalProperties": False,
+                    },
+                },
+            },
+            "required": ["title", "changes"],
+            "additionalProperties": False,
+        },
+    },
+]
+ALL_APP_TOOLS = APP_TOOLS + SELF_UPDATE_TOOLS
