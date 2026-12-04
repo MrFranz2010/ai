@@ -96,7 +96,9 @@ fotogramma era la causa degli scatti su Windows.
   `layout.anchor`. Se il sistema non applica subito la misura chiesta, il dock
   se ne accorge e la richiede: la pillola non resta mai tagliata.
 - Attorno alla pillola resta un margine trasparente di 6 px (`layout.margin`, da
-  0 a 24): serve agli angoli arrotondati. Su Windows quel margine faceva vedere la cornice che il sistema
+  0 a 24): serve agli angoli arrotondati. È spazio **in più**, non tolto al
+  disegno: la finestra è pillola + 2× margine, quindi cambiare il margine non
+  cambia più la misura né i bordi della barra. Su Windows quel margine faceva vedere la cornice che il sistema
   disegna attorno a ogni finestra, come un secondo rettangolo semitrasparente
   attorno al notch. Il dock la toglie alla radice (`src/native.rs`): la finestra
   dichiara di non avere area non-client, quindi il sistema non ha cornice da
@@ -225,7 +227,7 @@ configurazione del dock.
 | `layout.compact_width` / `compact_height` | `376` / `46` | misura della pillola chiusa (280–620 × 34–72) |
 | `layout.panel_width` / `panel_height` | `560` / `306` | misura del pannello aperto (420–960 × 240–640; mai più piccolo della pillola) |
 | `layout.anchor` | `center` | dove sta la barra in cima: `left`, `center` o `right` |
-| `layout.margin` | `6` | px trasparenti attorno al disegno (0–24); a `0` la pillola tocca il bordo della finestra |
+| `layout.margin` | `6` | px trasparenti attorno al disegno (0–24); la finestra cresce di 2× margine, la pillola resta della misura scelta |
 | `layout.notch` | `false` | forma a notch: la barra nasce dal bordo superiore, angoli in alto squadrati e niente margine lì, invece della pillola staccata |
 
 L'accento viene corretto da solo se non si legge: se è quasi dello stesso

@@ -89,6 +89,26 @@ impl Default for Layout {
 }
 
 impl Layout {
+    /// Spazio trasparente attorno al disegno: `margin` a sinistra, a destra e
+    /// in basso, più quello in alto tranne in forma notch, dove la barra nasce
+    /// dal bordo dello schermo. Serve agli angoli arrotondati e alla cornice,
+    /// non a rimpicciolire la barra.
+    fn air(&self) -> Vec2 {
+        let top = if self.notch { 0.0 } else { self.margin };
+        Vec2::new(self.margin * 2.0, self.margin + top)
+    }
+
+    /// Dimensione della finestra che contiene la pillola chiusa: il disegno
+    /// resta quello configurato (`compact`), il margine si aggiunge fuori.
+    fn compact_window(&self) -> Vec2 {
+        self.compact + self.air()
+    }
+
+    /// Come `compact_window`, per il pannello aperto.
+    fn expanded_window(&self) -> Vec2 {
+        self.expanded + self.air()
+    }
+
     fn from_config(root: &Value) -> Self {
         let layout = root.get("layout");
         let read = |key: &str, fallback: f32, min: f32, max: f32| -> f32 {
@@ -434,7 +454,7 @@ impl Dock {
             open: 0.0,
             target_open: false,
             settings_open: 0.0,
-            size: layout.compact,
+            size: layout.compact_window(),
             left_at: None,
             config_path,
             api_ready,
@@ -466,17 +486,19 @@ impl Dock {
 
     /// Dimensione del pannello aperto: le impostazioni hanno una riga in più.
     fn open_size(&self) -> Vec2 {
+        let window = self.layout.expanded_window();
         Vec2::new(
-            self.layout.expanded.x,
-            self.layout.expanded.y + SETTINGS_EXTRA * smooth(self.settings_open),
+            window.x,
+            window.y + SETTINGS_EXTRA * smooth(self.settings_open),
         )
     }
 
     /// Dimensione piena della scheda aperta, senza animazione.
     fn open_size_target(&self) -> Vec2 {
+        let window = self.layout.expanded_window();
         Vec2::new(
-            self.layout.expanded.x,
-            self.layout.expanded.y
+            window.x,
+            window.y
                 + if self.tab == Tab::Settings {
                     SETTINGS_EXTRA
                 } else {
@@ -499,7 +521,7 @@ impl Dock {
     fn frame_size(&self) -> Vec2 {
         let t = smooth(self.open);
         let opened = self.open_size();
-        let compact = self.layout.compact;
+        let compact = self.layout.compact_window();
         Vec2::new(
             compact.x + (opened.x - compact.x) * t,
             compact.y + (opened.y - compact.y) * t,
@@ -526,29 +548,7 @@ impl Dock {
     /// parte dell'aggancio, così anche se la finestra non ha ancora la misura
     /// chiesta la pillola resta attaccata al bordo giusto invece di spostarsi.
     fn panel_rect(&self, viewport: Rect) -> Rect {
-        let frame = self.frame_size();
-        let margin = self.layout.margin;
-        // In forma notch il disegno tocca il bordo superiore dello schermo:
-        // nessun margine in alto, il resto del margine resta.
-        let top_gap = if self.layout.notch { 0.0 } else { margin };
-        let wanted = Vec2::new(
-            (frame.x - margin * 2.0).max(40.0),
-            (frame.y - top_gap - margin).max(20.0),
-        );
-        // Mai più grande di quello che la finestra offre davvero: se il sistema
-        // non le ha ancora dato la misura chiesta, meglio un disegno un filo più
-        // piccolo che una barra tagliata dal bordo della finestra.
-        let room = Vec2::new(
-            (viewport.width() - margin * 2.0).max(40.0),
-            (viewport.height() - top_gap - margin).max(20.0),
-        );
-        let size = wanted.min(room);
-        let x = match self.layout.anchor {
-            Anchor::Left => viewport.left() + margin,
-            Anchor::Right => viewport.right() - margin - size.x,
-            Anchor::Center => viewport.center().x - size.x * 0.5,
-        };
-        Rect::from_min_size(egui::pos2(x, viewport.top() + top_gap), size)
+        place_panel(self.frame_size(), &self.layout, viewport)
     }
 
     /// Fa avanzare l'animazione e ridimensiona la finestra solo quando cambia
@@ -587,7 +587,7 @@ impl Dock {
         } else if self.open > 0.0 {
             self.size
         } else {
-            self.layout.compact
+            self.layout.compact_window()
         };
         // Se il sistema non ha davvero applicato la misura chiesta (su Windows
         // succede al primo fotogramma e dopo un cambio dalle impostazioni) la
@@ -1546,7 +1546,7 @@ impl Dock {
             self.draw_compact(&mut layer, rect);
         }
         if sheet > 0.01 {
-            let width = self.open_size().x.min(panel.width());
+            let width = panel.width();
             let rect = Rect::from_min_size(
                 egui::pos2(center - width * 0.5, top),
                 Vec2::new(width, panel.height()),
@@ -1557,6 +1557,30 @@ impl Dock {
             self.draw_open(&mut layer, rect, ui.ctx());
         }
     }
+}
+
+/// Rettangolo del disegno dentro la finestra: il margine resta attorno, il
+/// disegno conserva la misura scelta e non esce mai dalla finestra.
+fn place_panel(frame: Vec2, layout: &Layout, viewport: Rect) -> Rect {
+    let air = layout.air();
+    // La finestra è disegno + margine: si toglie il margine e resta
+    // esattamente la misura scelta nelle impostazioni.
+    let wanted = Vec2::new((frame.x - air.x).max(40.0), (frame.y - air.y).max(20.0));
+    // Mai più grande di quello che la finestra offre davvero: se il sistema non
+    // le ha ancora dato la misura chiesta, meglio un disegno un filo più piccolo
+    // che una barra tagliata dal bordo della finestra.
+    let room = Vec2::new(
+        (viewport.width() - air.x).max(40.0),
+        (viewport.height() - air.y).max(20.0),
+    );
+    let size = wanted.min(room);
+    let top = viewport.top() + (if layout.notch { 0.0 } else { layout.margin });
+    let x = match layout.anchor {
+        Anchor::Left => viewport.left() + layout.margin,
+        Anchor::Right => viewport.right() - layout.margin - size.x,
+        Anchor::Center => viewport.center().x - size.x * 0.5,
+    };
+    Rect::from_min_size(egui::pos2(x, top), size)
 }
 
 // ---------------------------------------------------------------- egui app
@@ -1577,7 +1601,7 @@ impl eframe::App for Dock {
         if !self.placed {
             if let Some(monitor) = ctx.input(|input| input.viewport().monitor_size) {
                 self.placed = true;
-                let size = self.layout.compact;
+                let size = self.layout.compact_window();
                 self.size = size;
                 self.last_size = Instant::now();
                 ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
@@ -1612,7 +1636,7 @@ impl eframe::App for Dock {
         let watch = if self.target_open {
             panel
         } else {
-            let compact = self.layout.compact - Vec2::splat(self.layout.margin * 2.0);
+            let compact = self.layout.compact;
             Rect::from_center_size(
                 egui::pos2(panel.center().x, panel.top() + compact.y * 0.5),
                 compact,
@@ -2006,6 +2030,57 @@ mod layout_tests {
         assert_eq!(tight.margin, 0.0);
         let huge = Layout::from_config(&json!({ "layout": { "margin": 90.0 } }));
         assert_eq!(huge.margin, 24.0);
+    }
+
+    #[test]
+    fn the_margin_adds_air_instead_of_shrinking_the_bar() {
+        let none = Layout::from_config(&json!({ "layout": { "margin": 0.0 } }));
+        let wide = Layout::from_config(&json!({ "layout": { "margin": 18.0 } }));
+        // Il disegno resta lo stesso: cambia solo la finestra attorno.
+        assert_eq!(none.compact, wide.compact);
+        assert_eq!(none.compact_window(), none.compact);
+        assert_eq!(wide.compact_window(), wide.compact + Vec2::new(36.0, 36.0));
+        let notch = Layout::from_config(&json!({ "layout": { "margin": 10.0, "notch": true } }));
+        assert_eq!(notch.air(), Vec2::new(20.0, 10.0));
+        assert_eq!(notch.compact_window(), notch.compact + Vec2::new(20.0, 10.0));
+    }
+
+    #[test]
+    fn the_drawing_keeps_its_size_inside_the_window() {
+        let screen = Rect::from_min_size(egui::pos2(0.0, 0.0), Vec2::new(1600.0, 900.0));
+        let config = |extra: Value| -> Layout {
+            let mut root = json!({
+                "layout": { "compact_width": 460, "compact_height": 50, "margin": 6 }
+            });
+            if let Value::Object(patch) = extra {
+                for (key, value) in patch {
+                    root["layout"][key] = value;
+                }
+            }
+            Layout::from_config(&root)
+        };
+        let center = config(Value::Null);
+        assert_eq!(center.compact_window(), Vec2::new(472.0, 62.0));
+        let panel = place_panel(center.compact_window(), &center, screen);
+        assert_eq!(panel.size(), Vec2::new(460.0, 50.0));
+        assert_eq!(panel.min, egui::pos2(570.0, 6.0));
+
+        let left = config(json!({ "anchor": "left" }));
+        assert_eq!(
+            place_panel(left.compact_window(), &left, screen).min,
+            egui::pos2(6.0, 6.0)
+        );
+        let right = config(json!({ "anchor": "right" }));
+        assert_eq!(
+            place_panel(right.compact_window(), &right, screen).max.x,
+            1594.0
+        );
+        // Forma notch: il disegno tocca il bordo superiore e il margine resta
+        // solo ai lati e sotto.
+        let notch = config(json!({ "notch": true }));
+        let panel = place_panel(notch.compact_window(), &notch, screen);
+        assert_eq!(panel.min.y, 0.0);
+        assert_eq!(panel.size(), Vec2::new(460.0, 50.0));
     }
 
     #[test]
