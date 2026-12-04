@@ -136,6 +136,77 @@ pertinente. Hook e marketplace dei plugin non vengono eseguiti e i plugin non
 aggiungono permessi: restano validi i limiti del terminale e delle conferme.
 Un plugin invalido viene saltato senza bloccare la chat.
 
+### Come integrare un plugin
+
+1. **Procura la cartella del plugin.** Va bene un plugin scaricato da un
+   marketplace o da un repository, oppure una cartella di plugin già usata da
+   Claude Code (per esempio sotto `~/.claude/plugins/`). Con git:
+
+   ```bash
+   mkdir -p plugins
+   git clone https://github.com/esempio/mio-plugin.git plugins/mio-plugin
+   ```
+
+   Se il repository contiene più plugin, puoi indicare la cartella che li
+   racchiude: NOKK legge quelli che hanno il manifest.
+
+2. **Controlla la struttura.** Un plugin valido ha il manifest e almeno uno
+   tra skill, comandi, agenti o server MCP:
+
+   ```text
+   mio-plugin/
+   ├── .claude-plugin/plugin.json
+   ├── skills/riassumi/SKILL.md
+   ├── commands/review/pr.md
+   ├── agents/helper.md
+   └── .mcp.json
+   ```
+
+   In `plugin.json` servono almeno `name` e `description`; in ogni `SKILL.md`
+   servono `name` e `description` nel frontmatter, perché è la descrizione che
+   l'assistente usa per capire quando leggere la skill:
+
+   ```markdown
+   ---
+   name: riassumi
+   description: Riassume un documento lungo in punti chiave.
+   ---
+
+   Leggi il documento indicato e restituisci al massimo dieci punti.
+   ```
+
+3. **Includi i plugin nel deploy.** Su un'istanza hosted il filesystem è
+   effimero: la cartella dei plugin deve stare nell'immagine (per esempio
+   `plugins/` nella radice del repository, copiata dal `Dockerfile`) oppure in
+   un volume persistente montato sul servizio. Il percorso che finisce in
+   configurazione è quello assoluto dentro il container, non quello del tuo
+   computer.
+
+4. **Aggiungi il percorso alla configurazione.** La configurazione hosted vive
+   nella riga `app_state` su Supabase, quindi `claude_plugins` si salva con una
+   richiesta autenticata a `POST /api/config` (provider, modello e le altre
+   chiavi restano quelli già salvati):
+
+   ```bash
+   curl -X POST https://tuo-dominio/api/config \
+     -H 'Content-Type: application/json' \
+     -b 'nokk_session=...' \
+     -d '{"claude_plugins": ["/app/plugins/mio-plugin"]}'
+   ```
+
+   I percorsi relativi vengono rifiutati e le cartelle devono esistere: se il
+   deploy cambia, ripeti il salvataggio con il percorso nuovo.
+
+5. **Verifica che NOKK lo legga.** Nei log del servizio un plugin invalido
+   compare come `Plugin Claude Code: ...`; poi chiedi in chat per esempio
+   «elenca i plugin configurati» oppure «usa la skill riassumi su questo testo»:
+   l'assistente chiama `claude_plugin` e segue il contenuto.
+
+Se qualcosa non compare: un percorso relativo o inesistente blocca solo quella
+voce con un avviso, un manifest mancante o illeggibile fa saltare il plugin, un
+server MCP con lo stesso nome di uno in `mcp_servers` viene ignorato, e oltre
+200 elementi tra skill, comandi e agenti i successivi non vengono letti.
+
 Il terminale della pagina web agisce sulla macchina che ospita NOKK. Un client
 che esegue i comandi sul proprio computer può inviare `terminal_enabled: false`
 e `local_terminal: true` nella richiesta di chat: il server toglie il tool
