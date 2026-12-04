@@ -4926,3 +4926,202 @@ handleGoogleCalendarReturn();
 
 /* Last, so a prompt handed over by the globe survives the first render. */
 applyAskLink();
+
+/* Store dei plugin di Claude Code */
+const pluginStoreStatus = document.querySelector("#plugin-store-status");
+const pluginSourceInput = document.querySelector("#plugin-source-url");
+const pluginSourceAdd = document.querySelector("#plugin-source-add");
+const pluginSourceRefresh = document.querySelector("#plugin-source-refresh");
+const pluginSourcesList = document.querySelector("#plugin-sources");
+const pluginAvailableList = document.querySelector("#plugin-available");
+const pluginInstalledList = document.querySelector("#plugin-installed");
+const pluginStorePath = document.querySelector("#plugin-store-path");
+
+async function requestPluginStore(body) {
+  const options = body
+    ? {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }
+    : {};
+  const response = await fetch("/api/plugins", options);
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || "Store dei plugin non disponibile.");
+  return result;
+}
+
+function emptyPluginList(list, title, detail) {
+  const item = document.createElement("li");
+  const strong = document.createElement("strong");
+  strong.textContent = title;
+  const small = document.createElement("small");
+  small.textContent = detail;
+  item.append(strong, small);
+  list.append(item);
+}
+
+function pluginActionButton(label, onClick, disabled = false) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "telegram-action";
+  button.textContent = label;
+  button.disabled = disabled;
+  if (!disabled) button.addEventListener("click", onClick);
+  return button;
+}
+
+function renderPluginStore(snapshot) {
+  pluginSourcesList.replaceChildren();
+  pluginAvailableList.replaceChildren();
+  pluginInstalledList.replaceChildren();
+  const sources = Array.isArray(snapshot?.sources) ? snapshot.sources : [];
+  const installed = Array.isArray(snapshot?.installed) ? snapshot.installed : [];
+  for (const source of sources) {
+    const item = document.createElement("li");
+    const title = document.createElement("strong");
+    title.textContent = source;
+    const detail = document.createElement("small");
+    detail.textContent = "Marketplace configurato";
+    const actions = document.createElement("div");
+    actions.className = "plugin-actions";
+    actions.append(pluginActionButton("Rimuovi sorgente", () => {
+      void runPluginAction({ action: "remove_source", source });
+    }));
+    item.append(title, detail, actions);
+    pluginSourcesList.append(item);
+  }
+  if (!sources.length) {
+    emptyPluginList(
+      pluginSourcesList,
+      "Nessuna sorgente",
+      "Aggiungi un marketplace per vedere i plugin disponibili.",
+    );
+  }
+
+  let available = 0;
+  const marketplaces = Array.isArray(snapshot?.marketplaces) ? snapshot.marketplaces : [];
+  for (const marketplace of marketplaces) {
+    const label = marketplace.name || marketplace.source;
+    if (marketplace.error) {
+      const item = document.createElement("li");
+      const title = document.createElement("strong");
+      title.textContent = label;
+      const detail = document.createElement("small");
+      detail.textContent = marketplace.error;
+      item.append(title, detail);
+      pluginAvailableList.append(item);
+      continue;
+    }
+    for (const plugin of Array.isArray(marketplace.plugins) ? marketplace.plugins : []) {
+      available += 1;
+      const item = document.createElement("li");
+      const title = document.createElement("strong");
+      title.textContent = plugin.version ? `${plugin.name} · ${plugin.version}` : plugin.name;
+      const detail = document.createElement("small");
+      detail.textContent = [plugin.description, label].filter(Boolean).join(" — ");
+      const actions = document.createElement("div");
+      actions.className = "plugin-actions";
+      actions.append(pluginActionButton(
+        plugin.installed ? "Installato" : "Installa",
+        () => {
+          void runPluginAction({
+            action: "install",
+            source: plugin.source,
+            name: plugin.name,
+          });
+        },
+        Boolean(plugin.installed),
+      ));
+      item.append(title, detail, actions);
+      pluginAvailableList.append(item);
+    }
+  }
+  if (!available && !pluginAvailableList.childElementCount) {
+    emptyPluginList(
+      pluginAvailableList,
+      "Nessun plugin disponibile",
+      sources.length
+        ? "Aggiorna l'elenco: il marketplace potrebbe non essere raggiungibile."
+        : "Aggiungi prima una sorgente.",
+    );
+  }
+
+  for (const plugin of installed) {
+    const item = document.createElement("li");
+    const title = document.createElement("strong");
+    title.textContent = plugin.version ? `${plugin.name} · ${plugin.version}` : plugin.name;
+    const detail = document.createElement("small");
+    detail.textContent = plugin.description || plugin.path;
+    const actions = document.createElement("div");
+    actions.className = "plugin-actions";
+    actions.append(pluginActionButton("Rimuovi", () => {
+      void runPluginAction({ action: "uninstall", name: plugin.name });
+    }));
+    item.append(title, detail, actions);
+    pluginInstalledList.append(item);
+  }
+  if (!installed.length) {
+    emptyPluginList(
+      pluginInstalledList,
+      "Nessun plugin installato",
+      "I plugin installati compaiono qui e restano attivi nelle chat successive.",
+    );
+  }
+
+  pluginStorePath.textContent = snapshot?.store_dir
+    ? `Cartella dei plugin: ${snapshot.store_dir}`
+    : "";
+  const summary = `${available} disponibili · ${installed.length} installati`;
+  pluginStoreStatus.textContent = snapshot?.error || summary;
+  return summary;
+}
+
+async function runPluginAction(body) {
+  const messages = {
+    add_source: "Sorgente aggiunta.",
+    remove_source: "Sorgente rimossa.",
+    refresh: "Elenco aggiornato.",
+    install: `Plugin ${body.name} installato.`,
+    uninstall: `Plugin ${body.name} rimosso.`,
+  };
+  pluginStoreStatus.textContent = "Operazione in corso…";
+  try {
+    const snapshot = await requestPluginStore(body);
+    const summary = renderPluginStore(snapshot);
+    if (body.action === "add_source") pluginSourceInput.value = "";
+    pluginStoreStatus.textContent = [messages[body.action], summary].filter(Boolean).join(" ");
+  } catch (error) {
+    pluginStoreStatus.textContent = error.message;
+  }
+}
+
+async function loadPluginStore({ refresh = false } = {}) {
+  pluginStoreStatus.textContent = "Caricamento dello store…";
+  try {
+    renderPluginStore(await requestPluginStore(refresh ? { action: "refresh" } : null));
+  } catch (error) {
+    pluginStoreStatus.textContent = error.message;
+  }
+}
+
+pluginSourceAdd?.addEventListener("click", () => {
+  const source = pluginSourceInput.value.trim();
+  if (!source) {
+    pluginStoreStatus.textContent = "Indica l'indirizzo o la cartella del marketplace.";
+    pluginSourceInput.focus();
+    return;
+  }
+  void runPluginAction({ action: "add_source", source });
+});
+pluginSourceInput?.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter") return;
+  event.preventDefault();
+  pluginSourceAdd.click();
+});
+pluginSourceRefresh?.addEventListener("click", () => {
+  void loadPluginStore({ refresh: true });
+});
+document.querySelector("#settings-tab-plugins")?.addEventListener("click", () => {
+  void loadPluginStore();
+});

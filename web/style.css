@@ -3303,6 +3303,8 @@ a:focus-visible {
 .activity-list li { display: grid; gap: 3px; padding: 9px 11px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
 .activity-list strong { font-size: 11px; font-weight: 600; color: var(--text); }
 .activity-list small { font-size: 10px; color: var(--muted); line-height: 1.45; }
+.plugin-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.plugin-actions .telegram-action { padding: 4px 9px; font-size: 10px; }
 .update-changelog { margin-top: 14px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
 .update-changelog summary { cursor: pointer; font-size: 11px; font-weight: 600; color: var(--text); }
 .update-changelog ul { margin: 9px 0 0; padding-left: 17px; display: grid; gap: 6px; color: var(--muted); font-size: 10.5px; line-height: 1.5; }

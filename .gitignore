@@ -1,4 +1,5 @@
 config.json
+plugins/
 workflows.json
 __pycache__/
 *.py[cod]

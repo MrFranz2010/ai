@@ -326,6 +326,40 @@ voce con un avviso, un manifest mancante o illeggibile fa saltare il plugin
 stesso nome di uno in `mcp_servers` viene ignorato, e oltre 200 elementi tra
 skill, comandi e agenti i successivi non vengono letti.
 
+### Store integrato
+
+In **Impostazioni → Plugin** c'è uno store che installa i plugin dai
+marketplace di Claude Code. Si aggiunge una sorgente (l'indirizzo di un
+repository con `.claude-plugin/marketplace.json`, per esempio
+`https://github.com/anthropics/claude-plugins-official`, oppure il percorso di
+una cartella locale), si preme **Aggiorna elenco** e accanto a ogni plugin
+compare **Installa**.
+
+L'installazione scarica il marketplace con git nella cache `plugins/.marketplaces`
+e copia la cartella del plugin in `plugins/<nome>`, aggiungendola a
+`claude_plugins`: skill, comandi e agenti sono disponibili dalla chat successiva.
+**Rimuovi** cancella la cartella e toglie il plugin dalla configurazione.
+I percorsi delle sorgenti restano nella chiave `plugin_sources` della
+configurazione:
+
+```json
+{
+  "plugin_sources": ["https://github.com/anthropics/claude-plugins-official"]
+}
+```
+
+Sono supportate le sorgenti dei plugin che indicano una cartella relativa al
+marketplace (`./plugins/nome`), un repository GitHub, un URL git o un
+`git-subdir`. Le sorgenti `npm` e i comandi non vengono eseguiti: in quel caso
+lo store risponde che il tipo non è supportato. L'indirizzo del marketplace
+deve essere `https://` (o `http://`) senza credenziali, oppure una cartella
+assoluta; `plugins/` è ignorato da git e non finisce negli aggiornamenti.
+
+Installare un plugin significa eseguire codice: i suoi server MCP partono con
+i permessi di NOKK e le sue istruzioni entrano nel prompt dell'assistente.
+Aggiungi solo marketplace fidati. Un plugin installato a mano resta valido
+anche senza lo store; lo store mostra solo quelli che ha installato lui.
+
 Il terminale della pagina web agisce sulla macchina che ospita NOKK. Un client
 che esegue i comandi sul proprio computer può inviare `terminal_enabled: false`
 e `local_terminal: true` nella richiesta di chat: il server toglie il tool

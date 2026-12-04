@@ -257,32 +257,35 @@
                 <button class="settings-tab" id="settings-tab-tools" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-tools" data-settings-tab="tools" tabindex="-1">
                   <span class="section-index">04</span><span>Strumenti<small>Accesso locale al terminale</small></span>
                 </button>
+                <button class="settings-tab" id="settings-tab-plugins" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-plugins" data-settings-tab="plugins" tabindex="-1">
+                  <span class="section-index">05</span><span>Plugin<small>Store per Claude Code</small></span>
+                </button>
                 <button class="settings-tab" id="settings-tab-telegram" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-telegram" data-settings-tab="telegram" tabindex="-1">
-                  <span class="section-index">05</span><span>Telegram<small>Chat privata con NOKK</small></span>
+                  <span class="section-index">06</span><span>Telegram<small>Chat privata con NOKK</small></span>
                 </button>
                 <button class="settings-tab" id="settings-tab-data" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-data" data-settings-tab="data" tabindex="-1">
-                  <span class="section-index">06</span><span>Dati e notifiche<small>Backup, calendario e avvisi</small></span>
+                  <span class="section-index">07</span><span>Dati e notifiche<small>Backup, calendario e avvisi</small></span>
                 </button>
                 <button class="settings-tab" id="settings-tab-google-calendar" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-google-calendar" data-settings-tab="google-calendar" tabindex="-1">
-                  <span class="section-index">07</span><span>Google Calendar<small>Agenda collegata</small></span>
+                  <span class="section-index">08</span><span>Google Calendar<small>Agenda collegata</small></span>
                 </button>
                 <button class="settings-tab" id="settings-tab-api" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-api" data-settings-tab="api" tabindex="-1">
-                  <span class="section-index">08</span><span>API<small>Chiavi per script ed estensione</small></span>
+                  <span class="section-index">09</span><span>API<small>Chiavi per script ed estensione</small></span>
                 </button>
                 <button class="settings-tab" id="settings-tab-usage" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-usage" data-settings-tab="usage" tabindex="-1">
-                  <span class="section-index">09</span><span>Consumi<small>Token e costo stimati</small></span>
+                  <span class="section-index">10</span><span>Consumi<small>Token e costo stimati</small></span>
                 </button>
                 <button class="settings-tab" id="settings-tab-appearance" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-appearance" data-settings-tab="appearance" tabindex="-1">
-                  <span class="section-index">10</span><span>Aspetto<small>Temi di chat, hub e globo</small></span>
+                  <span class="section-index">11</span><span>Aspetto<small>Temi di chat, hub e globo</small></span>
                 </button>
                 <button class="settings-tab" id="settings-tab-updates" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-updates" data-settings-tab="updates" tabindex="-1">
-                  <span class="section-index">11</span><span>Aggiornamenti<small>Riavvia e aggiorna NOKK</small></span>
+                  <span class="section-index">12</span><span>Aggiornamenti<small>Riavvia e aggiorna NOKK</small></span>
                 </button>
                 <button class="settings-tab" id="settings-tab-activity" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-activity" data-settings-tab="activity" tabindex="-1">
-                  <span class="section-index">12</span><span>Attività<small>Job e procedure in background</small></span>
+                  <span class="section-index">13</span><span>Attività<small>Job e procedure in background</small></span>
                 </button>
                 <button class="settings-tab" id="settings-tab-security" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-security" data-settings-tab="security" tabindex="-1">
-                  <span class="section-index">13</span><span>Sicurezza<small>Password e accessi</small></span>
+                  <span class="section-index">14</span><span>Sicurezza<small>Password e accessi</small></span>
                 </button>
               </div>
               <div class="settings-panels">
@@ -409,6 +412,27 @@
                       <option value="auto_readonly">Automatico solo per letture consentite</option>
                     </select>
                     <p class="field-help">L’automatico consente solo pwd, ls e lettura di file locali non sensibili (fino a 100 KB). Gli altri comandi richiedono conferma.</p>
+                  </div>
+                </section>
+                <section class="settings-panel" id="settings-panel-plugins" role="tabpanel" aria-labelledby="settings-tab-plugins" data-settings-panel="plugins" hidden>
+                  <div class="voice-settings">
+                    <p class="voice-settings-title">Store dei plugin di Claude Code</p>
+                    <p class="telegram-status" id="plugin-store-status" role="status">Apri questa sezione per caricare lo store.</p>
+                    <label for="plugin-source-url">Marketplace</label>
+                    <input id="plugin-source-url" type="text" autocomplete="off" maxlength="1000"
+                      placeholder="https://github.com/anthropics/claude-plugins-official o /percorso/marketplace">
+                    <div class="telegram-actions">
+                      <button class="telegram-action" id="plugin-source-add" type="button">Aggiungi sorgente</button>
+                      <button class="telegram-action" id="plugin-source-refresh" type="button">Aggiorna elenco</button>
+                    </div>
+                    <p class="field-help">Lo store scarica il marketplace con git e copia la cartella del plugin in <code>plugins/</code>. Il plugin viene attivato subito: skill, comandi e agenti entrano nella chat successiva. I plugin possono avviare comandi e server MCP con i permessi di NOKK, quindi installa solo sorgenti fidate.</p>
+                    <p class="voice-settings-title">Sorgenti</p>
+                    <ul class="activity-list" id="plugin-sources"></ul>
+                    <p class="voice-settings-title">Disponibili</p>
+                    <ul class="activity-list" id="plugin-available"></ul>
+                    <p class="voice-settings-title">Installati</p>
+                    <ul class="activity-list" id="plugin-installed"></ul>
+                    <p class="field-help" id="plugin-store-path"></p>
                   </div>
                 </section>
                 <section class="settings-panel" id="settings-panel-telegram" role="tabpanel" aria-labelledby="settings-tab-telegram" data-settings-panel="telegram" hidden>
