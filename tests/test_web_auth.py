@@ -65,6 +65,28 @@ class PasswordTests(unittest.TestCase):
             gate.set_password("password-lunga")
 
 
+class PlatformTests(unittest.TestCase):
+    def test_platforms_are_described_from_the_user_agent(self):
+        cases = {
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/120.0 Safari/537.36": "Windows · Chrome",
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
+            "Version/17.0 Mobile/15E148 Safari/604.1": "iPhone · Safari",
+            "Mozilla/5.0 (X11; Linux x86_64; rv:121.0) Gecko/20100101 Firefox/121.0":
+                "Linux · Firefox",
+            "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0 Mobile":
+                "Android · Chrome",
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 13_5) AppleWebKit/605.1 "
+            "Version/17.0 Safari/605.1": "macOS · Safari",
+            "Mozilla/5.0 (Windows NT 10.0) Chrome/120.0 Safari/537.36 Edg/120.0":
+                "Windows · Edge",
+            "curl/8.4.0": "Script o strumento",
+            "": web_auth.UNKNOWN_PLATFORM,
+        }
+        for agent, expected in cases.items():
+            self.assertEqual(web_auth.describe_platform(agent), expected, agent)
+
+
 class LoginGateTests(unittest.TestCase):
     PASSWORD = "password-di-prova"
 
@@ -96,11 +118,11 @@ class LoginGateTests(unittest.TestCase):
     def setUp(self):
         self.gate.reset("127.0.0.1")
 
-    def request(self, method, path, body=None, cookie=""):
+    def request(self, method, path, body=None, cookie="", extra_headers=None):
         connection = http.client.HTTPConnection(
             "127.0.0.1", self.server.server_port, timeout=10
         )
-        headers = {}
+        headers = dict(extra_headers or {})
         payload = None
         if body is not None:
             payload = json.dumps(body).encode("utf-8")
@@ -152,6 +174,44 @@ class LoginGateTests(unittest.TestCase):
         self.assertEqual(response.status, 200)
         self.assertIn("Max-Age=0", response.getheader("Set-Cookie") or "")
 
+    def test_logout_everywhere_closes_every_session(self):
+        first = self.login()
+        second = self.login()
+        response, raw = self.request("POST", "/api/logout", {"all": True}, cookie=first)
+        self.assertEqual(response.status, 200)
+        payload = json.loads(raw)
+        self.assertTrue(payload["all"])
+        self.assertIn("tutti", payload["message"])
+        self.assertEqual(self.request("GET", "/", cookie=first)[0].status, 303)
+        self.assertEqual(self.request("GET", "/", cookie=second)[0].status, 303)
+        self.assertEqual(self.request("GET", "/", cookie=self.login())[0].status, 200)
+
+    def test_the_login_history_keeps_the_last_fifteen_addresses(self):
+        browser = (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+        )
+        for index in range(17):
+            response, raw = self.request(
+                "POST",
+                "/api/login",
+                {"username": "nokk", "password": self.PASSWORD},
+                extra_headers={
+                    "User-Agent": browser,
+                    "X-Forwarded-For": f"198.51.100.{index}",
+                },
+            )
+            self.assertEqual(response.status, 200, raw)
+        cookie = self.login()
+        response, raw = self.request("GET", "/api/session", cookie=cookie)
+        self.assertEqual(response.status, 200)
+        logins = json.loads(raw)["logins"]
+        self.assertEqual(len(logins), web_auth.LOGIN_HISTORY_LIMIT)
+        self.assertEqual(logins[0]["ip"], "127.0.0.1")
+        self.assertEqual(logins[1]["ip"], "198.51.100.16")
+        self.assertEqual(logins[1]["platform"], "Windows · Chrome")
+        self.assertIsInstance(logins[1]["at"], int)
+
     def test_wrong_password_is_rejected_and_limited(self):
         response, _ = self.request(
             "POST", "/api/login", {"username": "nokk", "password": "sbagliata"}
@@ -194,11 +254,15 @@ class SecurityUiWiringTests(unittest.TestCase):
         for marker in (
             'id="settings-tab-security"', 'id="settings-panel-security"',
             'id="security-password"', 'id="security-save"',
-            'id="security-logout"', "Sicurezza",
+            'id="security-logout"', 'id="security-logout-all"',
+            'id="security-logins"', "Esci da tutti i dispositivi", "Sicurezza",
         ):
             self.assertIn(marker, page)
         script = (WEB / "app.js").read_text(encoding="utf-8")
-        for marker in ("loadSecuritySettings", "/api/password", "/api/logout"):
+        for marker in (
+            "loadSecuritySettings", "/api/password", "/api/logout",
+            "renderLoginHistory", "securityLogoutAll",
+        ):
             self.assertIn(marker, script)
         login = (WEB / "login.html").read_text(encoding="utf-8")
         self.assertIn('id="login-form"', login)

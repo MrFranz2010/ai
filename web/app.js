@@ -208,6 +208,8 @@ const securityPasswordConfirm = document.querySelector("#security-password-confi
 const securitySave = document.querySelector("#security-save");
 const securityDisable = document.querySelector("#security-disable");
 const securityLogout = document.querySelector("#security-logout");
+const securityLogoutAll = document.querySelector("#security-logout-all");
+const securityLogins = document.querySelector("#security-logins");
 const securityHelp = document.querySelector("#security-help");
 const updateCheckButton = document.querySelector("#update-check");
 const updateApplyButton = document.querySelector("#update-apply");
@@ -3868,6 +3870,8 @@ function renderSecuritySettings(session) {
   securitySave.textContent = enabled ? "Cambia la password" : "Attiva la password";
   securityDisable.hidden = !(enabled && editable);
   securityLogout.hidden = !enabled;
+  securityLogoutAll.hidden = !enabled;
+  renderLoginHistory(session.logins);
   if (session.source === "env") {
     securityStatus.textContent = "Protezione attiva: la password dell'hosting arriva da APP_PASSWORD.";
     securityHelp.textContent = "La password è gestita dai segreti del servizio (APP_PASSWORD): per cambiarla aggiorna il segreto e riavvia il deploy.";
@@ -3875,6 +3879,34 @@ function renderSecuritySettings(session) {
     securityStatus.textContent = "Protezione attiva: per entrare serve la password.";
   } else {
     securityStatus.textContent = "Protezione non attiva: chiunque raggiunga questo indirizzo può entrare.";
+  }
+}
+
+function renderLoginHistory(logins) {
+  securityLogins.replaceChildren();
+  const entries = Array.isArray(logins) ? logins : [];
+  if (!entries.length) {
+    const empty = document.createElement("li");
+    const title = document.createElement("strong");
+    title.textContent = "Nessun accesso registrato";
+    const detail = document.createElement("small");
+    detail.textContent = "Il registro parte dal primo accesso con la password.";
+    empty.append(title, detail);
+    securityLogins.append(empty);
+    return;
+  }
+  for (const entry of entries) {
+    const item = document.createElement("li");
+    const address = document.createElement("strong");
+    address.textContent = entry?.ip || "Indirizzo sconosciuto";
+    const detail = document.createElement("small");
+    const when = Number(entry?.at);
+    const moment = Number.isFinite(when) && when > 0
+      ? new Date(when * 1000).toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short" })
+      : "data sconosciuta";
+    detail.textContent = `${entry?.platform || "Dispositivo sconosciuto"} · ${moment}`;
+    item.append(address, detail);
+    securityLogins.append(item);
   }
 }
 
@@ -3945,6 +3977,21 @@ securityLogout.addEventListener("click", async () => {
   securityLogout.disabled = true;
   try {
     await fetch("/api/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+  } catch {
+    // Anche senza rete il cookie locale sparisce alla prossima visita.
+  }
+  window.location.href = "/login";
+});
+
+securityLogoutAll.addEventListener("click", async () => {
+  if (!window.confirm("Chiudere la sessione su tutti i dispositivi? Dovrai accedere di nuovo anche qui.")) return;
+  securityLogoutAll.disabled = true;
+  try {
+    await fetch("/api/logout", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ all: true }),
+    });
   } catch {
     // Anche senza rete il cookie locale sparisce alla prossima visita.
   }

@@ -9495,25 +9495,49 @@ class AppHandler(BaseHTTPRequestHandler):
             self._send_json(401, {"error": "Password errata."})
             return
         AUTH.reset(identity)
+        self._record_login()
         self._send_json(
             200,
             {"ok": True, "username": AUTH.username},
             [("Set-Cookie", self._session_cookie())],
         )
 
-    def _handle_logout(self):
-        self._send_json(200, {"ok": True}, [("Set-Cookie", self._expired_cookie())])
+    def _record_login(self):
+        AUTH.record_login(
+            self._client_identity(),
+            web_auth.describe_platform(self.headers.get("User-Agent", "")),
+        )
+
+    def _handle_logout(self, data=None):
+        everywhere = isinstance(data, dict) and data.get("all") in (True, 1, "1")
+        if everywhere:
+            AUTH.revoke_sessions()
+        self._send_json(
+            200,
+            {
+                "ok": True,
+                "all": everywhere,
+                "message": (
+                    "Sessione chiusa su tutti i dispositivi."
+                    if everywhere
+                    else "Sessione chiusa."
+                ),
+            },
+            [("Set-Cookie", self._expired_cookie())],
+        )
 
     def _handle_session(self):
+        authenticated = self._is_authenticated()
         self._send_json(
             200,
             {
                 "enabled": AUTH.enabled,
-                "authenticated": self._is_authenticated(),
+                "authenticated": authenticated,
                 "username": AUTH.username,
                 "source": AUTH.source,
                 "editable": AUTH.editable,
                 "min_length": web_auth.MIN_PASSWORD_LENGTH,
+                "logins": AUTH.login_history() if authenticated else [],
             },
         )
 
@@ -9969,7 +9993,11 @@ class AppHandler(BaseHTTPRequestHandler):
         if not self._require_web_auth():
             return
         if self.path == "/api/logout":
-            self._handle_logout()
+            try:
+                logout_data = self._read_json()
+            except ValueError:
+                logout_data = None
+            self._handle_logout(logout_data if isinstance(logout_data, dict) else None)
             return
         if self.path.startswith(API_PREFIX):
             self._handle_api_post()
