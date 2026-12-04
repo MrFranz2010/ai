@@ -240,7 +240,9 @@ class FrontendSmokeTests(ServerMixin, unittest.TestCase):
             self.assertIn("1 risposta", page.locator("#usage-summary").inner_text())
             page.locator("#settings-close").click()
             page.locator(".message-action.regenerate").click()
-            page.wait_for_timeout(700)
+            # Attende la risposta invece di un tempo fisso: su runner lenti il
+            # polling del job può superare i 700 ms senza che nulla sia rotto.
+            page.wait_for_function("() => messages.length === 2", timeout=8000)
             self.assertEqual(page.evaluate("() => messages.length"), 2)
             page.evaluate("() => handleChatCommand('/riassumi')")
             self.assertEqual(page.evaluate("() => messages.length"), 4)
