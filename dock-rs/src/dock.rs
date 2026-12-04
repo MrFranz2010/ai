@@ -1660,14 +1660,9 @@ impl eframe::App for Dock {
         self.animate(&ctx);
         let panel = self.panel_rect(ui.max_rect());
 
-        // Il trascinamento va registrato prima dei widget: in egui chi arriva
-        // dopo sta sopra, e preso per ultimo il pannello si mangerebbe i clic
-        // sulle schede.
-        let grip = ui.interact(panel, ui.scope_id().with("trascina"), egui::Sense::drag());
-        if grip.drag_started() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
-        }
-
+        // La barra non si trascina: sta dove dicono `layout.anchor` e i margini.
+        // Nessun `interact` sul pannello, così un clic resta ai widget e un
+        // trascinamento non sposta la finestra fuori posto.
         self.draw(ui, panel);
     }
 }
