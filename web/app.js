@@ -4932,6 +4932,7 @@ const pluginStoreStatus = document.querySelector("#plugin-store-status");
 const pluginSourceInput = document.querySelector("#plugin-source-url");
 const pluginSourceAdd = document.querySelector("#plugin-source-add");
 const pluginSourceRefresh = document.querySelector("#plugin-source-refresh");
+const pluginUpdateAll = document.querySelector("#plugin-update-all");
 const pluginSourcesList = document.querySelector("#plugin-sources");
 const pluginAvailableList = document.querySelector("#plugin-available");
 const pluginInstalledList = document.querySelector("#plugin-installed");
@@ -5052,9 +5053,16 @@ function renderPluginStore(snapshot) {
     const title = document.createElement("strong");
     title.textContent = plugin.version ? `${plugin.name} · ${plugin.version}` : plugin.name;
     const detail = document.createElement("small");
-    detail.textContent = plugin.description || plugin.path;
+    detail.textContent = plugin.update_available
+      ? `Aggiornamento disponibile: ${plugin.latest_version} (${plugin.description || plugin.path})`
+      : plugin.description || plugin.path;
     const actions = document.createElement("div");
     actions.className = "plugin-actions";
+    if (plugin.update_available) {
+      actions.append(pluginActionButton("Aggiorna", () => {
+        void runPluginAction({ action: "update", name: plugin.name });
+      }));
+    }
     actions.append(pluginActionButton("Rimuovi", () => {
       void runPluginAction({ action: "uninstall", name: plugin.name });
     }));
@@ -5069,6 +5077,13 @@ function renderPluginStore(snapshot) {
     );
   }
 
+  const updateCount = Number(snapshot?.update_count) || 0;
+  if (pluginUpdateAll) {
+    pluginUpdateAll.disabled = updateCount === 0;
+    pluginUpdateAll.textContent = updateCount
+      ? `Aggiorna ${updateCount} plugin`
+      : "Nessun aggiornamento";
+  }
   pluginStorePath.textContent = snapshot?.store_dir
     ? `Cartella dei plugin: ${snapshot.store_dir}`
     : "";
@@ -5084,6 +5099,8 @@ async function runPluginAction(body) {
     refresh: "Elenco aggiornato.",
     install: `Plugin ${body.name} installato.`,
     uninstall: `Plugin ${body.name} rimosso.`,
+    update: `Plugin ${body.name} aggiornato.`,
+    update_all: "Plugin aggiornati.",
   };
   pluginStoreStatus.textContent = "Operazione in corso…";
   try {
@@ -5122,6 +5139,174 @@ pluginSourceInput?.addEventListener("keydown", (event) => {
 pluginSourceRefresh?.addEventListener("click", () => {
   void loadPluginStore({ refresh: true });
 });
+pluginUpdateAll?.addEventListener("click", () => {
+  void runPluginAction({ action: "update_all" });
+});
 document.querySelector("#settings-tab-plugins")?.addEventListener("click", () => {
   void loadPluginStore();
+});
+
+/* Server MCP */
+const mcpStatus = document.querySelector("#mcp-status");
+const mcpServersList = document.querySelector("#mcp-servers");
+const mcpNameInput = document.querySelector("#mcp-name");
+const mcpCommandInput = document.querySelector("#mcp-command");
+const mcpArgsInput = document.querySelector("#mcp-args");
+const mcpEnvInput = document.querySelector("#mcp-env");
+const mcpAddButton = document.querySelector("#mcp-add");
+
+async function requestMcp(body) {
+  const options = body
+    ? {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }
+    : {};
+  const response = await fetch("/api/mcp", options);
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || "Server MCP non disponibile.");
+  return result;
+}
+
+function renderMcpServers(servers) {
+  mcpServersList.replaceChildren();
+  if (!servers.length) {
+    emptyPluginList(
+      mcpServersList,
+      "Nessun server MCP",
+      "Aggiungi un server per esporre i suoi tool all'assistente.",
+    );
+  }
+  for (const server of servers) {
+    const item = document.createElement("li");
+    const title = document.createElement("strong");
+    title.textContent = server.enabled ? server.name : `${server.name} (disattivato)`;
+    const detail = document.createElement("small");
+    const args = Array.isArray(server.args) ? server.args.join(" ") : "";
+    const env = server.env_keys?.length ? ` · env: ${server.env_keys.join(", ")}` : "";
+    detail.textContent = `${server.command}${args ? ` ${args}` : ""}${env}`;
+    const actions = document.createElement("div");
+    actions.className = "plugin-actions";
+    actions.append(pluginActionButton("Prova", () => {
+      void testMcpServer(server.name);
+    }));
+    actions.append(pluginActionButton("Rimuovi", () => {
+      void removeMcpServer(server.name);
+    }));
+    item.append(title, detail, actions);
+    mcpServersList.append(item);
+  }
+  mcpStatus.textContent = servers.length
+    ? `${servers.length} server configurati · i tool sono disponibili dalla chat successiva`
+    : "Nessun server MCP configurato.";
+}
+
+async function loadMcpServers() {
+  mcpStatus.textContent = "Caricamento dei server MCP…";
+  try {
+    renderMcpServers((await requestMcp(null)).servers || []);
+  } catch (error) {
+    mcpStatus.textContent = error.message;
+  }
+}
+
+async function testMcpServer(name) {
+  mcpStatus.textContent = `Avvio di ${name}…`;
+  try {
+    const result = await requestMcp({ action: "test", name });
+    if (!result.ok) {
+      mcpStatus.textContent = `${name}: ${result.error}`;
+      return;
+    }
+    const tools = Array.isArray(result.tools) ? result.tools : [];
+    mcpStatus.textContent = tools.length
+      ? `${name}: ${tools.length} tool — ${tools.join(", ")}`
+      : `${name}: nessun tool restituito`;
+  } catch (error) {
+    mcpStatus.textContent = error.message;
+  }
+}
+
+async function removeMcpServer(name) {
+  if (!window.confirm(`Rimuovere il server MCP “${name}”?`)) return;
+  try {
+    renderMcpServers((await requestMcp({ action: "remove", name })).servers || []);
+  } catch (error) {
+    mcpStatus.textContent = error.message;
+  }
+}
+
+mcpAddButton?.addEventListener("click", async () => {
+  const name = mcpNameInput.value.trim();
+  const command = mcpCommandInput.value.trim();
+  if (!name || !command) {
+    mcpStatus.textContent = "Indica nome e comando del server MCP.";
+    return;
+  }
+  mcpStatus.textContent = "Aggiunta del server…";
+  try {
+    const result = await requestMcp({
+      action: "add",
+      name,
+      command,
+      args: mcpArgsInput.value.trim(),
+      env: mcpEnvInput.value,
+    });
+    renderMcpServers(result.servers || []);
+    mcpNameInput.value = "";
+    mcpCommandInput.value = "";
+    mcpArgsInput.value = "";
+    mcpEnvInput.value = "";
+  } catch (error) {
+    mcpStatus.textContent = error.message;
+  }
+});
+document.querySelector("#settings-tab-tools")?.addEventListener("click", () => {
+  void loadMcpServers();
+});
+loadMcpServers().catch(() => {});
+
+/* Diagnostica */
+const doctorStatus = document.querySelector("#doctor-status");
+const doctorChecks = document.querySelector("#doctor-checks");
+const doctorRun = document.querySelector("#doctor-run");
+
+function renderDoctor(report) {
+  doctorChecks.replaceChildren();
+  const checks = Array.isArray(report?.checks) ? report.checks : [];
+  for (const check of checks) {
+    const item = document.createElement("li");
+    item.className = `doctor-check doctor-${check.status || "ok"}`;
+    const title = document.createElement("strong");
+    title.textContent = check.name || "Controllo";
+    const detail = document.createElement("small");
+    detail.textContent = check.detail || "";
+    item.append(title, detail);
+    doctorChecks.append(item);
+  }
+  const errors = Number(report?.errors) || 0;
+  const warnings = Number(report?.warnings) || 0;
+  doctorStatus.textContent = errors || warnings
+    ? `${errors} errori · ${warnings} avvisi · ${checks.length} controlli`
+    : `Tutto a posto · ${checks.length} controlli`;
+}
+
+async function loadDoctor() {
+  doctorStatus.textContent = "Diagnostica in corso…";
+  try {
+    const response = await fetch("/api/doctor");
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || "Diagnostica non disponibile.");
+    renderDoctor(result);
+  } catch (error) {
+    doctorStatus.textContent = error.message;
+  }
+}
+
+doctorRun?.addEventListener("click", () => {
+  void loadDoctor();
+});
+document.querySelector("#settings-tab-updates")?.addEventListener("click", () => {
+  void loadDoctor();
 });

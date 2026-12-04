@@ -117,6 +117,50 @@ class PluginStoreTests(unittest.TestCase):
         self.assertFalse((self.store / "demo").exists())
         self.assertEqual(plugin_store.installed_plugins(root=self.store), [])
 
+    def bump_marketplace_version(self, version):
+        manifest = self.market / ".claude-plugin" / "marketplace.json"
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        data["plugins"][0]["version"] = version
+        manifest.write_text(json.dumps(data), encoding="utf-8")
+        plugin_manifest = (
+            self.market / "plugins" / "demo" / ".claude-plugin" / "plugin.json"
+        )
+        plugin = json.loads(plugin_manifest.read_text(encoding="utf-8"))
+        plugin["version"] = version
+        plugin_manifest.write_text(json.dumps(plugin), encoding="utf-8")
+        return plugin_manifest
+
+    def test_an_installed_plugin_reports_and_applies_updates(self):
+        plugin_store.install_plugin(str(self.market), "demo", root=self.store)
+        self.assertFalse(
+            plugin_store.store_snapshot([str(self.market)], root=self.store)[
+                "installed"
+            ][0]["update_available"]
+        )
+        manifest = self.bump_marketplace_version("2.0.0")
+        snapshot = plugin_store.store_snapshot([str(self.market)], root=self.store)
+        self.assertEqual(snapshot["update_count"], 1)
+        self.assertEqual(snapshot["installed"][0]["version"], "1.0.0")
+        self.assertEqual(snapshot["installed"][0]["latest_version"], "2.0.0")
+        self.assertTrue(snapshot["installed"][0]["update_available"])
+
+        plugin_store.update_plugin("demo", root=self.store)
+        installed = plugin_store.installed_plugins(root=self.store)[0]
+        self.assertEqual(installed["version"], "2.0.0")
+        self.assertEqual(
+            json.loads(manifest.read_text(encoding="utf-8"))["version"], "2.0.0"
+        )
+        snapshot = plugin_store.store_snapshot([str(self.market)], root=self.store)
+        self.assertEqual(snapshot["update_count"], 0)
+        self.assertFalse(snapshot["installed"][0]["update_available"])
+
+    def test_a_plugin_outside_the_store_cannot_be_updated(self):
+        outside = self.root / "manuale" / ".claude-plugin" / "plugin.json"
+        outside.parent.mkdir(parents=True)
+        outside.write_text(json.dumps({"name": "manuale"}), encoding="utf-8")
+        with self.assertRaises(plugin_store.PluginStoreError):
+            plugin_store.update_plugin("sconosciuto", root=self.store)
+
     def test_unknown_and_unsupported_plugins_are_rejected(self):
         with self.assertRaises(plugin_store.PluginStoreError):
             plugin_store.install_plugin(str(self.market), "altro", root=self.store)
@@ -201,6 +245,25 @@ class PluginStoreRouteTests(unittest.TestCase):
         self.assertEqual([item["name"] for item in snapshot["installed"]], ["demo"])
         saved = json.loads(app.CONFIG_FILE.read_text(encoding="utf-8"))
         self.assertIn(str(plugin_store.STORE_DIR / "demo"), saved["claude_plugins"])
+
+        manifest = self.market / ".claude-plugin" / "marketplace.json"
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        data["plugins"][0]["version"] = "2.0.0"
+        manifest.write_text(json.dumps(data), encoding="utf-8")
+        plugin_manifest = (
+            self.market / "plugins" / "demo" / ".claude-plugin" / "plugin.json"
+        )
+        plugin_data = json.loads(plugin_manifest.read_text(encoding="utf-8"))
+        plugin_data["version"] = "2.0.0"
+        plugin_manifest.write_text(json.dumps(plugin_data), encoding="utf-8")
+
+        response, raw = self.request(
+            "POST", "/api/plugins", {"action": "update", "name": "demo"}
+        )
+        self.assertEqual(response.status, 200, raw)
+        updated = json.loads(raw)["installed"][0]
+        self.assertEqual(updated["version"], "2.0.0")
+        self.assertFalse(updated["update_available"])
 
         response, raw = self.request(
             "POST", "/api/plugins", {"action": "uninstall", "name": "demo"}
