@@ -26,7 +26,7 @@ body {
     var(--page);
 }
 
-button, input, select, textarea { font: inherit; }
+button, input, select, textarea { font: inherit; outline: none; }
 button { color: inherit; }
 
 .layout { width: 100%; height: 100vh; height: 100dvh; display: flex; overflow: hidden; }
