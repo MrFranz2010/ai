@@ -34,24 +34,34 @@ $null = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaPro
 $props = Await ($session.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
 $timeline = $session.GetTimelineProperties()
 $art = ''
+$artError = ''
 try {
-  if ($null -ne $props.Thumbnail) {
+  $thumb = $props.Thumbnail
+  if ($null -ne $thumb) {
     $key = ($props.Artist, $props.Title, $props.AlbumTitle) -join '|'
     $sha = [System.Security.Cryptography.SHA1]::Create()
     $hash = [System.BitConverter]::ToString($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($key))).Replace('-', '')
     $file = Join-Path $env:TEMP ('nokk-art-' + $hash.Substring(0, 16) + '.png')
-    if (-not (Test-Path $file)) {
-      $stream = Await ($props.Thumbnail.OpenReadAsync()) ([Windows.Storage.Streams.IRandomAccessStreamWithContentType])
+    # Un file rimasto vuoto da un tentativo precedente non vale come copertina.
+    if ((Test-Path -LiteralPath $file) -and ((Get-Item -LiteralPath $file).Length -eq 0)) {
+      Remove-Item -LiteralPath $file -Force
+    }
+    if (-not (Test-Path -LiteralPath $file)) {
+      $stream = Await ($thumb.OpenReadAsync()) ([Windows.Storage.Streams.IRandomAccessStreamWithContentType])
       $source = [System.IO.WindowsRuntimeStreamExtensions]::AsStreamForRead($stream)
       $target = [System.IO.File]::Create($file)
-      $source.CopyTo($target)
-      $target.Dispose()
-      $source.Dispose()
+      try { $source.CopyTo($target) } finally { $target.Dispose(); $source.Dispose() }
     }
-    $art = 'file://' + ($file -replace '\\', '/')
+    if ((Test-Path -LiteralPath $file) -and ((Get-Item -LiteralPath $file).Length -gt 0)) {
+      $art = 'file://' + ($file -replace '\\', '/')
+    } else {
+      $artError = 'copertina vuota'
+    }
+  } else {
+    $artError = 'il lettore non offre la copertina'
   }
 } catch {
-  $art = ''
+  $artError = $_.Exception.Message
 }
 [Console]::Out.Write(([pscustomobject]@{
   status = $session.GetPlaybackInfo().PlaybackStatus.ToString()
@@ -61,6 +71,7 @@ try {
   position = [math]::Round($timeline.Position.TotalSeconds, 2)
   duration = [math]::Round($timeline.EndTime.TotalSeconds, 2)
   art = $art
+  artError = $artError
 } | ConvertTo-Json -Compress))
 "#;
 

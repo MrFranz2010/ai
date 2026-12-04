@@ -628,14 +628,21 @@ impl Dock {
                 viewport.monitor_size,
             )
         });
+        let art_note = if self.snapshot.music.art_error.is_empty() {
+            String::new()
+        } else {
+            format!(" (errore: {})", self.snapshot.music.art_error)
+        };
         eprintln!(
-            "dock: chiesto {:.0}x{:.0}, reale {}, schermo {}, forma {}, margine {:.0}",
+            "dock: chiesto {:.0}x{:.0}, reale {}, schermo {}, forma {}, margine {:.0}, musica {}, copertina {}{art_note}",
             self.size.x,
             self.size.y,
             show(actual),
             show(monitor),
             if self.layout.notch { "notch" } else { "pillola" },
             self.layout.margin,
+            self.snapshot.music.status,
+            if self.art.is_some() { "sì" } else { "no" },
         );
     }
 
@@ -1581,8 +1588,14 @@ impl eframe::App for Dock {
         // La cornice che il sistema disegna attorno alla finestra non c'entra
         // con la pillola: si spegne (e si tiene spenta) a ogni fotogramma.
         crate::native::quiet_frame(frame);
-        // L'orologio deve avanzare anche senza eventi.
-        ctx.request_repaint_after(Duration::from_millis(1000));
+        // L'orologio deve avanzare anche senza eventi; mentre suona la musica
+        // nella scheda aperta si disegna spesso, così la barra dei tempi scorre.
+        let live = self.target_open && self.tab == Tab::Music && self.snapshot.music.playing();
+        ctx.request_repaint_after(if live {
+            Duration::from_millis(100)
+        } else {
+            Duration::from_millis(1000)
+        });
 
         if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
             if self.target_open {

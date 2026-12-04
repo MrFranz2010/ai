@@ -45,7 +45,8 @@ sistema** (SMTC), gli stessi dei tasti multimediali. Se ne occupa `src/media_win
 che scrive in `%TEMP%` un piccolo script PowerShell e lo esegue senza aprire
 console: da lì arrivano brano, artista, album, stato, posizione e anche la
 copertina, salvata una volta sola in `%TEMP%\nokk-art-<hash>.png` e letta come
-qualsiasi altra immagine. I pulsanti indietro/play-pausa/avanti chiamano gli
+qualsiasi altra immagine (PNG o JPEG, come la fornisce il player); se il file
+resta vuoto viene riscritto al tentativo dopo. I pulsanti indietro/play-pausa/avanti chiamano gli
 stessi controlli, quindi funzionano con Spotify, VLC, i browser e così via.
 
 ## Compilazione e avvio
@@ -251,13 +252,16 @@ mancante» nel footer. La chiave non finisce mai nei log.
 
 ## Come arrivano i dati della barra
 
-Un thread raccoglie tutto ogni 500 ms e manda uno `Snapshot` all'interfaccia,
-che quindi non blocca mai il disegno:
+Ogni fonte ha il suo thread e uno `Snapshot` viene composto ogni 250 ms: una
+lettura lenta non ferma le altre e l'interfaccia non blocca mai il disegno.
 
 - musica: `playerctl metadata --format` con separatore `\x1f` (stato, titolo,
   artista, album, posizione, durata, copertina) e `playerctl
   play-pause/next/previous`; la copertina si scarica solo quando cambia indirizzo
-  (`file://` o `http(s)://`), viene ridotta a 128 px e diventa una texture;
+  (`file://` o `http(s)://`), viene ridotta a 128 px e diventa una texture. Il
+  player si rilegge ogni 2 secondi (su Windows è PowerShell), ma la posizione
+  avanza col tempo a ogni fotogramma: la barra dei tempi scorre liscia anche tra
+  due letture;
 - appunti: `xclip -selection clipboard -o` oppure `wl-paste --no-newline`;
 - batteria: capacità e stato da `/sys/class/power_supply/BAT*`;
 - meteo: Open-Meteo, con cache nei `refresh_minutes` configurati.

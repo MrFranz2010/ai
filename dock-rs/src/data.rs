@@ -63,6 +63,8 @@ pub struct Music {
     pub duration: f64,
     /// Indirizzo della copertina: `file://…` oppure `http(s)://…`.
     pub art: String,
+    /// Perché la copertina non c'è, quando il lettore dice che ci sarebbe.
+    pub art_error: String,
     /// Perché non c'è musica: playerctl assente, nessun player, errore.
     pub message: String,
 }
@@ -283,6 +285,7 @@ pub fn parse_music(text: &str) -> Music {
         position,
         duration,
         art,
+        art_error: String::new(),
         message: if active {
             String::new()
         } else {
@@ -353,6 +356,7 @@ fn parse_smtc(text: &str) -> Music {
         position: number("position"),
         duration: number("duration"),
         art: field("art"),
+        art_error: field("artError"),
         message: String::new(),
     }
 }
@@ -671,27 +675,125 @@ pub fn load_artwork(url: &str) -> Option<Arc<Artwork>> {
 ///
 /// Il primo snapshot arriva subito (ora e batteria), il meteo appena la rete
 /// risponde.
+/// Ogni quanto si rilegge la musica: è la lettura più cara (PowerShell su
+/// Windows). La posizione intanto avanza da sola, quindi non si vede.
+const MUSIC_EVERY: Duration = Duration::from_secs(2);
+/// Ogni quanto il ciclo principale ricompone lo snapshot.
+const TICK: Duration = Duration::from_millis(250);
+/// Gli appunti costano un processo per lettura: su Windows si va più piano.
+#[cfg(target_os = "windows")]
+const CLIPBOARD_EVERY: Duration = Duration::from_secs(3);
+#[cfg(not(target_os = "windows"))]
+const CLIPBOARD_EVERY: Duration = Duration::from_secs(1);
+/// Ogni quanto il thread del meteo controlla se è ora di rileggere.
+const WEATHER_TICK: Duration = Duration::from_millis(200);
+
+/// Posizione avanzata del tempo trascorso: la barra dei tempi si muove anche
+/// tra due letture del player, che possono distare due secondi.
+pub fn advance_position(position: f64, duration: f64, elapsed: Duration) -> f64 {
+    if duration <= 0.5 {
+        return position;
+    }
+    (position + elapsed.as_secs_f64()).min(duration)
+}
+
+/// Avvia il thread che aggiorna lo snapshot e restituisce il canale.
+///
+/// Il primo snapshot arriva subito (ora e batteria), il meteo appena la rete
+/// risponde. Ogni fonte ha il suo thread: una lettura lenta non ferma le altre.
 pub fn spawn(settings: WeatherSettings) -> (Receiver<Snapshot>, Sender<WeatherSettings>) {
     let (tx, rx) = mpsc::channel();
     // Il pannello delle impostazioni può cambiare città: il thread la riceve
     // qui e ricomincia dal geocodice.
     let (weather_tx, weather_rx) = mpsc::channel();
+
+    // Musica: brano e copertina insieme, perché la copertina si carica solo
+    // quando cambia indirizzo.
+    let (music_tx, music_rx) = mpsc::channel::<(Music, Option<Arc<Artwork>>)>();
     std::thread::spawn(move || {
-        let mut settings = settings;
-        let mut snapshot = Snapshot::default();
-        let mut clipboard: Vec<String> = Vec::new();
-        let mut resolved: Option<(f64, f64, String)> = None;
-        let mut next_weather = Instant::now();
-        let mut next_music = Instant::now();
-        let mut next_battery = Instant::now();
-        let mut next_clipboard = Instant::now();
         let mut art_key = String::new();
         let mut art: Option<Arc<Artwork>> = None;
+        loop {
+            let music = read_music();
+            if music.art != art_key {
+                match load_artwork(&music.art) {
+                    Some(loaded) => {
+                        art_key = music.art.clone();
+                        art = Some(loaded);
+                    }
+                    // Nessuna copertina dal lettore: si toglie quella vecchia.
+                    None if music.art.is_empty() => {
+                        art_key.clear();
+                        art = None;
+                    }
+                    // Caricamento fallito: si tiene quella vecchia e si riprova
+                    // alla lettura dopo, il file può non essere pronto.
+                    None => {
+                        if std::env::var_os("NOKK_DOCK_DEBUG").is_some() {
+                            eprintln!("dock: copertina «{}» non caricata", music.art);
+                        }
+                    }
+                }
+            }
+            if music_tx.send((music, art.clone())).is_err() {
+                return;
+            }
+            std::thread::sleep(MUSIC_EVERY);
+        }
+    });
+
+    let (clipboard_tx, clipboard_rx) = mpsc::channel::<Vec<String>>();
+    std::thread::spawn(move || {
+        let mut history: Vec<String> = Vec::new();
+        loop {
+            if let Some(text) = clipboard_text() {
+                push_clipboard(&mut history, &text);
+            }
+            if clipboard_tx.send(history.clone()).is_err() {
+                return;
+            }
+            std::thread::sleep(CLIPBOARD_EVERY);
+        }
+    });
+
+    // Meteo: la rete può metterci secondi, quindi vive per conto suo.
+    let (weather_snapshot_tx, weather_snapshot_rx) = mpsc::channel::<Weather>();
+    std::thread::spawn(move || {
+        let mut settings = settings;
+        let mut resolved: Option<(f64, f64, String)> = None;
+        let mut next = Instant::now();
+        let mut weather = Weather::default();
         loop {
             while let Ok(updated) = weather_rx.try_recv() {
                 settings = updated;
                 resolved = None;
-                next_weather = Instant::now();
+                next = Instant::now();
+            }
+            if Instant::now() >= next {
+                weather = fetch_weather(&settings, &mut resolved);
+                next = Instant::now() + settings.refresh;
+            }
+            if weather_snapshot_tx.send(weather.clone()).is_err() {
+                return;
+            }
+            std::thread::sleep(WEATHER_TICK);
+        }
+    });
+
+    std::thread::spawn(move || {
+        let mut snapshot = Snapshot::default();
+        let mut last_tick = Instant::now();
+        let mut next_battery = Instant::now();
+        loop {
+            while let Ok(weather) = weather_snapshot_rx.try_recv() {
+                snapshot.weather = weather;
+            }
+            while let Ok((music, art)) = music_rx.try_recv() {
+                snapshot.music = music;
+                snapshot.art = art;
+            }
+            while let Ok(clipboard) = clipboard_rx.try_recv() {
+                snapshot.clipboard = clipboard;
             }
             let now = Local::now();
             snapshot.time = format_time(now.hour(), now.minute());
@@ -703,31 +805,20 @@ pub fn spawn(settings: WeatherSettings) -> (Receiver<Snapshot>, Sender<WeatherSe
                 snapshot.charging = charging;
                 next_battery = Instant::now() + Duration::from_secs(5);
             }
-            if Instant::now() >= next_music {
-                snapshot.music = read_music();
-                // Copertina solo quando cambia indirizzo: niente rete inutile.
-                if snapshot.music.art != art_key {
-                    art_key = snapshot.music.art.clone();
-                    art = load_artwork(&art_key);
-                }
-                snapshot.art = art.clone();
-                next_music = Instant::now() + Duration::from_secs(2);
-            }
-            if Instant::now() >= next_clipboard {
-                if let Some(text) = clipboard_text() {
-                    push_clipboard(&mut clipboard, &text);
-                }
-                snapshot.clipboard = clipboard.clone();
-                next_clipboard = Instant::now() + Duration::from_secs(1);
-            }
-            if Instant::now() >= next_weather {
-                snapshot.weather = fetch_weather(&settings, &mut resolved);
-                next_weather = Instant::now() + settings.refresh;
+            // Il minutaggio scorre col tempo, non a ogni lettura del player.
+            let elapsed = last_tick.elapsed();
+            last_tick = Instant::now();
+            if snapshot.music.playing() {
+                snapshot.music.position = advance_position(
+                    snapshot.music.position,
+                    snapshot.music.duration,
+                    elapsed,
+                );
             }
             if tx.send(snapshot.clone()).is_err() {
                 return;
             }
-            std::thread::sleep(Duration::from_millis(500));
+            std::thread::sleep(TICK);
         }
     });
     (rx, weather_tx)
@@ -754,6 +845,13 @@ mod tests {
         assert!((progress - 0.365).abs() < 0.01);
         assert_eq!(music.time_text(), "2:03 / 5:37");
         assert_eq!(music.art, "file:///tmp/cover.png");
+    }
+
+    #[test]
+    fn position_advances_between_reads() {
+        assert!((advance_position(10.0, 200.0, Duration::from_millis(500)) - 10.5).abs() < 0.001);
+        assert_eq!(advance_position(199.0, 200.0, Duration::from_secs(5)), 200.0);
+        assert_eq!(advance_position(5.0, 0.0, Duration::from_secs(1)), 5.0);
     }
 
     #[test]
