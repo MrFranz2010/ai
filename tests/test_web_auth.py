@@ -35,7 +35,9 @@ class PasswordTests(unittest.TestCase):
             self.assertFalse(
                 gate.session_valid(token, now=1_000_000 + web_auth.SESSION_TTL + 1)
             )
-            self.assertFalse(gate.session_valid(token[:-2] + "00", now=1_000_100))
+            expiry, _, signature = token.partition(".")
+            tampered = ("1" if signature.startswith("0") else "0") + signature[1:]
+            self.assertFalse(gate.session_valid(f"{expiry}.{tampered}", now=1_000_100))
 
     def test_changing_the_password_invalidates_sessions(self):
         with tempfile.TemporaryDirectory() as directory:
