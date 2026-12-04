@@ -576,8 +576,12 @@
                       <button class="save-button" id="security-save" type="button">Attiva la password</button>
                       <button class="telegram-action" id="security-disable" type="button" hidden>Rimuovi la password</button>
                       <button class="telegram-action" id="security-logout" type="button" hidden>Esci da questo dispositivo</button>
+                      <button class="telegram-action" id="security-logout-all" type="button" hidden>Esci da tutti i dispositivi</button>
                     </div>
                     <p class="field-help" id="security-help">Con la password attiva chi apre NOKK deve accedere prima di vedere chat, impostazioni e API. La password è salvata solo come hash sul dispositivo; le sessioni durano sette giorni.</p>
+                    <p class="voice-settings-title">Ultimi accessi</p>
+                    <p class="field-help" id="security-logins-help">Gli ultimi 15 indirizzi IP che hanno effettuato l'accesso, con piattaforma e data.</p>
+                    <ul class="activity-list" id="security-logins"></ul>
                     <p class="field-help">Se preferisci gestirla da terminale, imposta <code>NOKK_PASSWORD</code> e riavvia NOKK: in quel caso il campo qui sopra resta bloccato.</p>
                   </div>
                 </section>

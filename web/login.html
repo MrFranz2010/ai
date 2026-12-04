@@ -13,17 +13,19 @@
 <body>
   <main class="login-card">
     <p class="login-brand"><strong>NOKK</strong><span>AI</span></p>
-    <h1>Accedi</h1>
-    <p class="login-lead">Questa installazione è protetta: inserisci nome utente e password per entrare.</p>
+    <h1 id="login-title">Accedi</h1>
+    <p class="login-lead" id="login-lead">Questa installazione è protetta: inserisci nome utente e password per entrare.</p>
     <form id="login-form" autocomplete="on">
-      <label for="login-username">Nome utente</label>
+      <label for="login-username" id="login-username-label">Nome utente</label>
       <input id="login-username" name="username" type="text" autocomplete="username" maxlength="40" value="nokk" required>
-      <label for="login-password">Password</label>
+      <label for="login-password" id="login-password-label">Password</label>
       <input id="login-password" name="password" type="password" autocomplete="current-password" maxlength="200" required autofocus>
+      <label for="login-password-confirm" id="login-confirm-label" hidden>Ripeti la password</label>
+      <input id="login-password-confirm" name="password_confirm" type="password" autocomplete="new-password" maxlength="200" hidden>
       <button class="login-submit" id="login-submit" type="submit">Entra</button>
       <p class="login-status" id="login-status" role="status" aria-live="polite"></p>
     </form>
-    <p class="login-note">La password si imposta da Impostazioni → Sicurezza, oppure con la variabile <code>NOKK_PASSWORD</code>.</p>
+    <p class="login-note" id="login-note">La password si imposta da Impostazioni → Sicurezza, oppure con la variabile <code>NOKK_PASSWORD</code>.</p>
   </main>
 </body>
 </html>

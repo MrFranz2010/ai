@@ -992,7 +992,8 @@ if HOST not in LOOPBACK_HOSTS and not AUTH.enabled:
     HOST = "127.0.0.1"
 PUBLIC_AUTH_PATHS = frozenset({
     "/login", "/login.css", "/login.js", "/favicon.svg",
-    "/api/health", "/api/login", "/api/logout",
+    "/api/health", "/api/login", "/api/logout", "/api/session",
+    "/api/setup",
 })
 API_PREFIX = "/api/v1/"
 API_CORS_HEADERS = {
@@ -9825,6 +9826,15 @@ class AppHandler(BaseHTTPRequestHandler):
             or path.startswith(API_PREFIX)
         )
 
+    def _is_forwarded(self):
+        """True quando la richiesta arriva da Internet (tunnel o proxy)."""
+        return bool(
+            self.headers.get("CF-Connecting-IP")
+            or self.headers.get("X-Forwarded-For")
+            or self.headers.get("X-Forwarded-Proto")
+            or self.headers.get("Forwarded")
+        )
+
     def _session_cookie(self):
         token = AUTH.issue_session()
         if not token:
@@ -9843,22 +9853,42 @@ class AppHandler(BaseHTTPRequestHandler):
             "SameSite=Lax; Max-Age=0"
         )
 
-    def _redirect_to_login(self):
-        target = self.path if self.path.startswith("/") else "/"
-        if target.startswith("//"):
-            target = "/"
-        location = "/login" if target == "/" else f"/login?next={quote(target, safe='')}"
+    def _redirect_page(self, location):
         self.send_response(303)
         self.send_header("Location", location)
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", "0")
         self.end_headers()
 
+    def _redirect_to_login(self):
+        target = self.path if self.path.startswith("/") else "/"
+        if target.startswith("//"):
+            target = "/"
+        location = "/login" if target == "/" else f"/login?next={quote(target, safe='')}"
+        self._redirect_page(location)
+
     def _require_web_auth(self):
         """Blocca pagine e API finché non c'è una sessione valida."""
         path = self._auth_path()
-        if not AUTH.enabled or self._is_public_path(path):
+        if self._is_public_path(path):
             return True
+        if not AUTH.enabled:
+            # Primo avvio: chi arriva da Internet crea la password prima di
+            # entrare. In locale (nessun proxy davanti) resta aperto finché
+            # la password non esiste, così non ci si chiude fuori.
+            if not self._is_forwarded():
+                return True
+            if path.startswith("/api/"):
+                self._send_json(
+                    401,
+                    {
+                        "error": "Prima imposta la password di accesso.",
+                        "setup": "/login?setup=1",
+                    },
+                )
+                return False
+            self._redirect_page("/login?setup=1")
+            return False
         if self._is_authenticated():
             return True
         if path.startswith("/api/") or path.startswith(API_PREFIX):
@@ -9869,6 +9899,30 @@ class AppHandler(BaseHTTPRequestHandler):
             return False
         self._redirect_to_login()
         return False
+
+    def _handle_setup(self, data):
+        """Crea la password al primo accesso, poi apre la sessione."""
+        if AUTH.enabled:
+            self._send_json(
+                409, {"error": "La password è già impostata: accedi con quella."}
+            )
+            return
+        if not AUTH.editable:
+            self._send_json(
+                409, {"error": "La password è gestita da NOKK_PASSWORD."}
+            )
+            return
+        try:
+            AUTH.set_password(data.get("password"))
+        except web_auth.PasswordError as error:
+            self._send_json(400, {"error": str(error)})
+            return
+        self._record_login()
+        self._send_json(
+            200,
+            {"ok": True, "message": "Password impostata: da ora serve per entrare."},
+            [("Set-Cookie", self._session_cookie())],
+        )
 
     def _handle_login(self, data):
         identity = self._client_identity()
@@ -9888,25 +9942,50 @@ class AppHandler(BaseHTTPRequestHandler):
             self._send_json(401, {"error": "Password errata."})
             return
         AUTH.reset(identity)
+        self._record_login()
         self._send_json(
             200,
             {"ok": True, "username": AUTH.username},
             [("Set-Cookie", self._session_cookie())],
         )
 
-    def _handle_logout(self):
-        self._send_json(200, {"ok": True}, [("Set-Cookie", self._expired_cookie())])
+    def _record_login(self):
+        AUTH.record_login(
+            self._client_identity(),
+            web_auth.describe_platform(self.headers.get("User-Agent", "")),
+        )
+
+    def _handle_logout(self, data=None):
+        everywhere = isinstance(data, dict) and data.get("all") in (True, 1, "1")
+        if everywhere:
+            AUTH.revoke_sessions()
+        self._send_json(
+            200,
+            {
+                "ok": True,
+                "all": everywhere,
+                "message": (
+                    "Sessione chiusa su tutti i dispositivi."
+                    if everywhere
+                    else "Sessione chiusa."
+                ),
+            },
+            [("Set-Cookie", self._expired_cookie())],
+        )
 
     def _handle_session(self):
+        authenticated = self._is_authenticated()
         self._send_json(
             200,
             {
                 "enabled": AUTH.enabled,
-                "authenticated": self._is_authenticated(),
+                "authenticated": authenticated,
                 "username": AUTH.username,
                 "source": AUTH.source,
                 "editable": AUTH.editable,
+                "setup_required": not AUTH.enabled,
                 "min_length": web_auth.MIN_PASSWORD_LENGTH,
+                "logins": AUTH.login_history() if authenticated else [],
             },
         )
 
@@ -10376,7 +10455,11 @@ class AppHandler(BaseHTTPRequestHandler):
             r"/api/jobs/([a-f0-9]{32})/cancel", self.path
         )
         if self.path == "/api/logout":
-            self._handle_logout()
+            try:
+                logout_data = self._read_json()
+            except ValueError:
+                logout_data = None
+            self._handle_logout(logout_data if isinstance(logout_data, dict) else None)
             return
         if self.path not in {
             "/api/config", "/api/chat", "/api/workflows", "/api/extract",
@@ -10384,7 +10467,7 @@ class AppHandler(BaseHTTPRequestHandler):
             "/api/google-calendar", "/api/api-keys", "/api/transcribe",
             "/api/world", "/api/godseye", "/api/hub", "/api/maintenance",
             "/api/provider-test", "/api/machine", "/api/login",
-            "/api/password",
+            "/api/password", "/api/setup",
         } and not approval_match and not cancel_match:
             self._send_json(404, {"error": "Endpoint non trovato."})
             return
@@ -10394,6 +10477,9 @@ class AppHandler(BaseHTTPRequestHandler):
                 raise ValueError("Il corpo della richiesta deve essere un oggetto JSON.")
             if self.path == "/api/login":
                 self._handle_login(data)
+                return
+            if self.path == "/api/setup":
+                self._handle_setup(data)
                 return
             if self.path == "/api/password":
                 self._handle_password(data)
