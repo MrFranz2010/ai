@@ -65,7 +65,14 @@ titolo** su un thread suo: prima Deezer (`api.deezer.com/search`, copertina a
 (`itunes.apple.com/search`, 600 px). Così la copertina arriva anche quando il
 flusso WinRT non si lascia convertire. La ricerca parte una volta per brano,
 non blocca né la barra né i dati, e se nessuna delle due trova niente la scheda
-lo dice (“copertina non trovata per questo brano”). I pulsanti indietro/play-pausa/avanti chiamano gli
+lo dice (“copertina non trovata per questo brano”).
+
+Il risultato viene usato **solo se artista e titolo combaciano** (maiuscole,
+punteggiatura e code tipo `(feat. …)` o ` - Inedito` non contano): meglio il
+riquadro con la nota che la copertina di un'altra canzone. La ricerca prova il
+titolo intero, poi la versione ripulita, poi il solo titolo con l'artista
+ancora da verificare. La copertina tonda negli angoli: raggio 14 nel pannello,
+8 nella pillola. I pulsanti indietro/play-pausa/avanti chiamano gli
 stessi controlli, quindi funzionano con Spotify, VLC, i browser e così via.
 
 ## Compilazione e avvio

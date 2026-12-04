@@ -786,20 +786,14 @@ pub fn load_artwork(url: &str) -> Result<Arc<Artwork>, String> {
 /// flusso WinRT che PowerShell a volte non riesce a convertire.
 const COVER_SEARCH_URL: &str = "https://itunes.apple.com/search";
 
-pub fn cover_search_url(artist: &str, title: &str) -> Option<String> {
-    let title = title.trim();
-    if title.is_empty() {
+pub fn cover_search_url(term: &str) -> Option<String> {
+    let term = term.trim();
+    if term.is_empty() {
         return None;
     }
-    let mut term = String::new();
-    if !artist.trim().is_empty() {
-        term.push_str(artist.trim());
-        term.push(' ');
-    }
-    term.push_str(title);
     Some(format!(
-        "{COVER_SEARCH_URL}?term={}&media=music&limit=1",
-        encode_term(&term)
+        "{COVER_SEARCH_URL}?term={}&media=music&limit=8",
+        encode_term(term)
     ))
 }
 
@@ -820,42 +814,137 @@ fn encode_term(text: &str) -> String {
 /// Deezer: stessa idea, ma trova anche catalogo italiano che iTunes non ha.
 const DEEZER_SEARCH_URL: &str = "https://api.deezer.com/search";
 
-pub fn deezer_search_url(artist: &str, title: &str) -> Option<String> {
-    let title = title.trim();
-    if title.is_empty() {
+pub fn deezer_search_url(term: &str) -> Option<String> {
+    let term = term.trim();
+    if term.is_empty() {
         return None;
     }
-    let mut term = String::new();
-    if !artist.trim().is_empty() {
-        term.push_str(artist.trim());
-        term.push(' ');
-    }
-    term.push_str(title);
     Some(format!(
-        "{DEEZER_SEARCH_URL}?q={}&limit=1",
-        encode_term(&term)
+        "{DEEZER_SEARCH_URL}?q={}&limit=8",
+        encode_term(term)
     ))
 }
 
-/// Copertina a 500 px dalla prima risposta di Deezer.
-pub fn parse_deezer_cover(payload: &Value) -> Option<String> {
-    let track = payload.get("data")?.as_array()?.first()?;
-    let cover = track.get("album")?.get("cover_big")?.as_str()?.trim();
-    if cover.is_empty() {
-        return None;
+/// Titolo senza parentesi e senza code tipo «- Inedito»: è così che sta nei
+/// cataloghi, e con la coda la ricerca spesso non trova niente.
+pub fn clean_title(title: &str) -> String {
+    let mut kept = String::new();
+    let mut depth = 0usize;
+    for letter in title.chars() {
+        match letter {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth = depth.saturating_sub(1),
+            _ if depth == 0 => kept.push(letter),
+            _ => {}
+        }
     }
-    Some(cover.to_owned())
+    let kept = match kept.split_once(" - ") {
+        Some((head, _)) => head.to_owned(),
+        None => kept,
+    };
+    kept.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Copertina a 600 px dalla prima risposta della ricerca.
-pub fn parse_cover_url(payload: &Value) -> Option<String> {
-    let url = payload
-        .get("results")?
-        .as_array()?
-        .first()?
-        .get("artworkUrl100")?
-        .as_str()?;
-    Some(url.replace("100x100", "600x600"))
+/// Termini da provare, dal più stretto al più largo.
+pub fn search_terms(artist: &str, title: &str) -> Vec<String> {
+    let clean = clean_title(title);
+    let mut terms: Vec<String> = Vec::new();
+    for text in [title, clean.as_str()] {
+        let term = format!("{} {}", artist.trim(), text.trim());
+        let term = term.trim().to_owned();
+        if !term.is_empty() && !terms.contains(&term) {
+            terms.push(term);
+        }
+    }
+    if !clean.is_empty() && !terms.contains(&clean) {
+        terms.push(clean);
+    }
+    terms
+}
+
+/// Copertina a 500 px della prima risposta che è davvero quel brano.
+pub fn parse_deezer_cover(payload: &Value, artist: &str, title: &str) -> Option<String> {
+    let tracks = payload.get("data")?.as_array()?;
+    tracks.iter().find_map(|track| {
+        let got_title = track.get("title").and_then(Value::as_str).unwrap_or("");
+        let got_artist = track
+            .get("artist")
+            .and_then(|artist| artist.get("name"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if !same_track(artist, title, got_artist, got_title) {
+            return None;
+        }
+        let cover = track.get("album")?.get("cover_big")?.as_str()?.trim();
+        if cover.is_empty() {
+            return None;
+        }
+        Some(cover.to_owned())
+    })
+}
+
+/// Copertina a 600 px della prima risposta che è davvero quel brano.
+pub fn parse_cover_url(payload: &Value, artist: &str, title: &str) -> Option<String> {
+    let tracks = payload.get("results")?.as_array()?;
+    tracks.iter().find_map(|track| {
+        let got_title = track.get("trackName").and_then(Value::as_str).unwrap_or("");
+        let got_artist = track.get("artistName").and_then(Value::as_str).unwrap_or("");
+        if !same_track(artist, title, got_artist, got_title) {
+            return None;
+        }
+        let url = track.get("artworkUrl100")?.as_str()?;
+        Some(url.replace("100x100", "600x600"))
+    })
+}
+
+/// Parole di un testo, minuscole e senza punteggiatura: «Bang Bang (feat. X)»
+/// diventa `bang bang feat x`.
+fn words(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut current = String::new();
+    for letter in text.chars() {
+        if letter.is_alphanumeric() {
+            current.extend(letter.to_lowercase());
+        } else if !current.is_empty() {
+            out.push(std::mem::take(&mut current));
+        }
+    }
+    if !current.is_empty() {
+        out.push(current);
+    }
+    out
+}
+
+fn covers(want: &[String], got: &[String]) -> bool {
+    if want.is_empty() {
+        return false;
+    }
+    // Una parola sola deve combaciare per intero: «Tedesca» non è «Auto tedesca»,
+    // mentre «Bang Bang» sta dentro «Bang Bang (feat. X)» e va bene.
+    if want.len() == 1 && got.len() != 1 {
+        return false;
+    }
+    want.iter().all(|word| got.contains(word))
+}
+
+/// Vero quando artista e titolo trovati corrispondono a quelli in ascolto:
+/// meglio nessuna copertina che quella di un'altra canzone.
+pub fn same_track(want_artist: &str, want_title: &str, got_artist: &str, got_title: &str) -> bool {
+    let want_title = words(want_title);
+    let got_title = words(got_title);
+    if want_title.is_empty() || got_title.is_empty() {
+        return false;
+    }
+    let title_ok = covers(&want_title, &got_title) || covers(&got_title, &want_title);
+    if !title_ok {
+        return false;
+    }
+    let want_artist = words(want_artist);
+    let got_artist = words(got_artist);
+    if want_artist.is_empty() || got_artist.is_empty() {
+        return true;
+    }
+    covers(&want_artist, &got_artist) || covers(&got_artist, &want_artist)
 }
 
 /// Dove sta la copertina mentre i brani si susseguono.
@@ -875,15 +964,30 @@ struct CoverState {
 /// Cerca la copertina: prima Deezer (trova anche il catalogo italiano che
 /// iTunes non ha), poi iTunes. Va chiamata da un thread: usa la rete.
 pub fn search_cover(artist: &str, title: &str) -> Option<String> {
-    let first = deezer_search_url(artist, title)
-        .and_then(|url| crate::api::http_json(&url, Duration::from_secs(6)).ok())
-        .and_then(|payload| parse_deezer_cover(&payload));
-    if first.is_some() {
-        return first;
+    let terms = search_terms(artist, title);
+    for term in &terms {
+        let Some(url) = deezer_search_url(term) else {
+            continue;
+        };
+        let Ok(payload) = crate::api::http_json(&url, Duration::from_secs(6)) else {
+            continue;
+        };
+        if let Some(cover) = parse_deezer_cover(&payload, artist, title) {
+            return Some(cover);
+        }
     }
-    cover_search_url(artist, title)
-        .and_then(|url| crate::api::http_json(&url, Duration::from_secs(6)).ok())
-        .and_then(|payload| parse_cover_url(&payload))
+    for term in &terms {
+        let Some(url) = cover_search_url(term) else {
+            continue;
+        };
+        let Ok(payload) = crate::api::http_json(&url, Duration::from_secs(6)) else {
+            continue;
+        };
+        if let Some(cover) = parse_cover_url(&payload, artist, title) {
+            return Some(cover);
+        }
+    }
+    None
 }
 
 fn drain_covers(rx: &Receiver<(String, Option<String>)>, state: &mut CoverState) {
@@ -1217,45 +1321,86 @@ mod tests {
 
     #[test]
     fn a_missing_cover_is_searched_by_artist_and_title() {
-        let url = cover_search_url("Sfera Ebbasta", "Bang Bang").expect("ricerca");
+        let term = search_terms("Sfera Ebbasta", "Bang Bang");
+        let url = cover_search_url(&term[0]).expect("ricerca");
         assert!(url.contains("term=Sfera%20Ebbasta%20Bang%20Bang"), "{url}");
         assert!(url.contains("media=music"), "{url}");
         // Le lettere accentate finiscono in UTF-8 percent-encoded.
-        let accented = cover_search_url("Måneskin", "Città").expect("ricerca");
+        let accented = cover_search_url("Måneskin Città").expect("ricerca");
         assert!(accented.contains("Citt%C3%A0"), "{accented}");
-        assert_eq!(cover_search_url("", "   "), None);
+        assert_eq!(cover_search_url("   "), None);
     }
 
     #[test]
     fn deezer_is_asked_for_a_cover_too() {
-        let url = deezer_search_url("Paky", "Auto tedesca").expect("ricerca");
+        let terms = search_terms("Paky", "Auto tedesca");
+        assert_eq!(
+            terms,
+            vec!["Paky Auto tedesca".to_owned(), "Auto tedesca".to_owned()]
+        );
+        let url = deezer_search_url(&terms[0]).expect("ricerca");
         assert!(url.contains("q=Paky%20Auto%20tedesca"), "{url}");
+        let url = deezer_search_url("Sfera Ebbasta Bang Bang").expect("ricerca");
+        assert!(url.contains("limit=8"), "{url}");
         let payload: Value = serde_json::from_str(
-            r#"{"data":[{"title":"Auto tedesca","album":{"cover_big":"https://cdn-images.dzcdn.net/images/cover/a77a/500x500-000000-80-0-0.jpg"}}],"total":1}"#,
+            r#"{"data":[{"title":"Ohne Benzin","artist":{"name":"Domiziana"},"album":{"cover_big":"https://sbagliata.jpg"}},{"title":"Auto tedesca","artist":{"name":"Paky"},"album":{"cover_big":"https://cdn-images.dzcdn.net/images/cover/a77a/500x500-000000-80-0-0.jpg"}}],"total":2}"#,
         )
         .unwrap();
+        // La prima risposta è un'altra canzone: si scarta, non si usa.
         assert_eq!(
-            parse_deezer_cover(&payload).as_deref(),
+            parse_deezer_cover(&payload, "Paky", "Auto tedesca").as_deref(),
             Some("https://cdn-images.dzcdn.net/images/cover/a77a/500x500-000000-80-0-0.jpg")
         );
+        assert_eq!(parse_deezer_cover(&payload, "Paky", "Altra canzone"), None);
         let empty: Value = serde_json::from_str(r#"{"data":[],"total":0}"#).unwrap();
-        assert_eq!(parse_deezer_cover(&empty), None);
+        assert_eq!(parse_deezer_cover(&empty, "Paky", "Auto tedesca"), None);
         let broken: Value = serde_json::from_str(r#"{"error":{"type":"Exception"}}"#).unwrap();
-        assert_eq!(parse_deezer_cover(&broken), None);
+        assert_eq!(parse_deezer_cover(&broken, "Paky", "Auto tedesca"), None);
     }
 
     #[test]
     fn the_search_answer_becomes_a_bigger_cover() {
         let payload: Value = serde_json::from_str(
-            r#"{"resultCount":1,"results":[{"trackName":"Bang Bang","artworkUrl100":"https://is1-ssl.mzstatic.com/a/100x100bb.jpg"}]}"#,
+            r#"{"resultCount":2,"results":[{"trackName":"Bang Bang","artistName":"Nancy Sinatra","artworkUrl100":"https://sbagliata/100x100bb.jpg"},{"trackName":"Bang Bang","artistName":"Sfera Ebbasta","artworkUrl100":"https://is1-ssl.mzstatic.com/a/100x100bb.jpg"}]}"#,
         )
         .unwrap();
         assert_eq!(
-            parse_cover_url(&payload),
-            Some("https://is1-ssl.mzstatic.com/a/600x600bb.jpg".to_owned())
+            parse_cover_url(&payload, "Sfera Ebbasta", "Bang Bang").as_deref(),
+            Some("https://is1-ssl.mzstatic.com/a/600x600bb.jpg")
         );
         let empty: Value = serde_json::from_str(r#"{"results":[]}"#).unwrap();
-        assert_eq!(parse_cover_url(&empty), None);
+        assert_eq!(parse_cover_url(&empty, "Sfera Ebbasta", "Bang Bang"), None);
+    }
+
+    #[test]
+    fn the_messy_title_is_searched_without_the_tail() {
+        assert_eq!(clean_title("Niente Canzoni D'Amore - Inedito"), "Niente Canzoni D'Amore");
+        assert_eq!(clean_title("Auto tedesca (feat. X)"), "Auto tedesca");
+        assert_eq!(clean_title("  Bando  "), "Bando");
+        let terms = search_terms("Marracash", "Niente Canzoni D'Amore - Inedito");
+        assert_eq!(
+            terms,
+            vec![
+                "Marracash Niente Canzoni D'Amore - Inedito".to_owned(),
+                "Marracash Niente Canzoni D'Amore".to_owned(),
+                "Niente Canzoni D'Amore".to_owned(),
+            ]
+        );
+        // Un artista vuoto non lascia un termine con lo spazio davanti.
+        assert_eq!(search_terms("", "Bando"), vec!["Bando".to_owned()]);
+    }
+
+    #[test]
+    fn a_found_track_must_be_the_one_playing() {
+        assert!(same_track("Sfera Ebbasta", "Bang Bang", "Sfera Ebbasta", "Bang Bang"));
+        // Parentesi, maiuscole e punteggiatura non contano.
+        assert!(same_track("sfera ebbasta", "bang bang", "Sfera Ebbasta", "Bang Bang (feat. X)"));
+        // Artista diverso: è un'altra canzone con lo stesso titolo.
+        assert!(!same_track("Sfera Ebbasta", "Bang Bang", "Nancy Sinatra", "Bang Bang"));
+        // Titolo diverso, anche quando una parola sola combacia.
+        assert!(!same_track("Paky", "Auto tedesca", "Paky", "Tedesca"));
+        assert!(!same_track("Paky", "Auto tedesca", "Paky", "Auto"));
+        assert!(!same_track("Paky", "  ", "Paky", "Auto tedesca"));
     }
 
     #[test]

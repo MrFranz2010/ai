@@ -817,11 +817,14 @@ impl Dock {
             Some((_, texture)) if self.tab == Tab::Music => {
                 let cover =
                     Rect::from_center_size(egui::pos2(rect.left() + 26.0, center_y), Vec2::splat(26.0));
-                painter.image(
-                    texture.id(),
-                    cover,
-                    Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                    Color32::WHITE,
+                // Rettangolo con la texture dentro: è quello che dà gli angoli
+                // arrotondati all'immagine (`painter.image` la lascerebbe quadra).
+                painter.add(
+                    egui::epaint::RectShape::filled(cover, CornerRadius::same(8), Color32::WHITE)
+                        .with_texture(
+                            texture.id(),
+                            Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                        ),
                 );
             }
             _ => draw_icon(
