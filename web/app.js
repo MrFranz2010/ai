@@ -200,6 +200,7 @@ const weatherEnabledInput = document.querySelector("#weather-enabled");
 const weatherCityInput = document.querySelector("#weather-city");
 const exportDataButton = document.querySelector("#export-data");
 const updateStatus = document.querySelector("#update-status");
+const updateChangelogList = document.querySelector("#update-changelog-list");
 const updateCheckButton = document.querySelector("#update-check");
 const updateApplyButton = document.querySelector("#update-apply");
 const updateRestartButton = document.querySelector("#update-restart");
@@ -3746,9 +3747,44 @@ function syncUpdateButton(result) {
   updateOpenButton.hidden = !(result && result.available && !result.dirty);
 }
 
+function splitCommit(entry) {
+  const text = String(entry || "");
+  const [sha, ...rest] = text.split("\t");
+  const subject = rest.join(" ").trim();
+  return { sha: sha.trim(), subject: subject || text.trim() };
+}
+
+// Il changelog segue i commit reali quando il backend li conosce: prima quelli
+// da installare, poi quelli già presenti. Senza dati Git resta l'elenco statico.
+function renderUpdateChangelog(result) {
+  if (!updateChangelogList || !result) return;
+  const recent = Array.isArray(result.recent) ? result.recent : [];
+  const pending = result.available && Array.isArray(result.commits) ? result.commits : [];
+  if (!recent.length && !pending.length) return;
+  const entries = pending.map((entry) => ({ entry, pending: true }));
+  recent.forEach((entry) => entries.push({ entry, pending: false }));
+  const rows = entries.slice(0, 12).map(({ entry, pending: isPending }) => {
+    const { sha, subject } = splitCommit(entry);
+    const item = document.createElement("li");
+    const code = document.createElement("strong");
+    code.textContent = sha;
+    item.append(code, document.createTextNode(` — ${subject}`));
+    if (isPending) {
+      const badge = document.createElement("span");
+      badge.className = "update-pending";
+      badge.textContent = "da installare";
+      item.append(document.createTextNode(" "), badge);
+    }
+    return item;
+  });
+  updateChangelogList.replaceChildren(...rows);
+}
+
 async function refreshUpdateButton() {
   try {
-    syncUpdateButton(await sendMaintenance("check"));
+    const result = await sendMaintenance("check");
+    syncUpdateButton(result);
+    renderUpdateChangelog(result);
   } catch {
     updateOpenButton.hidden = true;
   }
@@ -3760,8 +3796,11 @@ updateCheckButton.addEventListener("click", async () => {
   try {
     const result = await sendMaintenance("check");
     syncUpdateButton(result);
-    if (result.dirty) {
-      updateStatus.textContent = "Ci sono modifiche locali: l'aggiornamento automatico è disattivato finché non le metti da parte.";
+    renderUpdateChangelog(result);
+    if (result.hosted) {
+      updateStatus.textContent = result.message || "L'hosting si aggiorna con il deploy del repository.";
+    } else if (result.dirty) {
+      updateStatus.textContent = `Ci sono modifiche locali: l'aggiornamento automatico è disattivato finché non le metti da parte. Versione installata:${result.head} (${result.branch}).`;
     } else if (result.available) {
       const commits = (result.commits || []).slice(0, 5).join(" · ");
       updateStatus.textContent = `Aggiornamento disponibile: ${result.behind} commit su ${result.branch}. ${commits}`;

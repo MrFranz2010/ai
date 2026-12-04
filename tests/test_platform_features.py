@@ -63,11 +63,15 @@ class SettingsWiringTests(unittest.TestCase):
             'id="provider-test"', 'id="fallback-provider"',
             'id="daily-token-budget"', 'id="context-token-budget"',
             'id="update-rollback"', 'id="update-changelog"',
+            'id="update-changelog-list"',
             'id="activity-list"', "Novità di questa versione",
         ):
             self.assertIn(marker, page)
         script = (WEB / "app.js").read_text(encoding="utf-8")
-        for marker in ("confirmTokenBudget", "loadActivity", "loadOllamaModels"):
+        for marker in (
+            "confirmTokenBudget", "loadActivity", "loadOllamaModels",
+            "renderUpdateChangelog", "update-pending",
+        ):
             self.assertIn(marker, script)
         history = (WEB / "chat-history.js").read_text(encoding="utf-8")
         self.assertIn("chat-save-status", history)

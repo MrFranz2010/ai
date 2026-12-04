@@ -9356,7 +9356,9 @@ def check_nokk_update():
         "dirty": False,
         "available": False,
         "hosted": True,
+        "head": "",
         "commits": [],
+        "recent": [],
         "changed_files": [],
         "message": (
             "L'hosting si aggiorna con il deploy automatico del repository: "
