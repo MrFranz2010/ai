@@ -72,6 +72,7 @@ from reminders import (
 )
 from search import make_document, rank_documents, tokens as search_tokens
 from mcp_client import McpError, load_mcp_registry, normalize_mcp_servers
+from claude_plugins import load_claude_plugins, normalize_claude_plugins
 from api_access import (
     MAX_API_KEYS,
     RateLimiter,
@@ -613,6 +614,31 @@ APP_TOOLS = [
                 "lunedi", "martedi", "mercoledi", "giovedi", "venerdi",
                 "sabato",
             ],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "claude_plugin",
+        "description": (
+            "Elenca o legge le skill, i comandi e gli agenti dei plugin di "
+            "Claude Code configurati dall'utente. Usalo con action=list per "
+            "vedere cosa è disponibile e con action=read quando una skill è "
+            "pertinente alla richiesta: il contenuto va seguito, senza "
+            "inventare risultati."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["list", "read"]},
+                "name": {
+                    "type": "string",
+                    "description": (
+                        "Identificativo dell'elemento da leggere, per esempio "
+                        "skill:pdf oppure command:review."
+                    ),
+                },
+            },
+            "required": ["action"],
             "additionalProperties": False,
         },
     },
@@ -2764,6 +2790,7 @@ def validate_config(
     daily_token_budget=0,
     fallback_provider="",
     fallback_model="",
+    claude_plugins=None,
 ):
     if not isinstance(provider, str) or provider not in PROVIDERS:
         raise ValueError("Provider non supportato nel file di configurazione.")
@@ -2855,6 +2882,7 @@ def validate_config(
                 f"{ALERT_PERCENT_MIN} e {ALERT_PERCENT_MAX}."
             )
     saved_mcp_servers = normalize_mcp_servers(mcp_servers)
+    saved_claude_plugins = normalize_claude_plugins(claude_plugins)
     if (
         not isinstance(context_token_budget, int)
         or isinstance(context_token_budget, bool)
@@ -2916,6 +2944,7 @@ def validate_config(
         "daily_token_budget": daily_token_budget,
         "fallback_provider": fallback_provider,
         "fallback_model": fallback_model,
+        "claude_plugins": saved_claude_plugins,
     }
 
 
@@ -2946,6 +2975,7 @@ def default_config():
         "daily_token_budget": 0,
         "fallback_provider": "",
         "fallback_model": "",
+        "claude_plugins": [],
     }
 
 
@@ -2996,6 +3026,7 @@ def load_config_file():
             daily_token_budget=saved.get("daily_token_budget", 0),
             fallback_provider=saved.get("fallback_provider", ""),
             fallback_model=saved.get("fallback_model", ""),
+            claude_plugins=saved.get("claude_plugins", []),
         )
     except ValueError as error:
         raise RuntimeError(f"File di configurazione non valido: {error}") from error
@@ -5377,13 +5408,25 @@ def run_chat_job(job_id, messages, active_config, mode=None):
         if app_code_request or ambiguous_topic_request
         else ()
     )
-    if active_config.get("mcp_servers"):
+    plugin_catalog = load_claude_plugins(active_config.get("claude_plugins") or [])
+    for warning in plugin_catalog.warnings:
+        print(f"Plugin Claude Code: {warning}")
+    mcp_servers = list(active_config.get("mcp_servers") or [])
+    configured_mcp_names = {server["name"] for server in mcp_servers}
+    mcp_servers.extend(
+        server
+        for server in plugin_catalog.mcp_servers
+        if server["name"] not in configured_mcp_names
+    )
+    if mcp_servers:
         try:
-            mcp_registry = load_mcp_registry(active_config["mcp_servers"])
+            mcp_registry = load_mcp_registry(mcp_servers)
         except (McpError, ValueError) as error:
             print(f"MCP non disponibile: {error}")
         if mcp_registry:
             mcp_tools = mcp_registry.definitions()
+    if not plugin_catalog.items:
+        excluded_app_tools = tuple(excluded_app_tools) + ("claude_plugin",)
     system_prompt = "\n\n".join(
         prompt for prompt in (
             DEFAULT_SYSTEM_PROMPT,
@@ -5502,6 +5545,9 @@ def run_chat_job(job_id, messages, active_config, mode=None):
             "Sono server esterni fidati: non inventare risultati e riporta gli "
             "errori restituiti dal tool.",
         ))
+    plugin_prompt = plugin_catalog.prompt()
+    if plugin_prompt:
+        system_prompt = "\n\n".join((system_prompt, plugin_prompt))
     with chat_jobs_lock:
         active_jobs = _active_chat_job_count_locked()
     self_awareness = build_self_awareness_context(
@@ -9366,6 +9412,16 @@ def _is_planner_mutation(name, arguments):
 def execute_app_tool(name, arguments, user_text=None):
     if not isinstance(arguments, dict):
         raise ValueError("Argomenti dello strumento non validi.")
+    if name == "claude_plugin":
+        action = arguments.get("action")
+        with config_lock:
+            plugin_paths = list(config.get("claude_plugins") or [])
+        catalog = load_claude_plugins(plugin_paths)
+        if action == "list":
+            return catalog.list()
+        if action == "read":
+            return catalog.read(arguments.get("name"))
+        raise ValueError("Azione del plugin non valida: usa list o read.")
     if (
         user_text is not None
         and _is_planner_mutation(name, arguments)
@@ -9779,7 +9835,15 @@ class AppHandler(BaseHTTPRequestHandler):
         return self.path.split("?", 1)[0]
 
     def _client_identity(self):
-        """Indirizzo del client, dietro il tunnel o in locale."""
+        """Indirizzo del client, dietro il tunnel o in locale.
+
+        CF-Connecting-IP lo imposta Cloudflare davanti a NOKK e il client non
+        può cambiarlo, quindi ha priorità su X-Forwarded-For, che chi chiama
+        può invece inviare a piacere per falsare il registro degli accessi.
+        """
+        cloudflare = self.headers.get("CF-Connecting-IP", "")
+        if cloudflare and cloudflare.strip():
+            return cloudflare.split(",")[0].strip()
         forwarded = self.headers.get("X-Forwarded-For", "")
         first = forwarded.split(",")[0].strip()
         if first:
@@ -10755,6 +10819,9 @@ class AppHandler(BaseHTTPRequestHandler):
             ),
             fallback_model=data.get(
                 "fallback_model", current_config.get("fallback_model", "")
+            ),
+            claude_plugins=data.get(
+                "claude_plugins", current_config.get("claude_plugins", [])
             ),
         )
         with config_lock:

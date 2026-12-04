@@ -221,6 +221,36 @@ server fidati e limita gli argomenti alla cartella che vuoi rendere accessibile.
 Le chiamate MCP non passano dalla conferma dei comandi del terminale, quindi il
 contenuto a cui il server può accedere dipende dai suoi permessi.
 
+## Plugin di Claude Code
+
+NOKK può leggere i plugin di Claude Code e usarne skill, comandi e agenti
+durante una chat. I plugin si indicano nel file di configurazione, nella
+chiave `claude_plugins`, con i percorsi assoluti delle cartelle:
+
+```json
+{
+  "claude_plugins": [
+    "/home/tuo-utente/.claude/plugins/miei-plugin"
+  ]
+}
+```
+
+Ogni cartella è un plugin se contiene `.claude-plugin/plugin.json`; se invece
+è la cartella che raccoglie più plugin, NOKK legge quelli al suo interno.
+Vengono usati:
+
+- `skills/<nome>/SKILL.md`, con `name` e `description` nel frontmatter;
+- `commands/**/*.md`, con il nome ricavato dal percorso;
+- `agents/*.md`;
+- i server MCP dichiarati in `.mcp.json`, avviati come quelli di
+  `mcp_servers` (i nomi già configurati hanno la precedenza).
+
+L'assistente vede l'elenco di skill, comandi e agenti nella sua istruzione di
+sistema e ne legge il contenuto con lo strumento `claude_plugin` quando è
+pertinente. Hook e marketplace dei plugin non vengono eseguiti e i plugin non
+aggiungono permessi: restano validi i limiti del terminale e delle conferme.
+Un plugin invalido viene saltato senza bloccare la chat.
+
 Il terminale della pagina web agisce sulla macchina che ospita NOKK. Un client
 che esegue i comandi sul proprio computer può inviare `terminal_enabled: false`
 e `local_terminal: true` nella richiesta di chat: il server toglie il tool
