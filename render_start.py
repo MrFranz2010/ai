@@ -1,6 +1,3 @@
-import base64
-import binascii
-import hmac
 import json
 import os
 import re
@@ -9,6 +6,7 @@ from http.server import ThreadingHTTPServer
 
 import app
 import user_memory
+import web_auth
 from search import make_document
 from supabase_store import MISSING, SupabaseJSONStore
 
@@ -24,6 +22,12 @@ if not USERNAME or ":" in USERNAME:
     raise SystemExit("Set APP_USERNAME to a non-empty name without ':'.")
 if len(PASSWORD) < 16:
     raise SystemExit("Set APP_PASSWORD to a password of at least 16 characters.")
+
+def configure_auth():
+    """Usa APP_USERNAME/APP_PASSWORD per il login dell'hosting."""
+    app.AUTH = web_auth.AuthGate(
+        state_file=None, username=USERNAME, env_password=PASSWORD
+    )
 
 
 def config_from_state(saved):
@@ -387,37 +391,6 @@ def save_chats(chats):
 
 
 class AuthenticatedAppHandler(app.AppHandler):
-    def _is_authenticated(self):
-        authorization = self.headers.get("Authorization", "")
-        scheme, separator, encoded = authorization.partition(" ")
-        if not separator or scheme.lower() != "basic":
-            return False
-        try:
-            credentials = base64.b64decode(encoded, validate=True).decode("utf-8")
-        except (binascii.Error, UnicodeDecodeError, ValueError):
-            return False
-        username, separator, password = credentials.partition(":")
-        if not separator:
-            return False
-        return hmac.compare_digest(
-            username.encode("utf-8"), USERNAME.encode("utf-8")
-        ) and hmac.compare_digest(
-            password.encode("utf-8"), PASSWORD.encode("utf-8")
-        )
-
-    def _require_authentication(self):
-        if self._is_authenticated():
-            return True
-        body = b"Authentication required.\n"
-        self.send_response(401)
-        self.send_header("WWW-Authenticate", 'Basic realm="NOKK", charset="UTF-8"')
-        self.send_header("Content-Type", "text/plain; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(body)
-        return False
-
     def _send_chat_script(self):
         try:
             body = (app.APP_DIR / "web" / "chat-history.js").read_bytes()
@@ -494,7 +467,7 @@ class AuthenticatedAppHandler(app.AppHandler):
             app.API_PREFIX
         ):
             # /api/v1/* carries its own key instead of the browser password.
-            if not self._require_authentication():
+            if not self._require_web_auth():
                 return
         if self.path == "/":
             self._send_home()
@@ -521,7 +494,7 @@ class AuthenticatedAppHandler(app.AppHandler):
 
     def do_POST(self):
         if not self.path.startswith(app.API_PREFIX):
-            if not self._require_authentication():
+            if not self._require_web_auth():
                 return
         if self.path != "/api/chats":
             super().do_POST()
@@ -591,6 +564,7 @@ user_memory.install(app, AuthenticatedAppHandler, load_memories, save_memories)
 
 
 if __name__ == "__main__":
+    configure_auth()
     app.HOST = "0.0.0.0"
     app.PORT = int(os.environ.get("PORT", "10000"))
     app.start_telegram_polling()

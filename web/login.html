@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Accedi · NOKK</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/login.css">
+  <script src="/theme-boot.js" defer></script>
+  <script src="/login.js" defer></script>
+</head>
+<body>
+  <main class="login-card">
+    <p class="login-brand"><strong>NOKK</strong><span>AI</span></p>
+    <h1>Accedi</h1>
+    <p class="login-lead">Questa installazione è protetta: inserisci nome utente e password per entrare.</p>
+    <form id="login-form" autocomplete="on">
+      <label for="login-username">Nome utente</label>
+      <input id="login-username" name="username" type="text" autocomplete="username" maxlength="40" value="nokk" required>
+      <label for="login-password">Password</label>
+      <input id="login-password" name="password" type="password" autocomplete="current-password" maxlength="200" required autofocus>
+      <button class="login-submit" id="login-submit" type="submit">Entra</button>
+      <p class="login-status" id="login-status" role="status" aria-live="polite"></p>
+    </form>
+    <p class="login-note">La password si imposta da Impostazioni → Sicurezza, oppure con la variabile <code>NOKK_PASSWORD</code>.</p>
+  </main>
+</body>
+</html>

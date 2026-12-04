@@ -81,6 +81,7 @@ from api_access import (
     public_api_keys as _public_api_keys,
     validate_api_config as _validate_api_config,
 )
+import web_auth
 from telegram_text import (
     markdown_to_telegram_html,
     telegram_chunks as _telegram_chunks,
@@ -892,6 +893,16 @@ TELEGRAM_FILE = CONFIG_FILE.with_name("telegram.json")
 GOOGLE_CALENDAR_FILE = CONFIG_FILE.with_name("google_calendar.json")
 API_FILE = CONFIG_FILE.with_name("api.json")
 HUB_FILE = CONFIG_FILE.with_name("hub.json")
+AUTH_FILE = CONFIG_FILE.with_name("nokk-auth.json")
+AUTH = web_auth.AuthGate(
+    state_file=lambda: AUTH_FILE,
+    username="nokk",
+    env_password="",
+)
+PUBLIC_AUTH_PATHS = frozenset({
+    "/login", "/login.css", "/login.js", "/favicon.svg",
+    "/api/health", "/api/login", "/api/logout",
+})
 API_PREFIX = "/api/v1/"
 API_CORS_HEADERS = {
     "Access-Control-Allow-Origin": "*",
@@ -9370,12 +9381,181 @@ def check_nokk_update():
 class AppHandler(BaseHTTPRequestHandler):
     server_version = "AIStarter/1.0"
 
-    def _send_json(self, status, payload):
+    def _auth_path(self):
+        return self.path.split("?", 1)[0]
+
+    def _client_identity(self):
+        """Indirizzo del client, dietro il proxy o in locale."""
+        forwarded = self.headers.get("X-Forwarded-For", "")
+        first = forwarded.split(",")[0].strip()
+        if first:
+            return first
+        return self.client_address[0] if self.client_address else "unknown"
+
+    def _request_is_secure(self):
+        if self.headers.get("X-Forwarded-Proto", "").lower() == "https":
+            return True
+        visitor = self.headers.get("CF-Visitor", "")
+        return '"scheme":"https"' in visitor.replace(" ", "")
+
+    def _cookie_value(self, name):
+        for part in self.headers.get("Cookie", "").split(";"):
+            key, _, value = part.strip().partition("=")
+            if key == name:
+                return value
+        return ""
+
+    def _basic_credentials_ok(self):
+        """Le chiavi API e gli script possono usare l'header Basic."""
+        header = self.headers.get("Authorization", "")
+        scheme, _, value = header.partition(" ")
+        if scheme.lower() != "basic" or not value.strip():
+            return False
+        try:
+            decoded = base64.b64decode(value.strip(), validate=True).decode("utf-8")
+        except (binascii.Error, UnicodeDecodeError, ValueError):
+            return False
+        username, _, password = decoded.partition(":")
+        return AUTH.verify(username, password)
+
+    def _is_authenticated(self):
+        if not AUTH.enabled:
+            return True
+        if AUTH.session_valid(self._cookie_value(web_auth.SESSION_COOKIE)):
+            return True
+        return self._basic_credentials_ok()
+
+    def _is_public_path(self, path):
+        return (
+            path in PUBLIC_AUTH_PATHS
+            or path.startswith("/oauth/")
+            or path.startswith(API_PREFIX)
+        )
+
+    def _session_cookie(self):
+        token = AUTH.issue_session()
+        if not token:
+            return ""
+        value = (
+            f"{web_auth.SESSION_COOKIE}={token}; Path=/; HttpOnly; "
+            f"SameSite=Lax; Max-Age={web_auth.SESSION_TTL}"
+        )
+        if self._request_is_secure():
+            value += "; Secure"
+        return value
+
+    def _expired_cookie(self):
+        return (
+            f"{web_auth.SESSION_COOKIE}=; Path=/; HttpOnly; "
+            "SameSite=Lax; Max-Age=0"
+        )
+
+    def _redirect_to_login(self):
+        target = self.path if self.path.startswith("/") else "/"
+        if target.startswith("//"):
+            target = "/"
+        location = "/login" if target == "/" else f"/login?next={quote(target, safe='')}"
+        self.send_response(303)
+        self.send_header("Location", location)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def _require_web_auth(self):
+        """Blocca pagine e API finché non c'è una sessione valida."""
+        path = self._auth_path()
+        if not AUTH.enabled or self._is_public_path(path):
+            return True
+        if self._is_authenticated():
+            return True
+        if path.startswith("/api/") or path.startswith(API_PREFIX):
+            self._send_json(
+                401,
+                {"error": "Accesso richiesto: esegui il login.", "login": "/login"},
+            )
+            return False
+        self._redirect_to_login()
+        return False
+
+    def _handle_login(self, data):
+        identity = self._client_identity()
+        if not AUTH.allow(identity):
+            self._send_json(
+                429,
+                {"error": "Troppi tentativi di accesso: riprova tra qualche minuto."},
+            )
+            return
+        username = data.get("username") or AUTH.username
+        password = data.get("password")
+        if not isinstance(username, str) or not isinstance(password, str):
+            self._send_json(400, {"error": "Richiesta di accesso non valida."})
+            return
+        if not AUTH.verify(username.strip(), password):
+            AUTH.fail(identity)
+            self._send_json(401, {"error": "Password errata."})
+            return
+        AUTH.reset(identity)
+        self._send_json(
+            200,
+            {"ok": True, "username": AUTH.username},
+            [("Set-Cookie", self._session_cookie())],
+        )
+
+    def _handle_logout(self):
+        self._send_json(200, {"ok": True}, [("Set-Cookie", self._expired_cookie())])
+
+    def _handle_session(self):
+        self._send_json(
+            200,
+            {
+                "enabled": AUTH.enabled,
+                "authenticated": self._is_authenticated(),
+                "username": AUTH.username,
+                "source": AUTH.source,
+                "editable": AUTH.editable,
+                "min_length": web_auth.MIN_PASSWORD_LENGTH,
+            },
+        )
+
+    def _handle_password(self, data):
+        action = data.get("action")
+        if not AUTH.editable:
+            raise ValueError(
+                "La password dell'hosting arriva da APP_PASSWORD: "
+                "cambiala tra i segreti del servizio e riavvia il deploy."
+            )
+        if action == "set":
+            try:
+                AUTH.set_password(data.get("password"))
+            except web_auth.PasswordError as error:
+                raise ValueError(str(error)) from None
+            self._send_json(
+                200,
+                {"ok": True, "message": "Password attiva: serve per entrare da ora in poi."},
+                [("Set-Cookie", self._session_cookie())],
+            )
+            return
+        if action == "clear":
+            current = data.get("current_password")
+            if not AUTH.verify(AUTH.username, current if isinstance(current, str) else ""):
+                raise ValueError("Password attuale non corretta.")
+            AUTH.clear_password()
+            self._send_json(
+                200,
+                {"ok": True, "message": "Protezione disattivata."},
+                [("Set-Cookie", self._expired_cookie())],
+            )
+            return
+        raise ValueError("Azione sulla password non valida.")
+
+    def _send_json(self, status, payload, extra_headers=None):
         body = json.dumps(payload).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        for name, value in extra_headers or ():
+            self.send_header(name, value)
         if getattr(self, "_api_cors", False):
             for name, value in API_CORS_HEADERS.items():
                 self.send_header(name, value)
@@ -9418,6 +9598,11 @@ class AppHandler(BaseHTTPRequestHandler):
         self._send_json(404, {"error": "Endpoint non trovato."})
 
     def do_GET(self):
+        if not self._require_web_auth():
+            return
+        if self.path.split("?", 1)[0] == "/api/session":
+            self._handle_session()
+            return
         if self.path.startswith(API_PREFIX):
             self._handle_api_get()
             return
@@ -9690,6 +9875,9 @@ class AppHandler(BaseHTTPRequestHandler):
             return
         static_files = {
             "/": (APP_DIR / "web" / "index.html", "text/html; charset=utf-8"),
+            "/login": (APP_DIR / "web" / "login.html", "text/html; charset=utf-8"),
+            "/login.css": (APP_DIR / "web" / "login.css", "text/css; charset=utf-8"),
+            "/login.js": (APP_DIR / "web" / "login.js", "text/javascript; charset=utf-8"),
             "/hub": (APP_DIR / "web" / "hub.html", "text/html; charset=utf-8"),
             "/hub/": (APP_DIR / "web" / "hub.html", "text/html; charset=utf-8"),
             "/hub.js": (APP_DIR / "web" / "hub.js", "text/javascript; charset=utf-8"),
@@ -9778,6 +9966,11 @@ class AppHandler(BaseHTTPRequestHandler):
             self._head_only = False
 
     def do_POST(self):
+        if not self._require_web_auth():
+            return
+        if self.path == "/api/logout":
+            self._handle_logout()
+            return
         if self.path.startswith(API_PREFIX):
             self._handle_api_post()
             return
@@ -9792,7 +9985,8 @@ class AppHandler(BaseHTTPRequestHandler):
             "/api/planner", "/api/reminders", "/api/telegram",
             "/api/google-calendar", "/api/api-keys", "/api/transcribe",
             "/api/world", "/api/godseye", "/api/hub", "/api/maintenance",
-            "/api/provider-test", "/api/machine",
+            "/api/provider-test", "/api/machine", "/api/login",
+            "/api/password",
         } and not approval_match and not cancel_match:
             self._send_json(404, {"error": "Endpoint non trovato."})
             return
@@ -9800,6 +9994,12 @@ class AppHandler(BaseHTTPRequestHandler):
             data = self._read_json()
             if not isinstance(data, dict):
                 raise ValueError("Il corpo della richiesta deve essere un oggetto JSON.")
+            if self.path == "/api/login":
+                self._handle_login(data)
+                return
+            if self.path == "/api/password":
+                self._handle_password(data)
+                return
             if self.path == "/api/transcribe":
                 self._transcribe_audio(data)
             elif self.path == "/api/config":

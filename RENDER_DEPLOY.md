@@ -15,13 +15,14 @@ private Supabase table instead of relying on the Render filesystem.
 3. When prompted, set `APP_PASSWORD` (at least 16 characters),
    `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`. Keep the password and the
    service role key private; never commit them or expose them to the browser.
-4. Wait for the deployment to finish, then open the `onrender.com` URL. The
-   browser asks for the username (`nokk`) and the password you configured.
-   Render provides HTTPS.
+4. Wait for the deployment to finish, then open the `onrender.com` URL. NOKK
+   mostra la pagina di accesso: entra con il nome utente (`nokk`) e la password
+   configurata in `APP_PASSWORD`. Render provides HTTPS.
 
 The startup wrapper binds to `0.0.0.0` and to the `PORT` supplied by Render. It
-requires HTTP Basic Authentication for both the website and its API; do not
-remove the password or expose the service without another authentication layer.
+requires the login session for both the website and its API; script clients can
+still use HTTP Basic with the same credentials. Do not remove the password or
+expose the service without another authentication layer.
 
 ## Persistence
 
