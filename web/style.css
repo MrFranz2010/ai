@@ -3320,3 +3320,11 @@ a:focus-visible {
 .machine-controls { display: flex; flex-wrap: wrap; gap: 7px; margin: 14px 10px 4px; }
 .machine-controls .calendar-today { flex: 1 1 auto; }
 .machine-controls + .field-help { margin: 4px 10px 12px; }
+
+/* Il campo del messaggio non mostra il contorno di selezione. */
+.composer:focus-within,
+:root[data-theme] .composer:focus-within,
+:root[data-skin] .composer:focus-within {
+  outline: none;
+  box-shadow: 0 12px 45px rgba(0, 0, 0, .2);
+}

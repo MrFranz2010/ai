@@ -410,8 +410,9 @@
                     <select id="approval-mode" name="approval_mode">
                       <option value="manual">Chiedi conferma per ogni comando</option>
                       <option value="auto_readonly">Automatico solo per letture consentite</option>
+                      <option value="auto">Nessun limite: esegui tutti i comandi senza conferma</option>
                     </select>
-                    <p class="field-help">L’automatico consente solo pwd, ls e lettura di file locali non sensibili (fino a 100 KB). Gli altri comandi richiedono conferma.</p>
+                    <p class="field-help">L’automatico esegue senza conferma solo pwd, ls e lettura di file locali non sensibili. “Nessun limite” esegue subito qualsiasi comando con i tuoi permessi, anche cinque minuti: serve per clonare repository, installare pacchetti e compilare progetti, e lo stesso vale per lettura e scrittura di file. Usalo solo su una macchina tua e con istruzioni di cui ti fidi.</p>
                   </div>
                   <div class="terminal-settings">
                     <p class="voice-settings-title">Server MCP</p>

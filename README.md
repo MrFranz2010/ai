@@ -136,6 +136,13 @@ pertinente. Hook e marketplace dei plugin non vengono eseguiti e i plugin non
 aggiungono permessi: restano validi i limiti del terminale e delle conferme.
 Un plugin invalido viene saltato senza bloccare la chat.
 
+I comandi dei plugin compaiono anche nella chat come `/nome`, con la descrizione
+nel menu che si apre digitando la barra. Se il nome è già usato da un comando
+integrato vince quello integrato; per evitare ambiguità puoi scrivere
+`/plugin:nome`. L'invio espande le istruzioni del comando nel messaggio e la
+risposta arriva come normale turno di chat, con gli argomenti indicati dopo il
+comando.
+
 ### Come integrare un plugin
 
 1. **Procura la cartella del plugin.** Va bene un plugin scaricato da un
@@ -263,6 +270,176 @@ che esegue i comandi sul proprio computer può inviare `terminal_enabled: false`
 e `local_terminal: true` nella richiesta di chat: il server toglie il tool
 terminale e lascia che sia il client a proporre ed eseguire i comandi locali.
 La configurazione salvata del server non viene modificata.
+
+## Comandi con `/` nella chat
+
+Digitando `/` compare l'elenco dei comandi, filtrabile man mano che scrivi;
+Tab o Invio completano il nome, le frecce scorrono, Esc chiude. Quelli
+integrati sono:
+
+- `/promemoria <testo>`, `/compiti`, `/meteo`;
+- `/codice`, `/studio`, `/analista`, che impostano la modalità della chat;
+- `/riassumi`, `/azioni`, `/copia`, `/esporta`, che lavorano sulla conversazione;
+- `/nuova`, che apre una conversazione vuota, e `/aiuto`, che elenca i comandi
+  disponibili, compresi quelli dei plugin.
+
+Il testo dopo il comando è l'argomento: per esempio `/codice sistemami il test`
+attiva la modalità e invia subito la richiesta. Un comando sconosciuto viene
+inviato come messaggio normale.
+
+### Come integrare un plugin
+
+1. **Procura la cartella del plugin.** Va bene un plugin scaricato da un
+   marketplace o da un repository, oppure una cartella di plugin già usata da
+   Claude Code (per esempio sotto `~/.claude/plugins/`). Con git:
+
+   ```bash
+   mkdir -p ~/plugins
+   git clone https://github.com/esempio/mio-plugin.git ~/plugins/mio-plugin
+   ```
+
+   Se il repository contiene più plugin, puoi indicare la cartella che li
+   racchiude: NOKK legge quelli che hanno il manifest.
+
+2. **Controlla la struttura.** Un plugin valido ha il manifest e almeno uno
+   tra skill, comandi, agenti o server MCP:
+
+   ```text
+   mio-plugin/
+   ├── .claude-plugin/plugin.json
+   ├── skills/riassumi/SKILL.md
+   ├── commands/review/pr.md
+   ├── agents/helper.md
+   └── .mcp.json
+   ```
+
+   In `plugin.json` servono almeno `name` e `description`; in ogni `SKILL.md`
+   servono `name` e `description` nel frontmatter, perché è la descrizione che
+   l'assistente usa per capire quando leggere la skill:
+
+   ```markdown
+   ---
+   name: riassumi
+   description: Riassume un documento lungo in punti chiave.
+   ---
+
+   Leggi il documento indicato e restituisci al massimo dieci punti.
+   ```
+
+3. **Aggiungi il percorso alla configurazione.** In `config.json` (accanto a
+   NOKK) inserisci il percorso **assoluto** in `claude_plugins`:
+
+   ```json
+   {
+     "claude_plugins": ["/home/tuo-utente/plugins/mio-plugin"]
+   }
+   ```
+
+   I percorsi relativi vengono rifiutati e le cartelle devono esistere. Se
+   modifichi il file a mano, riavvia NOKK: la configurazione viene letta
+   all'avvio, e le altre impostazioni salvate dalla pagina Impostazioni non
+   cancellano `claude_plugins`.
+
+4. **Verifica che NOKK lo legga.** Da terminale, nella cartella di NOKK:
+
+   ```bash
+   python - <<'EOF'
+   from claude_plugins import load_claude_plugins
+   catalogo = load_claude_plugins(["/home/tuo-utente/plugins/mio-plugin"])
+   print(catalogo.list())
+   print(catalogo.warnings)
+   EOF
+   ```
+
+   L'elenco deve contenere le voci `skill:`, `command:` e `agent:`. Poi chiedi
+   in chat per esempio «elenca i plugin configurati» oppure «usa la skill
+   riassumi su questo testo»: l'assistente chiama `claude_plugin` e segue il
+   contenuto.
+
+Se qualcosa non compare: un percorso relativo o inesistente blocca solo quella
+voce con un avviso, un manifest mancante o illeggibile fa saltare il plugin
+(il motivo appare nei log come `Plugin Claude Code: ...`), un server MCP con lo
+stesso nome di uno in `mcp_servers` viene ignorato, e oltre 200 elementi tra
+skill, comandi e agenti i successivi non vengono letti.
+
+### Store integrato
+
+In **Impostazioni → Plugin** c'è uno store che installa i plugin dai
+marketplace di Claude Code. Si aggiunge una sorgente (l'indirizzo di un
+repository con `.claude-plugin/marketplace.json`, per esempio
+`https://github.com/anthropics/claude-plugins-official`, oppure il percorso di
+una cartella locale), si preme **Aggiorna elenco** e accanto a ogni plugin
+compare **Installa**.
+
+L'installazione scarica il marketplace con git nella cache `plugins/.marketplaces`
+e copia la cartella del plugin in `plugins/<nome>`, aggiungendola a
+`claude_plugins`: skill, comandi e agenti sono disponibili dalla chat successiva.
+**Rimuovi** cancella la cartella e toglie il plugin dalla configurazione.
+I percorsi delle sorgenti restano nella chiave `plugin_sources` della
+configurazione:
+
+```json
+{
+  "plugin_sources": ["https://github.com/anthropics/claude-plugins-official"]
+}
+```
+
+Sono supportate le sorgenti dei plugin che indicano una cartella relativa al
+marketplace (`./plugins/nome`), un repository GitHub, un URL git o un
+`git-subdir`. Le sorgenti `npm` e i comandi non vengono eseguiti: in quel caso
+lo store risponde che il tipo non è supportato. L'indirizzo del marketplace
+deve essere `https://` (o `http://`) senza credenziali, oppure una cartella
+assoluta; `plugins/` è ignorato da git e non finisce negli aggiornamenti.
+
+Installare un plugin significa eseguire codice: i suoi server MCP partono con
+i permessi di NOKK e le sue istruzioni entrano nel prompt dell'assistente.
+Aggiungi solo marketplace fidati. Un plugin installato a mano resta valido
+anche senza lo store; lo store mostra solo quelli che ha installato lui.
+
+Lo store ricorda da quale marketplace ha preso ogni plugin in
+`plugins/.installed.json`. Quando il marketplace dichiara una versione diversa
+da quella installata, accanto al plugin compare **Aggiorna** (e in alto
+**Aggiorna N plugin**): la cartella viene sostituita con la nuova versione e,
+se il nuovo manifest non è valido, resta quella precedente. I plugin
+installati a mano non hanno un marketplace di origine, quindi vanno aggiornati
+sostituendo la cartella.
+
+Il terminale della pagina web agisce sulla macchina che ospita NOKK. Un client
+che esegue i comandi sul proprio computer può inviare `terminal_enabled: false`
+e `local_terminal: true` nella richiesta di chat: il server toglie il tool
+terminale e lascia che sia il client a proporre ed eseguire i comandi locali.
+La configurazione salvata del server non viene modificata.
+
+## Terminale, file e approvazione
+
+Il terminale dell'assistente lavora con la cartella di lavoro configurata come
+punto di partenza, non come prigione: i comandi girano con i permessi dell'utente
+che avvia NOKK e possono leggere e scrivere qualsiasi percorso a cui quell'utente
+ha accesso. L'impostazione **Approvazione dei comandi** ha tre modalità:
+
+- **Chiedi conferma per ogni comando** (predefinita): il comando resta in attesa
+  finché non lo approvi dalla chat.
+- **Automatico solo per letture consentite**: `pwd`, `ls` e la lettura dei file
+  passano da soli, tutto il resto aspetta la conferma.
+- **Nessun limite**: ogni comando parte subito, senza conferme, e vale per la
+  lettura e la scrittura dei file. È la modalità per sviluppare davvero: clonare
+  repository, installare pacchetti, compilare e avviare applicazioni.
+
+Le tre modalità hanno gli stessi tempi: un comando può restare attivo fino a
+cinque minuti e restituisce fino a 60.000 caratteri di output. Per server e build
+più lunghi conviene avviarli in background con l'output su un file
+(`nohup ./avvia.sh > app.log 2>&1 &`) e leggere il log: la chat non aspetta un
+processo che resta aperto. Con “Nessun limite” l'assistente può usare `git clone`,
+`pip install`, `npm install`, `apt-get install -y` quando l'utente ha i permessi,
+creare progetti, compilare e avviare server. Le installazioni di sistema possono
+richiedere `sudo`, che in una sessione non interattiva fallisce se chiede la
+password: in quel caso installa i pacchetti necessari all'utente o chiedi di
+farlo a mano.
+
+“Nessun limite” toglie la rete di sicurezza: qualsiasi istruzione, anche quella
+contenuta in un file o in una pagina letta dall'assistente, può diventare un
+comando eseguito. Attivala solo su una macchina tua e con contenuti di cui ti
+fidi; la diagnostica la segnala come avviso.
 
 ## Diagnostica
 

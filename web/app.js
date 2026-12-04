@@ -4401,7 +4401,34 @@ const chatCommands = [
   { name: "/esporta", hint: "Scarica la conversazione in Markdown" },
   { name: "/riassumi", hint: "Riassumi la conversazione in punti" },
   { name: "/azioni", hint: "Estrai azioni e prossimi passi" },
+  { name: "/nuova", hint: "Apri una nuova conversazione" },
+  { name: "/aiuto", hint: "Elenca i comandi disponibili" },
 ];
+const builtinChatCommands = [...chatCommands];
+let pluginCommands = [];
+
+async function loadPluginCommands() {
+  try {
+    const response = await fetch("/api/plugin-commands");
+    const result = await response.json();
+    if (!response.ok) return;
+    pluginCommands = (result.commands || [])
+      .filter((command) => command.name)
+      .map((command) => ({
+        name: `/${command.name}`,
+        hint: command.description
+          ? `Plugin ${command.plugin}: ${command.description}`
+          : `Comando del plugin ${command.plugin}`,
+        id: command.id,
+        plugin: command.plugin,
+      }));
+    chatCommands.splice(
+      0, chatCommands.length, ...builtinChatCommands, ...pluginCommands,
+    );
+  } catch {}
+}
+
+void loadPluginCommands();
 const chatModes = {
   "/codice": "codice",
   "/studio": "studio",
@@ -4588,6 +4615,48 @@ async function handleChatCommand(rawText) {
     addMessage("user", rawText);
     await refreshWeather();
     addMessage("assistant", "Meteo aggiornato nella sidebar.");
+    return true;
+  }
+  if (name === "/nuova") {
+    newChatButton.click();
+    addMessage("assistant", "Nuova conversazione pronta.");
+    return true;
+  }
+  if (name === "/aiuto") {
+    addMessage("user", rawText);
+    addMessage(
+      "assistant",
+      `Comandi disponibili:\n\n${chatCommands
+        .map((command) => `- **${command.name}** — ${command.hint}`)
+        .join("\n")}`,
+    );
+    return true;
+  }
+  const pluginCommand = pluginCommands.find((command) => (
+    name === command.name.toLowerCase()
+    || name === `/${command.plugin}:${command.name.slice(1)}`.toLowerCase()
+  ));
+  if (pluginCommand) {
+    try {
+      const response = await fetch(
+        `/api/plugin-commands?name=${encodeURIComponent(pluginCommand.id)}`,
+      );
+      const result = await readJsonResponse(response, "Impossibile leggere il comando.");
+      if (!response.ok) throw new Error(result.error || "Comando non disponibile.");
+      const item = result.command || {};
+      const text = [
+        `Esegui il comando /${item.name} del plugin «${item.plugin}».`,
+        argument ? `Argomenti: ${argument}` : "Nessun argomento.",
+        "",
+        "Istruzioni del comando:",
+        "",
+        item.content || "(comando vuoto)",
+      ].join("\n");
+      await sendChatMessage(text, [], activeMode);
+    } catch (error) {
+      addMessage("user", rawText);
+      addMessage("assistant", error.message, "error");
+    }
     return true;
   }
   const mode = chatModes[name];
@@ -5117,6 +5186,7 @@ async function loadPluginStore({ refresh = false } = {}) {
   pluginStoreStatus.textContent = "Caricamento dello store…";
   try {
     renderPluginStore(await requestPluginStore(refresh ? { action: "refresh" } : null));
+    void loadPluginCommands();
   } catch (error) {
     pluginStoreStatus.textContent = error.message;
   }
