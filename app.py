@@ -195,9 +195,21 @@ LOOPBACK_BASE_URL_PATTERN = re.compile(
 )
 OPENROUTER_FREE_MODEL = "openrouter/free"
 MODEL_PATTERN = re.compile(r"^[A-Za-z0-9._:/-]{1,120}$")
-MAX_TOOL_ROUNDS = 4
-MAX_CODE_TOOL_ROUNDS = 6
-MAX_TOOL_CALLS_PER_RESPONSE = 3
+def _env_int(name, default, minimum=1, maximum=1000):
+    """Legge un intero positivo dall'ambiente, con default e limiti."""
+    raw = os.environ.get(name, "")
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return default
+    return max(minimum, min(maximum, value))
+
+
+# Tetti di passaggi e chiamate: alti ma non infiniti, così un ciclo di
+# strumenti non blocca la conversazione. Configurabili da ambiente.
+MAX_TOOL_ROUNDS = _env_int("NOKK_MAX_TOOL_ROUNDS", 20)
+MAX_CODE_TOOL_ROUNDS = _env_int("NOKK_MAX_CODE_TOOL_ROUNDS", 30)
+MAX_TOOL_CALLS_PER_RESPONSE = _env_int("NOKK_MAX_TOOL_CALLS_PER_RESPONSE", 8)
 RECENT_USER_MESSAGES_FOR_ROUTING = 6
 COMMAND_TIMEOUT_SECONDS = 300
 MAX_COMMAND_OUTPUT = 60000
