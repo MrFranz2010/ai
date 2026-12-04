@@ -66,6 +66,8 @@ class UpdateTests(GitRepositoryTestCase):
         self.assertEqual(status.ahead, 0)
         self.assertIn("README.md", status.changed_files)
         self.assertTrue(status.commits)
+        self.assertTrue(status.recent_commits)
+        self.assertIn("\t", status.recent_commits[0])
 
         result = updater.apply_update(status)
 

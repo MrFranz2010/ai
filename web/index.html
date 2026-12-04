@@ -539,7 +539,11 @@
                     <p class="field-help">Health check: <a href="/api/health" target="_blank" rel="noopener">/api/health</a>. Se la nuova versione non parte, “Ripristina versione precedente” torna all'ultimo commit applicato.</p>
                     <details class="update-changelog" id="update-changelog" open>
                       <summary>Novità di questa versione</summary>
-                      <ul>
+                      <ul id="update-changelog-list">
+                        <li><strong>Controlli macchina</strong> — volume, riproduzione, notifiche e blocco schermo dalla chat, con carico, memoria e temperatura.</li>
+                        <li><strong>Voce</strong> — scelta della voce del browser, velocità e tono salvati, prova voce e wake word più tollerante.</li>
+                        <li><strong>Tema</strong> — la scelta resta al caricamento senza script inline, con favicon dedicata.</li>
+                        <li><strong>Notifiche</strong> — avviso desktop quando NOKK risponde con la scheda in secondo piano.</li>
                         <li><strong>Sicurezza</strong> — di default NOKK ascolta solo su 127.0.0.1; per esporlo in LAN serve NOKK_PASSWORD.</li>
                         <li><strong>Salvataggio chat</strong> — stato visibile, nuovo tentativo e copia di sicurezza chats.json.bak.</li>
                         <li><strong>Contesto</strong> — budget in token al posto del taglio a 40 messaggi, con la prima richiesta sempre conservata.</li>

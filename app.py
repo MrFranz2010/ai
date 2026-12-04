@@ -9722,7 +9722,9 @@ def check_nokk_update():
         "ahead": status.ahead,
         "dirty": status.dirty,
         "available": status.available,
+        "head": status.local_sha[:8],
         "commits": list(status.commits),
+        "recent": list(status.recent_commits),
         "changed_files": list(status.changed_files),
     }
 
@@ -9750,6 +9752,8 @@ def apply_nokk_update():
     return {
         "previous_sha": result.previous_sha,
         "new_sha": result.new_sha,
+        "applied": list(status.commits),
+        "recent": list(updater.recent_commits(APP_DIR)),
         "changed_files": list(result.changed_files),
         "requirements_changed": result.requirements_changed,
     }

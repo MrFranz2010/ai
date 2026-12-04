@@ -36,6 +36,7 @@ class UpdateStatus:
     dirty: bool
     changed_files: tuple[str, ...]
     commits: tuple[str, ...]
+    recent_commits: tuple[str, ...] = ()
 
     @property
     def available(self):
@@ -136,6 +137,18 @@ def _fetch(root, remote, branch):
     return _git(root, "rev-parse", "FETCH_HEAD")
 
 
+def recent_commits(start=None, limit=12):
+    """Gli ultimi commit installati, per il changelog nella pagina Impostazioni."""
+    try:
+        root = find_repository(start)
+        log = _git(
+            root, "log", "--format=%h%x09%s", "-n", str(max(1, limit)), "HEAD",
+        )
+    except UpdateError:
+        return ()
+    return tuple(line for line in log.splitlines() if line.strip())
+
+
 def check_for_update(start=None, remote=DEFAULT_REMOTE, branch=None):
     """Confronta la copia locale con il branch remoto senza modificarla."""
     root = find_repository(start)
@@ -172,6 +185,7 @@ def check_for_update(start=None, remote=DEFAULT_REMOTE, branch=None):
         commits=tuple(
             line for line in log.splitlines() if line.strip()
         ),
+        recent_commits=recent_commits(root),
     )
 
 

@@ -3306,7 +3306,8 @@ a:focus-visible {
 .update-changelog { margin-top: 14px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
 .update-changelog summary { cursor: pointer; font-size: 11px; font-weight: 600; color: var(--text); }
 .update-changelog ul { margin: 9px 0 0; padding-left: 17px; display: grid; gap: 6px; color: var(--muted); font-size: 10.5px; line-height: 1.5; }
-.update-changelog strong { color: var(--text); font-weight: 600; }
+.update-changelog strong { color: var(--text); font-weight: 600; font-family: Consolas, "Courier New", monospace; }
+.update-changelog .update-pending { margin-left: 4px; color: var(--accent); font-size: 9px; text-transform: uppercase; letter-spacing: .04em; }
 
 /* Regolazione della voce */
 .voice-tuning { display: grid; gap: 6px; margin: 10px 0; }
