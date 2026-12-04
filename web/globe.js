@@ -64,7 +64,7 @@ const LABEL_LAYERS = [LABEL_WATER_LAYER.id, LABEL_STREET_LAYER.id];
 /* Esri serves its imagery down to z19 in most cities: the old z6 cap was what
    made every zoom past the wide view pixelated. */
 const IMAGERY_MAX_ZOOM = 19;
-const SATELLITE_REFRESH_MS = 3000;
+const SATELLITE_REFRESH_MS = 2000;
 const DEFAULT_VIEW = { center: [9.19, 45.46], zoom: 2.2 };
 
 const LAYERS = [
@@ -118,7 +118,7 @@ const WORLD_ACTIONS = ["satellites", "starlink", "earthquakes", "events", "radar
 const DATED_ACTIONS = ["events", "earthquakes"];
 const REFRESH_ACTIONS = ["flights", "military", "events", "radar"];
 const REFRESH_MS = 60 * 1000;
-const RADAR_REFRESH_MS = 5 * 60 * 1000;
+const RADAR_REFRESH_MS = 30 * 1000;
 const refreshTimers = new Map();
 let here = null;
 /* Where the person really is, once the browser has said it. It survives
