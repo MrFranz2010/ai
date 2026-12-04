@@ -161,6 +161,108 @@ impl Weather {
     }
 }
 
+/// Stato del computer: CPU, memoria, disco, rete.
+#[derive(Clone, Debug)]
+pub struct System {
+    /// Percentuale di CPU occupata (0–100).
+    pub cpu: f32,
+    pub ram_used: u64,
+    pub ram_total: u64,
+    pub disk_used: u64,
+    pub disk_total: u64,
+    /// Byte al secondo andati e venuti dall'ultima lettura.
+    pub down: u64,
+    pub up: u64,
+    pub temperature: Option<f32>,
+    pub updated: String,
+}
+
+impl Default for System {
+    fn default() -> Self {
+        Self {
+            cpu: 0.0,
+            ram_used: 0,
+            ram_total: 0,
+            disk_used: 0,
+            disk_total: 0,
+            down: 0,
+            up: 0,
+            temperature: None,
+            updated: String::new(),
+        }
+    }
+}
+
+impl System {
+    pub fn ram_used_text(&self) -> String {
+        format!("{} / {}", bytes_text(self.ram_used), bytes_text(self.ram_total))
+    }
+
+    /// Da 0 a 1: quanto della memoria è occupata.
+    pub fn ram_fraction(&self) -> f32 {
+        if self.ram_total == 0 {
+            return 0.0;
+        }
+        (self.ram_used as f64 / self.ram_total as f64).clamp(0.0, 1.0) as f32
+    }
+
+    pub fn disk_free_text(&self) -> String {
+        bytes_text(self.disk_total.saturating_sub(self.disk_used))
+    }
+
+    /// Da 0 a 1: quanto del disco è occupato.
+    pub fn disk_fraction(&self) -> f32 {
+        if self.disk_total == 0 {
+            return 0.0;
+        }
+        (self.disk_used as f64 / self.disk_total as f64).clamp(0.0, 1.0) as f32
+    }
+
+    pub fn network_text(&self) -> String {
+        format!("↓ {} · ↑ {}", rate_text(self.down), rate_text(self.up))
+    }
+
+    pub fn temperature_text(&self) -> String {
+        match self.temperature {
+            Some(value) => format!("{}°C", value.round() as i64),
+            None => "—".to_owned(),
+        }
+    }
+
+    /// Riga della pillola chiusa.
+    pub fn line(&self) -> String {
+        if self.ram_total == 0 {
+            return "Statistiche non disponibili".to_owned();
+        }
+        format!(
+            "CPU {:.0}% · RAM {} · {}",
+            self.cpu,
+            bytes_text(self.ram_used),
+            self.network_text()
+        )
+    }
+}
+
+/// «512 MB», «1,4 GB»: unità leggibili con la virgola italiana.
+pub fn bytes_text(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit + 1 < UNITS.len() {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        return format!("{} {}", value.round() as u64, UNITS[unit]);
+    }
+    format!("{:.1} {}", value, UNITS[unit]).replace('.', ",")
+}
+
+/// Byte al secondo in «1,2 MB/s».
+pub fn rate_text(bytes_per_second: u64) -> String {
+    format!("{}/s", bytes_text(bytes_per_second))
+}
+
 /// Tutto ciò che serve a disegnare la barra in un colpo solo.
 #[derive(Clone, Debug)]
 pub struct Snapshot {
@@ -170,6 +272,7 @@ pub struct Snapshot {
     pub charging: bool,
     pub music: Music,
     pub weather: Weather,
+    pub system: System,
     pub clipboard: Vec<String>,
     /// Copertina del brano in ascolto, uguale per tutte le copie dello snapshot.
     pub art: Option<Arc<Artwork>>,
@@ -185,6 +288,7 @@ impl Default for Snapshot {
             charging: false,
             music: Music::default(),
             weather: Weather::default(),
+            system: System::default(),
             clipboard: Vec::new(),
             art: None,
         }
@@ -379,6 +483,20 @@ fn read_music() -> Music {
             }
         }
     }
+}
+
+/// Salta al secondo indicato del brano in corso.
+#[cfg(target_os = "windows")]
+pub fn music_seek(seconds: f64) {
+    std::thread::spawn(move || crate::media_windows::seek(seconds));
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn music_seek(seconds: f64) {
+    std::thread::spawn(move || {
+        let position = format!("{:.3}", seconds.max(0.0));
+        let _ = run("playerctl", &["position", position.as_str()]);
+    });
 }
 
 /// Comandi di riproduzione: `play-pause`, `next`, `previous`.
@@ -763,6 +881,67 @@ pub fn spawn(settings: WeatherSettings) -> (Receiver<Snapshot>, Sender<WeatherSe
         }
     });
 
+    // Statistiche del computer: lettura nativa, nessun processo da avviare.
+    let (system_tx, system_rx) = mpsc::channel::<System>();
+    std::thread::spawn(move || {
+        // I costruttori di `sysinfo` possono fallire: in quel caso la scheda
+        // resta su «Statistiche non disponibili» invece di far cadere il thread.
+        let Ok(mut machine) = sysinfo::System::new() else {
+            return;
+        };
+        let Ok(mut disks) = sysinfo::Disks::new_with_refreshed_list() else {
+            return;
+        };
+        let Ok(mut networks) = sysinfo::Networks::new_with_refreshed_list() else {
+            return;
+        };
+        let Ok(mut components) = sysinfo::Components::new_with_refreshed_list() else {
+            return;
+        };
+        loop {
+            machine.refresh_cpu_usage();
+            machine.refresh_memory();
+            disks.refresh(true);
+            networks.refresh(true);
+            components.refresh(true);
+            let (disk_used, disk_total) =
+                disks
+                    .iter()
+                    .fold((0u64, 0u64), |(used, total), disk| {
+                        (
+                            used + disk.total_space().saturating_sub(disk.available_space()),
+                            total + disk.total_space(),
+                        )
+                    });
+            let (down, up) = networks
+                .values()
+                .fold((0u64, 0u64), |(down, up), network| {
+                    (down + network.received(), up + network.transmitted())
+                });
+            let temperature = components
+                .iter()
+                .filter_map(|component| component.temperature())
+                .fold(None::<f32>, |best, value| {
+                    Some(best.map_or(value, |known| known.max(value)))
+                });
+            let system = System {
+                cpu: machine.global_cpu_usage(),
+                ram_used: machine.used_memory(),
+                ram_total: machine.total_memory(),
+                disk_used,
+                disk_total,
+                down,
+                up,
+                temperature,
+                updated: Local::now().format("%H:%M:%S").to_string(),
+            };
+            if system_tx.send(system).is_err() {
+                return;
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+    });
+
     // Meteo: la rete può metterci secondi, quindi vive per conto suo.
     let (weather_snapshot_tx, weather_snapshot_rx) = mpsc::channel::<Weather>();
     std::thread::spawn(move || {
@@ -801,6 +980,9 @@ pub fn spawn(settings: WeatherSettings) -> (Receiver<Snapshot>, Sender<WeatherSe
             }
             while let Ok(clipboard) = clipboard_rx.try_recv() {
                 snapshot.clipboard = clipboard;
+            }
+            while let Ok(system) = system_rx.try_recv() {
+                snapshot.system = system;
             }
             let now = Local::now();
             snapshot.time = format_time(now.hour(), now.minute());
@@ -852,6 +1034,44 @@ mod tests {
         assert!((progress - 0.365).abs() < 0.01);
         assert_eq!(music.time_text(), "2:03 / 5:37");
         assert_eq!(music.art, "file:///tmp/cover.png");
+    }
+
+    #[test]
+    fn sizes_and_rates_are_readable() {
+        assert_eq!(bytes_text(512), "512 B");
+        assert_eq!(bytes_text(1536), "1,5 KB");
+        assert_eq!(bytes_text(6 * 1024 * 1024 * 1024), "6,0 GB");
+        assert_eq!(rate_text(2 * 1024 * 1024), "2,0 MB/s");
+    }
+
+    #[test]
+    fn live_machine_statistics_are_not_empty() {
+        // `sysinfo` funziona anche qui: se cambia API il test lo dice subito.
+        let Ok(mut machine) = sysinfo::System::new() else {
+            return;
+        };
+        machine.refresh_memory();
+        assert!(machine.total_memory() > 0);
+        assert!(machine.used_memory() <= machine.total_memory());
+    }
+
+    #[test]
+    fn system_shares_become_fractions() {
+        let system = System {
+            cpu: 12.4,
+            ram_used: 8 * 1024 * 1024,
+            ram_total: 16 * 1024 * 1024,
+            disk_used: 100,
+            disk_total: 400,
+            ..System::default()
+        };
+        assert!((system.ram_fraction() - 0.5).abs() < 0.001);
+        assert!((system.disk_fraction() - 0.25).abs() < 0.001);
+        assert_eq!(system.disk_free_text(), "300 B");
+        assert_eq!(system.temperature_text(), "—");
+        assert!(system.line().contains("CPU 12%"));
+        // Senza memoria la scheda non finge numeri.
+        assert_eq!(System::default().line(), "Statistiche non disponibili");
     }
 
     #[test]

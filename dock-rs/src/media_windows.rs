@@ -92,6 +92,14 @@ try {
 } | ConvertTo-Json -Compress))
 "#;
 
+/// Salto a un punto del brano: la posizione si dà in tick da 100 ns.
+const SEEK: &str = r#"
+if ($null -ne $session) {
+  $ticks = [long]([TimeSpan]::FromSeconds({seconds}).Ticks)
+  $null = Await ($session.TryChangePlaybackPositionAsync($ticks)) ([bool])
+}
+"#;
+
 /// Comandi di riproduzione: `play-pause`, `next`, `previous`.
 const COMMAND: &str = r#"
 if ($null -ne $session) {
@@ -112,6 +120,13 @@ pub fn metadata() -> Result<String, String> {
 pub fn command(action: &str) {
     let script = format!("{PREAMBLE}{}", COMMAND.replace("{action}", action));
     let _ = run("nokk-media-cmd", &script);
+}
+
+/// Sposta la riproduzione al secondo indicato.
+pub fn seek(seconds: f64) {
+    let position = format!("{:.3}", seconds.max(0.0));
+    let script = format!("{PREAMBLE}{}", SEEK.replace("{seconds}", &position));
+    let _ = run("nokk-media-seek", &script);
 }
 
 fn run(name: &str, script: &str) -> Result<String, String> {

@@ -28,6 +28,15 @@ const COLLAPSE_AFTER: Duration = Duration::from_millis(450);
 const OPEN_TIME: f32 = 0.22;
 /// Quanto cresce il pannello quando mostra le impostazioni.
 const SETTINGS_EXTRA: f32 = 258.0;
+/// Versione e commit con cui è nato il binario (dal `build.rs`).
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const COMMIT: &str = match option_env!("NOKK_COMMIT") {
+    Some(value) => value,
+    None => "sconosciuto",
+};
+/// Da dove si guarda se il ramo è più avanti del binario.
+const UPDATE_URL: &str =
+    "https://api.github.com/repos/MrFranz2010/ai/commits?sha=nokk-dock-rs&per_page=1";
 
 /// Dove sta la barra in cima allo schermo.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -74,6 +83,8 @@ struct Layout {
     /// Distanza dal bordo superiore dello schermo, in forma pillola: il notch
     /// nasce sempre attaccato.
     top_gap: f32,
+    /// Si ritira quando un'altra finestra occupa tutto lo schermo.
+    auto_hide: bool,
     /// Forma a notch: la barra nasce dal bordo dello schermo, con gli angoli
     /// in alto squadrati, invece di restare una pillola staccata.
     notch: bool,
@@ -87,6 +98,7 @@ impl Default for Layout {
             anchor: Anchor::Center,
             margin: DEFAULT_MARGIN,
             top_gap: 0.0,
+            auto_hide: false,
             notch: false,
         }
     }
@@ -157,6 +169,7 @@ impl Layout {
             anchor,
             margin: read("margin", DEFAULT_MARGIN, 0.0, 24.0),
             top_gap: read("top_gap", 0.0, 0.0, 64.0),
+            auto_hide: read_bool("auto_hide", false),
             notch: read_bool("notch", false),
         }
     }
@@ -168,6 +181,7 @@ impl Layout {
 pub enum Tab {
     Music,
     Weather,
+    System,
     Clock,
     Clipboard,
     Nokk,
@@ -177,9 +191,10 @@ pub enum Tab {
 
 impl Tab {
     /// Le schede che si possono accendere e spegnere dalle impostazioni.
-    const WIDGETS: [Tab; 5] = [
+    const WIDGETS: [Tab; 6] = [
         Tab::Music,
         Tab::Weather,
+        Tab::System,
         Tab::Clock,
         Tab::Clipboard,
         Tab::Nokk,
@@ -189,6 +204,7 @@ impl Tab {
         match self {
             Tab::Music => "music",
             Tab::Weather => "weather",
+            Tab::System => "system",
             Tab::Clock => "clock",
             Tab::Clipboard => "clipboard",
             Tab::Nokk => "nokk",
@@ -200,6 +216,7 @@ impl Tab {
         match self {
             Tab::Music => "Musica",
             Tab::Weather => "Meteo",
+            Tab::System => "Sistema",
             Tab::Clock => "Ora",
             Tab::Clipboard => "Appunti",
             Tab::Nokk => "NOKK",
@@ -211,6 +228,7 @@ impl Tab {
         match self {
             Tab::Music => "note",
             Tab::Weather => "sun",
+            Tab::System => "cpu",
             Tab::Clock => "clock",
             Tab::Clipboard => "clipboard",
             Tab::Nokk => "spark",
@@ -222,6 +240,7 @@ impl Tab {
         match key {
             "music" => Some(Tab::Music),
             "weather" => Some(Tab::Weather),
+            "system" => Some(Tab::System),
             "clock" => Some(Tab::Clock),
             "clipboard" => Some(Tab::Clipboard),
             "nokk" => Some(Tab::Nokk),
@@ -409,6 +428,18 @@ pub struct Dock {
     size: Vec2,
     /// Ultima ordinata chiesta alla finestra (distanza dal bordo dello schermo).
     window_y: f32,
+    /// La barra è fuori schermo perché c'è un'app a tutto schermo.
+    hidden: bool,
+    /// Punto scelto sulla barra della musica mentre la si trascina.
+    seek_preview: Option<f32>,
+    /// Avvio con Windows: `None` finché non si è guardato nel registro.
+    autostart: Option<bool>,
+    autostart_checked: bool,
+    /// Esito del controllo aggiornamenti e canale da cui arriva.
+    update: Option<String>,
+    update_rx: Option<std::sync::mpsc::Receiver<String>>,
+    /// Ultimo messaggio delle impostazioni (avvio automatico, ricarica).
+    notice: Option<String>,
     left_at: Option<Instant>,
     config_path: PathBuf,
     api_ready: bool,
@@ -473,6 +504,13 @@ impl Dock {
             settings_open: 0.0,
             size: layout.compact_window(),
             window_y: 0.0,
+            hidden: false,
+            seek_preview: None,
+            autostart: None,
+            autostart_checked: false,
+            update: None,
+            update_rx: None,
+            notice: None,
             left_at: None,
             config_path,
             api_ready,
@@ -614,8 +652,14 @@ impl Dock {
         let stale = actual.is_some_and(|actual| (actual - target).length() > 2.0);
         let asked_early = self.last_size.elapsed() < Duration::from_millis(400);
         // La spaziatura dal bordo si cambia dalle impostazioni: la finestra si
-        // sposta subito, senza aspettare un'apertura.
-        let y = self.layout.screen_y();
+        // sposta subito, senza aspettare un'apertura. Quando c'è un'app a tutto
+        // schermo la si porta fuori dallo schermo (non la si nasconde: una
+        // finestra invisibile non riceve più fotogrammi e non tornerebbe).
+        let y = if self.hidden {
+            -self.size.y - 40.0
+        } else {
+            self.layout.screen_y()
+        };
         let moved = (y - self.window_y).abs() > 0.5;
         if (target - self.size).length() > 0.5 || (stale && !asked_early) || moved {
             self.size = target;
@@ -709,6 +753,7 @@ impl Dock {
                     music.message.clone()
                 }
             }
+            Tab::System => self.snapshot.system.line(),
             Tab::Weather => {
                 let weather = &self.snapshot.weather;
                 if !weather.error.is_empty() {
@@ -957,6 +1002,7 @@ impl Dock {
         match self.tab {
             Tab::Music => self.page_music(&mut area),
             Tab::Weather => self.page_weather(&mut area),
+            Tab::System => self.page_system(&mut area),
             Tab::Clock => self.page_clock(&mut area),
             Tab::Clipboard => self.page_clipboard(&mut area),
             Tab::Nokk => self.page_nokk(&mut area, ctx),
@@ -1029,13 +1075,35 @@ impl Dock {
         // Avanzamento della traccia, quando il player lo sa dire.
         if let Some(progress) = music.progress() {
             ui.add_space(14.0);
-            let (bar, _) =
-                ui.allocate_exact_size(Vec2::new(ui.available_width(), 5.0), egui::Sense::hover());
+            // La barra si può cliccare e trascinare: il brano salta al punto
+            // scelto invece di restare solo un disegno.
+            let (area, response) = ui.allocate_exact_size(
+                Vec2::new(ui.available_width(), 10.0),
+                egui::Sense::click_and_drag(),
+            );
+            let width = area.width().max(1.0);
+            let fraction_at = |x: f32| ((x - area.left()) / width).clamp(0.0, 1.0);
+            if response.dragged() {
+                if let Some(pointer) = response.interact_pointer_pos() {
+                    self.seek_preview = Some(fraction_at(pointer.x));
+                }
+            } else if response.drag_stopped() {
+                if let Some(fraction) = self.seek_preview.take() {
+                    data::music_seek(fraction as f64 * music.duration);
+                }
+            } else if response.clicked() {
+                if let Some(pointer) = response.interact_pointer_pos() {
+                    data::music_seek(fraction_at(pointer.x) as f64 * music.duration);
+                }
+            }
+            // Mentre si trascina si vede il punto scelto, non quello del player.
+            let shown = self.seek_preview.unwrap_or(progress);
+            let bar = Rect::from_center_size(area.center(), Vec2::new(area.width(), 6.0));
             let painter = ui.painter();
             painter.rect_filled(bar, CornerRadius::same(3), palette.soft);
             let filled = Rect::from_min_size(
                 bar.min,
-                Vec2::new((bar.width() * progress).max(2.0), bar.height()),
+                Vec2::new((bar.width() * shown).max(2.0), bar.height()),
             );
             painter.rect_filled(filled, CornerRadius::same(3), palette.text);
             let times = music.time_text();
@@ -1107,6 +1175,52 @@ impl Dock {
             ui.label(
                 RichText::new(format!("aggiornato alle {}", weather.updated))
                     .size(10.5)
+                    .color(palette.muted),
+            );
+        }
+    }
+
+    fn page_system(&mut self, ui: &mut egui::Ui) {
+        let palette = self.palette.clone();
+        let system = self.snapshot.system.clone();
+        ui.add_space(6.0);
+        metric(
+            ui,
+            "CPU",
+            &format!("{:.0}%", system.cpu),
+            (system.cpu / 100.0).clamp(0.0, 1.0),
+            &palette,
+        );
+        metric(
+            ui,
+            "Memoria",
+            &system.ram_used_text(),
+            system.ram_fraction(),
+            &palette,
+        );
+        metric(
+            ui,
+            "Disco",
+            &format!("{} liberi", system.disk_free_text()),
+            system.disk_fraction(),
+            &palette,
+        );
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(format!("Rete  {}", system.network_text()))
+                .size(11.5)
+                .color(palette.muted),
+        );
+        ui.label(
+            RichText::new(format!("Temperatura  {}", system.temperature_text()))
+                .size(11.5)
+                .color(palette.muted),
+        );
+        if !system.updated.is_empty() {
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new(format!("Letto alle {}", system.updated))
+                    .size(9.5)
                     .color(palette.muted),
             );
         }
@@ -1381,6 +1495,59 @@ impl Dock {
         }
     }
 
+    /// Rilegge `dock.json` da disco e si rimette in ordine: tema, misure,
+    /// aggancio e schede, senza chiudere e riaprire il dock.
+    fn reload(&mut self, ctx: &egui::Context) {
+        let mut root: Value = std::fs::read_to_string(&self.config_path)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or(Value::Null);
+        if !root.is_object() {
+            root = serde_json::json!({});
+        }
+        self.root = root;
+        self.apply_palette(ctx);
+        self.layout = Layout::from_config(&self.root);
+        self.tabs = tabs_from(&self.root);
+        self.tab = self.tabs[0];
+        self.city = WeatherSettings::from_value(&self.root).city.clone();
+        let _ = self.weather_tx.send(WeatherSettings::from_value(&self.root));
+        self.set_target(false);
+        self.settings_open = 0.0;
+        self.notice = Some("dock.json ricaricato".to_owned());
+    }
+
+    /// Guarda se il ramo remoto è più avanti del binario: la rete sta su un
+    /// thread, l'esito arriva al fotogramma dopo.
+    fn check_update(&mut self) {
+        if self.update_rx.is_some() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.update_rx = Some(rx);
+        self.update = Some("Controllo…".to_owned());
+        std::thread::spawn(move || {
+            let message = match crate::api::http_json(UPDATE_URL, Duration::from_secs(10)) {
+                Ok(payload) => {
+                    let remote = payload
+                        .get(0)
+                        .and_then(|commit| commit.get("sha"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    if remote.is_empty() {
+                        "Risposta senza commit".to_owned()
+                    } else if remote.starts_with(COMMIT) {
+                        "Già aggiornato".to_owned()
+                    } else {
+                        format!("Nuova versione: {}", &remote[..remote.len().min(7)])
+                    }
+                }
+                Err(error) => format!("Controllo non riuscito: {error}"),
+            };
+            let _ = tx.send(message);
+        });
+    }
+
     /// Città del meteo: si riscrive in config e il thread riparte da lì.
     fn apply_city(&mut self) {
         let city = self.city.trim().to_owned();
@@ -1397,6 +1564,12 @@ impl Dock {
     fn page_settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let palette = self.palette.clone();
         ui.spacing_mut().item_spacing = Vec2::new(6.0, 5.0);
+        // Lo stato dell'avvio automatico si legge una volta sola: è un processo
+        // PowerShell, non una lettura da ripetere a ogni fotogramma.
+        if !self.autostart_checked {
+            self.autostart_checked = true;
+            self.autostart = crate::native::autostart_enabled();
+        }
         egui::ScrollArea::vertical()
             .id_salt("impostazioni")
             .auto_shrink([false, false])
@@ -1526,6 +1699,45 @@ impl Dock {
                     }
                 });
 
+                ui.label(RichText::new("Comportamento").size(10.5).color(palette.muted));
+                ui.horizontal(|ui| {
+                    for (auto, name) in [(false, "Sempre visibile"), (true, "Si nasconde")] {
+                        let active = self.layout.auto_hide == auto;
+                        if chip(ui, name, active, &palette) {
+                            section(&mut self.root, "layout")["auto_hide"] =
+                                serde_json::json!(auto);
+                            self.layout = Layout::from_config(&self.root);
+                            self.save();
+                        }
+                    }
+                });
+                if cfg!(windows) {
+                    let on = self.autostart == Some(true);
+                    let label = if on {
+                        "Avvio con Windows: sì"
+                    } else {
+                        "Avvio con Windows: no"
+                    };
+                    if chip(ui, label, on, &palette) {
+                        match crate::native::set_autostart(!on) {
+                            Ok(()) => {
+                                self.autostart = crate::native::autostart_enabled();
+                                self.notice = Some(
+                                    if on {
+                                        "Avvio automatico tolto"
+                                    } else {
+                                        "Avvio automatico attivato"
+                                    }
+                                    .to_owned(),
+                                );
+                            }
+                            Err(error) => {
+                                self.notice = Some(format!("Avvio automatico: {error}"))
+                            }
+                        }
+                    }
+                }
+
                 ui.label(RichText::new("Città del meteo").size(10.5).color(palette.muted));
                 ui.horizontal(|ui| {
                     let field = ui.add_sized(
@@ -1537,6 +1749,30 @@ impl Dock {
                         self.apply_city();
                     }
                 });
+
+                ui.label(RichText::new("Versione").size(10.5).color(palette.muted));
+                ui.label(
+                    RichText::new(format!("{VERSION} · {COMMIT}"))
+                        .size(10.0)
+                        .color(palette.muted),
+                );
+                ui.horizontal(|ui| {
+                    if chip(ui, "Controlla aggiornamenti", false, &palette) {
+                        self.check_update();
+                    }
+                    if chip(ui, "Ricarica dock.json", false, &palette) {
+                        self.reload(ctx);
+                    }
+                    if chip(ui, "Esci", false, &palette) {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                });
+                if let Some(message) = &self.update {
+                    ui.label(RichText::new(message.clone()).size(9.5).color(palette.muted));
+                }
+                if let Some(message) = &self.notice {
+                    ui.label(RichText::new(message.clone()).size(9.5).color(palette.muted));
+                }
 
                 let status = match self.saved {
                     Some(at) if at.elapsed() < Duration::from_secs(2) => {
@@ -1555,6 +1791,7 @@ impl Dock {
         let palette = self.palette.clone();
         let radius = self.shape_radius();
         let painter = ui.painter();
+        paint_shadow(painter, panel, radius);
         painter.rect_filled(panel, radius, palette.panel);
         painter.rect_stroke(
             panel,
@@ -1658,6 +1895,28 @@ impl eframe::App for Dock {
             Duration::from_millis(1000)
         });
 
+        // Esito del controllo aggiornamenti, appena il thread risponde.
+        let mut update = None;
+        if let Some(rx) = &self.update_rx {
+            if let Ok(message) = rx.try_recv() {
+                update = Some(message);
+            }
+        }
+        if let Some(message) = update {
+            self.update = Some(message);
+            self.update_rx = None;
+        }
+
+        // A schermo intero la barra si ritira, e torna appena si esce. Il
+        // pannello aperto resta: l'utente lo sta usando.
+        let hidden = self.layout.auto_hide
+            && !self.target_open
+            && crate::native::fullscreen_active();
+        if hidden != self.hidden {
+            self.hidden = hidden;
+            ctx.request_repaint();
+        }
+
         if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
             if self.target_open {
                 self.set_target(false);
@@ -1758,6 +2017,51 @@ fn control(ui: &mut egui::Ui, icon: &str, primary: bool, palette: &Palette) -> b
 }
 
 /// Chip tonda di una scelta: `true` se è stata premuta.
+/// Ombra morbida sotto il disegno: rettangoli arrotondati sempre più larghi e
+/// sempre più trasparenti. Il margine trasparente della finestra le lascia
+/// spazio, così non la taglia il bordo.
+fn paint_shadow(painter: &egui::Painter, rect: Rect, radius: CornerRadius) {
+    for step in (1..=4).rev() {
+        let grow = step as f32 * 2.0;
+        let alpha = (6 + step * 2) as u8;
+        painter.rect_filled(
+            rect.translate(Vec2::new(0.0, grow * 0.4)).expand(grow),
+            CornerRadius {
+                nw: radius.nw.saturating_add(step as u8),
+                ne: radius.ne.saturating_add(step as u8),
+                sw: radius.sw.saturating_add(step as u8),
+                se: radius.se.saturating_add(step as u8),
+            },
+            Color32::from_black_alpha(alpha),
+        );
+    }
+}
+
+/// Riga di una statistica: etichetta, valore e barra che dice quanto è piena.
+fn metric(ui: &mut egui::Ui, label: &str, value: &str, fraction: f32, palette: &Palette) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(label).size(11.5).color(palette.muted));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(RichText::new(value).size(11.5).color(palette.text));
+        });
+    });
+    let (bar, _) = ui.allocate_exact_size(
+        Vec2::new(ui.available_width(), 5.0),
+        egui::Sense::hover(),
+    );
+    let painter = ui.painter();
+    painter.rect_filled(bar, CornerRadius::same(3), palette.soft);
+    painter.rect_filled(
+        Rect::from_min_size(
+            bar.min,
+            Vec2::new((bar.width() * fraction.clamp(0.0, 1.0)).max(2.0), bar.height()),
+        ),
+        CornerRadius::same(3),
+        palette.text,
+    );
+    ui.add_space(6.0);
+}
+
 fn chip(ui: &mut egui::Ui, label: &str, active: bool, palette: &Palette) -> bool {
     let font = FontId::proportional(11.5);
     let width = ui
@@ -1905,6 +2209,46 @@ fn draw_icon(
                         center + Vec2::new(r * 0.8, r * offset),
                     ],
                     stroke,
+                );
+            }
+        }
+        "cpu" => {
+            let body = Rect::from_center_size(center, Vec2::splat(r * 1.3));
+            painter.rect_stroke(body, CornerRadius::same(3), stroke, egui::StrokeKind::Inside);
+            painter.rect_filled(
+                Rect::from_center_size(center, Vec2::splat(r * 0.42)),
+                CornerRadius::same(1),
+                color,
+            );
+            let pin = Stroke::new((stroke.width * 0.7).max(1.0), color);
+            for offset in [-0.55_f32, 0.0, 0.55] {
+                painter.line_segment(
+                    [
+                        center + Vec2::new(r * offset, -r * 0.65),
+                        center + Vec2::new(r * offset, -r),
+                    ],
+                    pin,
+                );
+                painter.line_segment(
+                    [
+                        center + Vec2::new(r * offset, r * 0.65),
+                        center + Vec2::new(r * offset, r),
+                    ],
+                    pin,
+                );
+                painter.line_segment(
+                    [
+                        center + Vec2::new(-r * 0.65, r * offset),
+                        center + Vec2::new(-r, r * offset),
+                    ],
+                    pin,
+                );
+                painter.line_segment(
+                    [
+                        center + Vec2::new(r * 0.65, r * offset),
+                        center + Vec2::new(r, r * offset),
+                    ],
+                    pin,
                 );
             }
         }
@@ -2075,6 +2419,12 @@ mod layout_tests {
         let notch = Layout::from_config(&json!({ "layout": { "margin": 10.0, "notch": true } }));
         assert_eq!(notch.air(), Vec2::new(20.0, 10.0));
         assert_eq!(notch.compact_window(), notch.compact + Vec2::new(20.0, 10.0));
+    }
+
+    #[test]
+    fn the_bar_can_retreat_on_fullscreen() {
+        assert!(!Layout::from_config(&json!({})).auto_hide);
+        assert!(Layout::from_config(&json!({ "layout": { "auto_hide": true } })).auto_hide);
     }
 
     #[test]

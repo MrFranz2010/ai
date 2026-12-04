@@ -8,8 +8,10 @@ Su questo ramo c'è solo questa versione: il dock Python/Tk vive su `nokk-dock` 
 non viene mescolato qui.
 
 **Stato:** barra e finestra funzionano per intero: pillola compatta con la
-copertina del brano, pannello a schede (musica, meteo, ora, appunti, NOKK),
-cattura dello schermo con lo scatto già allegato alla domanda.
+copertina del brano, pannello a schede (musica, meteo, sistema, ora, appunti,
+NOKK), cattura dello schermo con lo scatto già allegato alla domanda. La barra
+si ritira quando un'altra finestra è a schermo intero, può partire con Windows e
+si ricarica dalle impostazioni senza chiudere il programma.
 
 ![Barra compatta](screenshot-compact.png)
 
@@ -117,8 +119,9 @@ Schede (l'ordine segue `widgets` in `dock.json`):
 
 | Scheda | Cosa mostra |
 | --- | --- |
-| Musica | copertina del player, brano, artista, album, barra di avanzamento con i tempi (`2:03 / 5:37`), indietro/play-pausa/avanti via `playerctl` |
+| Musica | copertina del player, brano, artista, album, barra di avanzamento con i tempi (`2:03 / 5:37`) **cliccabile e trascinabile** per saltare nel brano, indietro/play-pausa/avanti via `playerctl` |
 | Meteo | icona disegnata a mano, temperatura, condizione, città, min/max e ora dell'aggiornamento |
+| Sistema | CPU, memoria, disco libero, rete in entrata/uscita e temperatura quando il sistema la espone (letti con `sysinfo`, nessun processo esterno) |
 | Ora | orologio grande, data in italiano, batteria e stato di rete |
 | Appunti | anteprima del testo negli appunti (con `xclip`/`wl-paste`), lunghezza, righe |
 | NOKK | riepilogo della configurazione API, «Apri la finestra» e «Cattura schermo» (lancia `dock-rs --ask-window --capture`) |
@@ -142,6 +145,8 @@ subito e finisce in `dock.json`.
 | Forma | `layout.notch`: pillola staccata o notch attaccato al bordo superiore; sotto, lo slider `layout.top_gap`, la spaziatura dal bordo dello schermo (solo pillola) |
 | Posizione | `layout.anchor`: sinistra, centro o destra |
 | Dimensioni | `theme.radius` e `layout.*`: angoli, larghezza e altezza della pillola e del pannello, margine trasparente |
+| Comportamento | `layout.auto_hide` (si nasconde a schermo intero) e, su Windows, l'avvio automatico (`HKCU\…\Run`, valore `NOKK Dock`) |
+| Versione | versione del crate e commit del binario, «Controlla aggiornamenti» (ultimo commit del ramo), «Ricarica dock.json» ed «Esci» |
 | Schede | l'elenco `widgets`: una scheda spenta sparisce dal rail e dalla pillola, l'ultima non si può spegnere |
 | Città del meteo | `weather.city`; latitudine e longitudine vengono azzerate e ricalcolate |
 
@@ -209,9 +214,10 @@ configurazione del dock.
     "anchor": "center",
     "margin": 6,
     "top_gap": 0,
+    "auto_hide": false,
     "notch": false
   },
-  "widgets": ["music", "weather", "clock", "clipboard", "nokk"]
+  "widgets": ["music", "weather", "system", "clock", "clipboard", "nokk"]
 }
 ```
 
@@ -234,12 +240,13 @@ configurazione del dock.
 | `layout.margin` | `6` | px trasparenti attorno al disegno (0–24); la finestra cresce di 2× margine, la pillola resta della misura scelta |
 | `layout.top_gap` | `0` | distanza in px dal bordo superiore dello schermo, **solo in forma pillola** (0–64); a 0 la pillola tocca il bordo |
 | `layout.notch` | `false` | forma a notch: la barra nasce dal bordo superiore (`top_gap` ignorato), angoli in alto squadrati e niente margine lì, invece della pillola staccata |
+| `layout.auto_hide` | `false` | la barra si ritira mentre un'altra finestra è a schermo intero (giochi, video) e torna appena si esce |
 
 L'accento viene corretto da solo se non si legge: se è quasi dello stesso
 colore del pannello (per esempio nero su pannello nero) viene schiarito verso il
 colore del testo, e il testo sopra l'accento (la scheda scelta, il pulsante
 play) prende il colore — fra testo e sfondo — che contrasta di più.
-| `widgets` | schede tutte | quali schede mostrare e in che ordine (`music`, `weather`, `clock`, `clipboard`, `nokk`) |
+| `widgets` | schede tutte | quali schede mostrare e in che ordine (`music`, `weather`, `system`, `clock`, `clipboard`, `nokk`; `settings` non è elencabile) |
 
 Se il file manca o è corrotto si usano i default e la finestra mostra «Chiave API
 mancante» nel footer. La chiave non finisce mai nei log.
@@ -271,13 +278,16 @@ lettura lenta non ferma le altre e l'interfaccia non blocca mai il disegno.
   due letture;
 - appunti: `xclip -selection clipboard -o` oppure `wl-paste --no-newline`;
 - batteria: capacità e stato da `/sys/class/power_supply/BAT*`;
+- sistema: CPU, memoria, dischi, rete e sensori con `sysinfo`, ogni 2 secondi,
+  senza avviare processi;
 - meteo: Open-Meteo, con cache nei `refresh_minutes` configurati.
 
 ## Cosa manca
 
 - il pacchetto `.exe`: richiede `cargo build --release` su Windows;
-- la tray e la scorciatoia globale del dock Python: qui non ci sono, la barra
-  resta in alto e si richiama dalla scheda NOKK.
+- l'icona nella tray: serve una dipendenza dedicata, quindi per ora si esce
+dalle impostazioni («Esci») o con Esc. L'avvio automatico invece c'è
+  (`Comportamento → Avvio con Windows`, solo Windows).
 
 ## Struttura
 
@@ -291,6 +301,7 @@ lettura lenta non ferma le altre e l'interfaccia non blocca mai il disegno.
 | `src/media_windows.rs` | musica su Windows: script PowerShell sui controlli media di sistema (SMTC) |
 | `src/native.rs` | ritocco alla finestra nativa (cornice e ombra) e scorciatoia globale |
 | `src/api.rs` | lettura di `dock.json`, client HTTP, polling dei job, traduzione errori |
+| `build.rs` | scrive il commit git nel binario, per la versione nelle impostazioni |
 
 ## Test
 
@@ -298,7 +309,7 @@ lettura lenta non ferma le altre e l'interfaccia non blocca mai il disegno.
 cargo test
 ```
 
-Ventiquattro test coprono la parte senza interfaccia: lettura del file di
+Quarantadue test coprono la parte senza interfaccia: lettura del file di
 configurazione, risposta diretta senza job, polling fino a `complete` con
 `X-API-Key` e cronologia, 401 tradotto, chiave mancante, allegato in base64,
 cronologia nell'ordine giusto, default quando il file non c'è, parse di

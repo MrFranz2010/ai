@@ -27,10 +27,28 @@ mod sys {
     /// `DWMWA_COLOR_NONE`: nessun bordo.
     pub const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
 
+    pub const MONITOR_DEFAULTTONEAREST: u32 = 2;
+
     #[repr(C)]
     pub struct Point {
         pub x: i32,
         pub y: i32,
+    }
+
+    #[repr(C)]
+    pub struct Rect {
+        pub left: i32,
+        pub top: i32,
+        pub right: i32,
+        pub bottom: i32,
+    }
+
+    #[repr(C)]
+    pub struct MonitorInfo {
+        pub cb_size: u32,
+        pub monitor: Rect,
+        pub work: Rect,
+        pub flags: u32,
     }
 
     #[repr(C)]
@@ -60,6 +78,10 @@ mod sys {
             lparam: isize,
         ) -> isize;
         pub fn IsZoomed(hwnd: *mut c_void) -> i32;
+        pub fn GetForegroundWindow() -> *mut c_void;
+        pub fn GetWindowRect(hwnd: *mut c_void, rect: *mut Rect) -> i32;
+        pub fn MonitorFromWindow(hwnd: *mut c_void, flags: u32) -> *mut c_void;
+        pub fn GetMonitorInfoW(monitor: *mut c_void, info: *mut MonitorInfo) -> i32;
         pub fn RegisterHotKey(hwnd: *mut c_void, id: i32, modifiers: u32, key: u32) -> i32;
         pub fn GetMessageW(
             msg: *mut Msg,
@@ -86,6 +108,9 @@ mod sys {
 static PREVIOUS: AtomicIsize = AtomicIsize::new(0);
 #[cfg(windows)]
 static INSTALLED_FOR: AtomicIsize = AtomicIsize::new(0);
+/// Finestra della barra, per non scambiarla per un'app a schermo intero.
+#[cfg(windows)]
+static OWN_HWND: AtomicIsize = AtomicIsize::new(0);
 
 /// Toglie cornice, ombra e bordo che il sistema disegna attorno alla finestra.
 #[cfg(windows)]
@@ -99,6 +124,7 @@ pub fn quiet_frame(frame: &mut eframe::Frame) {
         return;
     };
     let hwnd = win32.hwnd.get() as *mut core::ffi::c_void;
+    OWN_HWND.store(hwnd as isize, Ordering::Relaxed);
 
     // Il bordo va spento a ogni fotogramma: winit lo rimette quando cambia
     // attivazione o tema.
@@ -172,6 +198,125 @@ pub fn spawn_quick_ask() {
             }
         }
     });
+}
+
+/// Vero quando la finestra in primo piano occupa tutto lo schermo: la barra in
+/// quel caso si ritira (se `layout.auto_hide` è acceso).
+#[cfg(windows)]
+pub fn fullscreen_active() -> bool {
+    unsafe {
+        let foreground = sys::GetForegroundWindow();
+        if foreground.is_null() || foreground as isize == OWN_HWND.load(Ordering::Relaxed) {
+            return false;
+        }
+        let mut rect = sys::Rect {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        if sys::GetWindowRect(foreground, &mut rect) == 0 {
+            return false;
+        }
+        let monitor = sys::MonitorFromWindow(foreground, sys::MONITOR_DEFAULTTONEAREST);
+        if monitor.is_null() {
+            return false;
+        }
+        let mut info: sys::MonitorInfo = std::mem::zeroed();
+        info.cb_size = core::mem::size_of::<sys::MonitorInfo>() as u32;
+        if sys::GetMonitorInfoW(monitor, &mut info) == 0 {
+            return false;
+        }
+        let screen_width = info.monitor.right - info.monitor.left;
+        let screen_height = info.monitor.bottom - info.monitor.top;
+        let width = rect.right - rect.left;
+        let height = rect.bottom - rect.top;
+        width + 2 >= screen_width && height + 2 >= screen_height
+    }
+}
+
+#[cfg(not(windows))]
+pub fn fullscreen_active() -> bool {
+    false
+}
+
+/// Nome della voce in `HKCU\…\Run` per l'avvio con Windows.
+#[cfg(windows)]
+const AUTOSTART_NAME: &str = "NOKK Dock";
+
+/// Esegue uno script PowerShell senza aprire nessuna finestra.
+#[cfg(windows)]
+fn powershell(script: &str) -> Result<String, String> {
+    let path = std::env::temp_dir().join("nokk-registry.ps1");
+    let mut body = String::from("\u{feff}");
+    body.push_str(script);
+    std::fs::write(&path, body).map_err(|error| format!("script non scrivibile ({error})"))?;
+    let mut command = std::process::Command::new("powershell");
+    command
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+        ])
+        .arg(&path);
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    let output = command
+        .output()
+        .map_err(|error| format!("PowerShell non disponibile ({error})"))?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    } else {
+        let detail = String::from_utf8_lossy(&output.stderr);
+        Err(detail
+            .lines()
+            .next()
+            .unwrap_or("errore di PowerShell")
+            .trim()
+            .to_owned())
+    }
+}
+
+/// Vero se la barra è già impostata per partire con Windows.
+#[cfg(windows)]
+pub fn autostart_enabled() -> Option<bool> {
+    let script = format!(
+        "$item = Get-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name '{AUTOSTART_NAME}' -ErrorAction SilentlyContinue\n\
+         if ($null -eq $item) {{ 'off' }} else {{ 'on' }}\n"
+    );
+    powershell(&script).ok().map(|text| text.trim() == "on")
+}
+
+/// Accende o spegne l'avvio con Windows per questo eseguibile.
+#[cfg(windows)]
+pub fn set_autostart(enabled: bool) -> Result<(), String> {
+    if !enabled {
+        let script = format!(
+            "Remove-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name '{AUTOSTART_NAME}' -ErrorAction SilentlyContinue\n"
+        );
+        return powershell(&script).map(|_| ());
+    }
+    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+    let path = exe.to_string_lossy().replace('\'', "''");
+    let script = format!(
+        "$path = '{path}'\n\
+         Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name '{AUTOSTART_NAME}' -Value ('\"' + $path + '\"')\n"
+    );
+    powershell(&script).map(|_| ())
+}
+
+#[cfg(not(windows))]
+pub fn autostart_enabled() -> Option<bool> {
+    None
+}
+
+#[cfg(not(windows))]
+pub fn set_autostart(_enabled: bool) -> Result<(), String> {
+    Err("l'avvio automatico esiste solo su Windows".to_owned())
 }
 
 /// Niente da ritoccare: gli altri sistemi non disegnano una cornice propria.
