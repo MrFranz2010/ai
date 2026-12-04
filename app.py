@@ -73,6 +73,12 @@ from reminders import (
 from search import make_document, rank_documents, tokens as search_tokens
 from mcp_client import McpError, load_mcp_registry, normalize_mcp_servers
 from claude_plugins import load_claude_plugins, normalize_claude_plugins
+from plugin_store import (
+    install_plugin,
+    normalize_plugin_sources,
+    store_snapshot,
+    uninstall_plugin,
+)
 from api_access import (
     MAX_API_KEYS,
     RateLimiter,
@@ -2422,6 +2428,7 @@ def validate_config(
     fallback_provider="",
     fallback_model="",
     claude_plugins=None,
+    plugin_sources=None,
 ):
     if not isinstance(provider, str) or provider not in PROVIDERS:
         raise ValueError("Provider non supportato nel file di configurazione.")
@@ -2514,6 +2521,7 @@ def validate_config(
             )
     saved_mcp_servers = normalize_mcp_servers(mcp_servers)
     saved_claude_plugins = normalize_claude_plugins(claude_plugins)
+    saved_plugin_sources = normalize_plugin_sources(plugin_sources)
     if (
         not isinstance(context_token_budget, int)
         or isinstance(context_token_budget, bool)
@@ -2576,6 +2584,7 @@ def validate_config(
         "fallback_provider": fallback_provider,
         "fallback_model": fallback_model,
         "claude_plugins": saved_claude_plugins,
+        "plugin_sources": saved_plugin_sources,
     }
 
 
@@ -2607,6 +2616,7 @@ def default_config():
         "fallback_provider": "",
         "fallback_model": "",
         "claude_plugins": [],
+        "plugin_sources": [],
     }
 
 
@@ -2658,6 +2668,7 @@ def load_config_file():
             fallback_provider=saved.get("fallback_provider", ""),
             fallback_model=saved.get("fallback_model", ""),
             claude_plugins=saved.get("claude_plugins", []),
+            plugin_sources=saved.get("plugin_sources", []),
         )
     except ValueError as error:
         raise RuntimeError(f"File di configurazione non valido: {error}") from error
@@ -9706,6 +9717,9 @@ class AppHandler(BaseHTTPRequestHandler):
                 return
             self._send_json(200, {"models": models})
             return
+        if self.path.split("?", 1)[0] == "/api/plugins":
+            self._plugins_store()
+            return
         if self.path == "/api/api-keys":
             with api_lock:
                 snapshot = _public_api_keys(api_config)
@@ -10078,7 +10092,7 @@ class AppHandler(BaseHTTPRequestHandler):
             "/api/google-calendar", "/api/api-keys", "/api/transcribe",
             "/api/world", "/api/godseye", "/api/hub", "/api/maintenance",
             "/api/provider-test", "/api/machine", "/api/login",
-            "/api/password",
+            "/api/password", "/api/plugins",
         } and not approval_match and not cancel_match:
             self._send_json(404, {"error": "Endpoint non trovato."})
             return
@@ -10094,6 +10108,8 @@ class AppHandler(BaseHTTPRequestHandler):
                 return
             if self.path == "/api/transcribe":
                 self._transcribe_audio(data)
+            elif self.path == "/api/plugins":
+                self._plugins_action(data)
             elif self.path == "/api/config":
                 self._save_config(data)
             elif self.path == "/api/world":
@@ -10174,6 +10190,64 @@ class AppHandler(BaseHTTPRequestHandler):
             restart_nokk()
             return
         raise ValueError("Azione di manutenzione non valida.")
+
+    def _plugins_store(self):
+        with config_lock:
+            sources = list(config.get("plugin_sources") or [])
+        self._send_json(200, store_snapshot(sources))
+
+    def _save_plugin_lists(self, claude_plugins=None, plugin_sources=None):
+        """Salva solo gli elenchi dei plugin, senza toccare il resto."""
+        with config_lock:
+            updates = {}
+            if claude_plugins is not None:
+                updates["claude_plugins"] = normalize_claude_plugins(claude_plugins)
+            if plugin_sources is not None:
+                updates["plugin_sources"] = normalize_plugin_sources(plugin_sources)
+            if not updates:
+                return
+            merged = dict(config)
+            merged.update(updates)
+            defaults = default_config()
+            save_config_file({
+                key: merged.get(key, default)
+                for key, default in defaults.items()
+            })
+            config.update(updates)
+
+    def _plugins_action(self, data):
+        action = data.get("action")
+        with config_lock:
+            sources = list(config.get("plugin_sources") or [])
+            enabled = list(config.get("claude_plugins") or [])
+        if action == "add_source":
+            sources.append(data.get("source"))
+            self._save_plugin_lists(plugin_sources=sources)
+        elif action == "remove_source":
+            candidate = data.get("source")
+            self._save_plugin_lists(
+                plugin_sources=[source for source in sources if source != candidate]
+            )
+        elif action == "install":
+            source = data.get("source")
+            if source not in sources:
+                raise ValueError("Sorgente dei plugin non registrata.")
+            path = install_plugin(source, data.get("name"))
+            if path not in enabled:
+                enabled.append(path)
+            self._save_plugin_lists(claude_plugins=enabled)
+        elif action == "uninstall":
+            path = uninstall_plugin(data.get("name"))
+            self._save_plugin_lists(
+                claude_plugins=[item for item in enabled if item != path]
+            )
+        elif action != "refresh":
+            raise ValueError("Azione dello store non valida.")
+        with config_lock:
+            saved_sources = list(config.get("plugin_sources") or [])
+        self._send_json(
+            200, store_snapshot(saved_sources, refresh=action == "refresh")
+        )
 
     def _extract_document(self, data):
         filename = data.get("name")
@@ -10359,6 +10433,9 @@ class AppHandler(BaseHTTPRequestHandler):
             ),
             claude_plugins=data.get(
                 "claude_plugins", current_config.get("claude_plugins", [])
+            ),
+            plugin_sources=data.get(
+                "plugin_sources", current_config.get("plugin_sources", [])
             ),
         )
         with config_lock:

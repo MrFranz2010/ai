@@ -2395,6 +2395,7 @@ class AppRouteTests(unittest.TestCase):
             "fallback_provider": "",
             "fallback_model": "",
             "claude_plugins": [],
+            "plugin_sources": [],
         })
         if os.name != "nt":
             self.assertEqual(app.CONFIG_FILE.stat().st_mode & 0o777, 0o600)
