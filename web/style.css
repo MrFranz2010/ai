@@ -2059,6 +2059,12 @@ a.message-attachment:hover { border-color: var(--text); }
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+
+/* Il composer evidenzia gia il contenitore: nessun contorno interno sul campo di testo */
+:root[data-theme] .composer textarea:focus-visible {
+  outline: 0;
+  outline-offset: 0;
+}
 :root[data-theme] button:active:not(:disabled) { transform: translateY(1px); }
 
 /* Barra superiore */
