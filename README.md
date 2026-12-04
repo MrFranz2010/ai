@@ -22,13 +22,22 @@ la cronologia delle chat. Su Linux le conversazioni sono salvate in `chats.json`
 accanto alla configurazione dell’app; puoi crearne molte, riaprirle ed eliminarle.
 Prima di ogni salvataggio la versione precedente viene copiata in `chats.json.bak`.
 
-### Accesso da altri dispositivi
+### Accesso da altri dispositivi e password
 
 Per impostazione predefinita NOKK ascolta solo su `127.0.0.1`, quindi non è
-raggiungibile dalla rete locale. Per esporlo, imposta `NOKK_HOST` (per esempio
-`0.0.0.0`) insieme a `NOKK_PASSWORD`: senza password il server rifiuta di aprirsi
-sulla rete. Le richieste del browser usano autenticazione HTTP Basic con utente
-`NOKK_USERNAME` (predefinito `nokk`). Gli endpoint `/api/v1/` restano protetti
+raggiungibile dalla rete locale. Per proteggere l'interfaccia quando la apri da
+altri dispositivi o attraverso un tunnel, vai in **Impostazioni → Sicurezza** e
+imposta una password: da quel momento chat, impostazioni e API chiedono
+l'accesso con nome utente (`nokk`) e password, con una sessione di sette giorni.
+La password è salvata solo come hash PBKDF2 in `nokk-auth.json` (permessi 600) e
+si può cambiare o rimuovere dalla stessa sezione; “Esci da questo dispositivo”
+chiude la sessione. Dopo cinque tentativi errati dallo stesso indirizzo
+l'accesso resta bloccato per cinque minuti.
+
+In alternativa puoi impostare `NOKK_PASSWORD` (e `NOKK_USERNAME`) come variabili
+d'ambiente: in quel caso la password arriva dall'ambiente e i campi della pagina
+restano bloccati. Per ascoltare su `0.0.0.0` serve una password attiva,
+altrimenti NOKK resta su `127.0.0.1`. Gli endpoint `/api/v1/` restano protetti
 dalle chiavi API e `/api/health` resta pubblico per i controlli di salute.
 
 Il contesto inviato al provider è limitato da `context_token_budget` (predefinito

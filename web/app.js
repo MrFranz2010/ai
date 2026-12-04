@@ -201,6 +201,14 @@ const weatherCityInput = document.querySelector("#weather-city");
 const exportDataButton = document.querySelector("#export-data");
 const updateStatus = document.querySelector("#update-status");
 const updateChangelogList = document.querySelector("#update-changelog-list");
+const securityStatus = document.querySelector("#security-status");
+const securityUsername = document.querySelector("#security-username");
+const securityPassword = document.querySelector("#security-password");
+const securityPasswordConfirm = document.querySelector("#security-password-confirm");
+const securitySave = document.querySelector("#security-save");
+const securityDisable = document.querySelector("#security-disable");
+const securityLogout = document.querySelector("#security-logout");
+const securityHelp = document.querySelector("#security-help");
 const updateCheckButton = document.querySelector("#update-check");
 const updateApplyButton = document.querySelector("#update-apply");
 const updateRestartButton = document.querySelector("#update-restart");
@@ -659,6 +667,7 @@ function openSettings(sectionName = "") {
   activateSettingsTab(sectionName, { focus: true });
   renderUsage();
   if (sectionName === "activity") void loadActivity();
+  if (sectionName === "security") void loadSecuritySettings();
 }
 
 function closeSettings() {
@@ -3847,6 +3856,99 @@ updateRollbackButton.addEventListener("click", async () => {
     updateStatus.textContent = error.message;
     updateRollbackButton.disabled = false;
   }
+});
+
+function renderSecuritySettings(session) {
+  const enabled = Boolean(session.enabled);
+  const editable = Boolean(session.editable);
+  securityUsername.value = session.username || "nokk";
+  securityPassword.disabled = !editable;
+  securityPasswordConfirm.disabled = !editable;
+  securitySave.disabled = !editable;
+  securitySave.textContent = enabled ? "Cambia la password" : "Attiva la password";
+  securityDisable.hidden = !(enabled && editable);
+  securityLogout.hidden = !enabled;
+  if (session.source === "env") {
+    securityStatus.textContent = "Protezione attiva: la password arriva da NOKK_PASSWORD.";
+    securityHelp.textContent = "La password è gestita dalla variabile d'ambiente NOKK_PASSWORD: per cambiarla modifica quella e riavvia NOKK.";
+  } else if (enabled) {
+    securityStatus.textContent = "Protezione attiva: per entrare serve la password.";
+  } else {
+    securityStatus.textContent = "Protezione non attiva: chiunque raggiunga questo indirizzo può entrare.";
+  }
+}
+
+async function loadSecuritySettings() {
+  try {
+    const response = await fetch("/api/session");
+    const session = await response.json();
+    if (!response.ok) throw new Error(session.error || "Stato della protezione non disponibile.");
+    renderSecuritySettings(session);
+  } catch (error) {
+    securityStatus.textContent = error.message;
+  }
+}
+
+async function sendSecurityPassword(body) {
+  const response = await fetch("/api/password", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || "Operazione non riuscita.");
+  return result;
+}
+
+document.querySelector("#settings-tab-security")?.addEventListener("click", () => {
+  void loadSecuritySettings();
+});
+loadSecuritySettings();
+
+securitySave.addEventListener("click", async () => {
+  const password = securityPassword.value;
+  if (password.length < 8) {
+    securityStatus.textContent = "La password deve avere almeno 8 caratteri.";
+    return;
+  }
+  if (password !== securityPasswordConfirm.value) {
+    securityStatus.textContent = "Le due password non coincidono.";
+    return;
+  }
+  securitySave.disabled = true;
+  try {
+    const result = await sendSecurityPassword({ action: "set", password });
+    securityStatus.textContent = result.message || "Password attiva.";
+    securityPassword.value = "";
+    securityPasswordConfirm.value = "";
+    await loadSecuritySettings();
+  } catch (error) {
+    securityStatus.textContent = error.message;
+  } finally {
+    securitySave.disabled = false;
+  }
+});
+
+securityDisable.addEventListener("click", async () => {
+  const current = window.prompt("Password attuale, per rimuovere la protezione:");
+  if (current === null) return;
+  try {
+    const result = await sendSecurityPassword({ action: "clear", current_password: current });
+    securityStatus.textContent = result.message || "Protezione disattivata.";
+    await loadSecuritySettings();
+  } catch (error) {
+    securityStatus.textContent = error.message;
+  }
+});
+
+securityLogout.addEventListener("click", async () => {
+  securityLogout.disabled = true;
+  try {
+    await fetch("/api/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+  } catch {
+    // Anche senza rete il cookie locale sparisce alla prossima visita.
+  }
+  window.location.href = "/login";
 });
 
 providerTestButton.addEventListener("click", async () => {

@@ -281,6 +281,9 @@
                 <button class="settings-tab" id="settings-tab-activity" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-activity" data-settings-tab="activity" tabindex="-1">
                   <span class="section-index">12</span><span>Attività<small>Job e procedure in background</small></span>
                 </button>
+                <button class="settings-tab" id="settings-tab-security" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-security" data-settings-tab="security" tabindex="-1">
+                  <span class="section-index">13</span><span>Sicurezza<small>Password e accessi</small></span>
+                </button>
               </div>
               <div class="settings-panels">
                 <section class="settings-panel" id="settings-panel-connection" role="tabpanel" aria-labelledby="settings-tab-connection" data-settings-panel="connection">
@@ -540,6 +543,7 @@
                     <details class="update-changelog" id="update-changelog" open>
                       <summary>Novità di questa versione</summary>
                       <ul id="update-changelog-list">
+                        <li><strong>Password</strong> — accesso con sessione al posto del pop-up Basic, impostabile da Impostazioni → Sicurezza.</li>
                         <li><strong>Controlli macchina</strong> — volume, riproduzione, notifiche e blocco schermo dalla chat, con carico, memoria e temperatura.</li>
                         <li><strong>Voce</strong> — scelta della voce del browser, velocità e tono salvati, prova voce e wake word più tollerante.</li>
                         <li><strong>Tema</strong> — la scelta resta al caricamento senza script inline, con favicon dedicata.</li>
@@ -556,6 +560,25 @@
                         <li><strong>Aggiornamenti</strong> — ripristino della versione precedente e health check.</li>
                       </ul>
                     </details>
+                  </div>
+                </section>
+                <section class="settings-panel" id="settings-panel-security" role="tabpanel" aria-labelledby="settings-tab-security" data-settings-panel="security" hidden>
+                  <div class="voice-settings">
+                    <p class="voice-settings-title">Password di accesso</p>
+                    <p class="telegram-status" id="security-status" role="status">Controllo della protezione…</p>
+                    <label for="security-username">Nome utente</label>
+                    <input id="security-username" type="text" autocomplete="username" maxlength="40" value="nokk" readonly>
+                    <label for="security-password">Nuova password</label>
+                    <input id="security-password" type="password" autocomplete="new-password" maxlength="200">
+                    <label for="security-password-confirm">Ripeti la password</label>
+                    <input id="security-password-confirm" type="password" autocomplete="new-password" maxlength="200">
+                    <div class="telegram-actions">
+                      <button class="save-button" id="security-save" type="button">Attiva la password</button>
+                      <button class="telegram-action" id="security-disable" type="button" hidden>Rimuovi la password</button>
+                      <button class="telegram-action" id="security-logout" type="button" hidden>Esci da questo dispositivo</button>
+                    </div>
+                    <p class="field-help" id="security-help">Con la password attiva chi apre NOKK deve accedere prima di vedere chat, impostazioni e API. La password è salvata solo come hash sul dispositivo; le sessioni durano sette giorni.</p>
+                    <p class="field-help">Se preferisci gestirla da terminale, imposta <code>NOKK_PASSWORD</code> e riavvia NOKK: in quel caso il campo qui sopra resta bloccato.</p>
                   </div>
                 </section>
                 <section class="settings-panel" id="settings-panel-activity" role="tabpanel" aria-labelledby="settings-tab-activity" data-settings-panel="activity" hidden>
