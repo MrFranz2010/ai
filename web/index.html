@@ -413,6 +413,24 @@
                     </select>
                     <p class="field-help">L’automatico consente solo pwd, ls e lettura di file locali non sensibili (fino a 100 KB). Gli altri comandi richiedono conferma.</p>
                   </div>
+                  <div class="terminal-settings">
+                    <p class="voice-settings-title">Server MCP</p>
+                    <p class="telegram-status" id="mcp-status" role="status">Caricamento dei server MCP…</p>
+                    <ul class="activity-list" id="mcp-servers"></ul>
+                    <label for="mcp-name">Nome</label>
+                    <input id="mcp-name" type="text" autocomplete="off" maxlength="40" placeholder="filesystem">
+                    <label for="mcp-command">Comando</label>
+                    <input id="mcp-command" type="text" autocomplete="off" maxlength="300" placeholder="npx">
+                    <label for="mcp-args">Argomenti</label>
+                    <input id="mcp-args" type="text" autocomplete="off" maxlength="1000"
+                      placeholder="-y @modelcontextprotocol/server-filesystem &quot;/home/me/progetti&quot;">
+                    <label for="mcp-env">Variabili d'ambiente</label>
+                    <textarea id="mcp-env" rows="2" maxlength="2000" placeholder="UNA_PER_RIGA=valore"></textarea>
+                    <div class="telegram-actions">
+                      <button class="telegram-action" id="mcp-add" type="button">Aggiungi server</button>
+                    </div>
+                    <p class="field-help">Il server viene avviato con i permessi di NOKK e i suoi tool entrano nella chat successiva. “Prova” lo avvia una volta e mostra i tool trovati. I valori delle variabili d'ambiente restano nel file di configurazione e non vengono mai mostrati qui; usa le virgolette per i percorsi con spazi.</p>
+                  </div>
                 </section>
                 <section class="settings-panel" id="settings-panel-plugins" role="tabpanel" aria-labelledby="settings-tab-plugins" data-settings-panel="plugins" hidden>
                   <div class="voice-settings">
@@ -424,6 +442,7 @@
                     <div class="telegram-actions">
                       <button class="telegram-action" id="plugin-source-add" type="button">Aggiungi sorgente</button>
                       <button class="telegram-action" id="plugin-source-refresh" type="button">Aggiorna elenco</button>
+                      <button class="telegram-action" id="plugin-update-all" type="button" disabled>Nessun aggiornamento</button>
                     </div>
                     <p class="field-help">Lo store scarica il marketplace con git e copia la cartella del plugin in <code>plugins/</code>. Il plugin viene attivato subito: skill, comandi e agenti entrano nella chat successiva. I plugin possono avviare comandi e server MCP con i permessi di NOKK, quindi installa solo sorgenti fidate.</p>
                     <p class="voice-settings-title">Sorgenti</p>
@@ -584,6 +603,12 @@
                         <li><strong>Aggiornamenti</strong> — ripristino della versione precedente e health check.</li>
                       </ul>
                     </details>
+                    <p class="voice-settings-title">Diagnostica</p>
+                    <p class="telegram-status" id="doctor-status" role="status">Controlli rapidi su versione, configurazione, provider, accesso e strumenti.</p>
+                    <div class="telegram-actions">
+                      <button class="telegram-action" id="doctor-run" type="button">Esegui diagnostica</button>
+                    </div>
+                    <ul class="activity-list" id="doctor-checks"></ul>
                   </div>
                 </section>
                 <section class="settings-panel" id="settings-panel-security" role="tabpanel" aria-labelledby="settings-tab-security" data-settings-panel="security" hidden>

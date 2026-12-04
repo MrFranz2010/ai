@@ -216,6 +216,13 @@ lista all'avvio di ogni richiesta e inoltra le chiamate allo stesso processo.
 necessarie non vengono ereditate. Un server che non parte viene saltato senza
 bloccare la chat.
 
+In **Impostazioni → Strumenti → Server MCP** puoi fare la stessa cosa senza
+modificare il file: aggiungi nome, comando, argomenti (con le virgolette per i
+percorsi che contengono spazi) e variabili d'ambiente una per riga
+(`CHIAVE=valore`). Ogni server ha **Prova**, che lo avvia una volta e mostra i
+tool trovati, e **Rimuovi**. I valori delle variabili d'ambiente non tornano
+mai al browser: la pagina vede solo i loro nomi.
+
 Il comando del server esegue codice sulla macchina di NOKK: configura solo
 server fidati e limita gli argomenti alla cartella che vuoi rendere accessibile.
 Le chiamate MCP non passano dalla conferma dei comandi del terminale, quindi il
@@ -360,11 +367,39 @@ i permessi di NOKK e le sue istruzioni entrano nel prompt dell'assistente.
 Aggiungi solo marketplace fidati. Un plugin installato a mano resta valido
 anche senza lo store; lo store mostra solo quelli che ha installato lui.
 
+Lo store ricorda da quale marketplace ha preso ogni plugin in
+`plugins/.installed.json`. Quando il marketplace dichiara una versione diversa
+da quella installata, accanto al plugin compare **Aggiorna** (e in alto
+**Aggiorna N plugin**): la cartella viene sostituita con la nuova versione e,
+se il nuovo manifest non è valido, resta quella precedente. I plugin
+installati a mano non hanno un marketplace di origine, quindi vanno aggiornati
+sostituendo la cartella.
+
 Il terminale della pagina web agisce sulla macchina che ospita NOKK. Un client
 che esegue i comandi sul proprio computer può inviare `terminal_enabled: false`
 e `local_terminal: true` nella richiesta di chat: il server toglie il tool
 terminale e lascia che sia il client a proporre ed eseguire i comandi locali.
 La configurazione salvata del server non viene modificata.
+
+## Diagnostica
+
+In **Impostazioni → Aggiornamenti → Diagnostica** c'è un controllo rapido che
+non fa chiamate di rete e non avvia server. Riassume, con stato ok / avviso /
+errore:
+
+- commit e branch installati, o l'assenza del repository git;
+- presenza e permessi di `config.json`;
+- provider e modello configurati, con la chiave API presente;
+- password di accesso attiva o no;
+- cartella di lavoro esistente e scrivibile;
+- server MCP configurati e stato del terminale;
+- plugin configurati, con gli avvisi dei manifest rotti, e plugin dello store;
+- spazio libero su disco.
+
+Lo stesso risultato è disponibile da `GET /api/doctor`, protetto dalla sessione
+come le altre API. Non controlla la raggiungibilità del provider né gli
+aggiornamenti: per quelli ci sono il pulsante “Controlla” e la prova di
+connessione.
 
 ## Consapevolezza operativa
 

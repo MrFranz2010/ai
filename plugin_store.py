@@ -16,11 +16,14 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
+import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 
 STORE_DIR = Path(__file__).resolve().parent / "plugins"
 CACHE_DIR_NAME = ".marketplaces"
+RECORDS_FILE = ".installed.json"
 MAX_SOURCES = 10
 MAX_SOURCE_LENGTH = 1000
 CLONE_TIMEOUT_SECONDS = 90
@@ -208,6 +211,48 @@ def _read_marketplace(source, root):
     return result
 
 
+def _read_records(root):
+    """Da dove è stato installato ogni plugin dello store."""
+    try:
+        data = json.loads((root / RECORDS_FILE).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return {}
+    plugins = data.get("plugins") if isinstance(data, dict) else None
+    return plugins if isinstance(plugins, dict) else {}
+
+
+def _write_records(root, records):
+    if not records:
+        try:
+            (root / RECORDS_FILE).unlink()
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            raise PluginStoreError(
+                f"Impossibile aggiornare lo store dei plugin: {error}"
+            ) from None
+        return
+    root.mkdir(parents=True, exist_ok=True)
+    path = root / RECORDS_FILE
+    temporary = path.with_name(f"{RECORDS_FILE}.tmp")
+    try:
+        temporary.write_text(
+            json.dumps({"plugins": records}, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        temporary.replace(path)
+    except OSError as error:
+        raise PluginStoreError(
+            f"Impossibile aggiornare lo store dei plugin: {error}"
+        ) from None
+
+
+def _remember_install(root, name, source):
+    records = _read_records(root)
+    records[name] = {"source": source, "installed_at": int(time.time())}
+    _write_records(root, records)
+
+
 def _validate_plugin_dir(directory):
     if not (directory / MANIFEST_DIR / MANIFEST_FILE).is_file():
         raise PluginStoreError(
@@ -309,20 +354,29 @@ def _clone_to_temp(url, root, ref):
     return target, temporary
 
 
-def install_plugin(source, name, root=None):
+def install_plugin(source, name, root=None, replace=False):
     """Copia un plugin del marketplace in ``plugins/`` e ne restituisce il percorso."""
     root = _store_root(root)
     name = safe_plugin_name(name)
     if not isinstance(source, str) or not source.strip():
         raise PluginStoreError("Indica il marketplace del plugin.")
+    source = source.strip()
     destination = root / name
+    backup = None
     if destination.exists():
-        raise PluginStoreError(f"Il plugin {name} è già installato.")
-    plugin_dir, temporary = _resolve_plugin_source(source.strip(), name, root)
+        if not replace:
+            raise PluginStoreError(f"Il plugin {name} è già installato.")
+        backup = destination.with_name(f".backup-{name}-{uuid.uuid4().hex[:8]}")
+        try:
+            destination.rename(backup)
+        except OSError as error:
+            raise PluginStoreError(
+                f"Impossibile aggiornare il plugin {name}: {error}"
+            ) from None
+    plugin_dir, temporary = _resolve_plugin_source(source, name, root)
     try:
         _validate_plugin_dir(plugin_dir)
         root.mkdir(parents=True, exist_ok=True)
-        destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copytree(
             plugin_dir,
             destination,
@@ -332,14 +386,35 @@ def install_plugin(source, name, root=None):
         _validate_plugin_dir(destination)
     except PluginStoreError:
         shutil.rmtree(destination, ignore_errors=True)
+        if backup is not None:
+            backup.rename(destination)
         raise
     except OSError as error:
         shutil.rmtree(destination, ignore_errors=True)
+        if backup is not None:
+            backup.rename(destination)
         raise PluginStoreError(f"Impossibile installare il plugin: {error}") from None
     finally:
         if temporary is not None:
             shutil.rmtree(temporary, ignore_errors=True)
+    if backup is not None:
+        shutil.rmtree(backup, ignore_errors=True)
+    _remember_install(root, name, source)
     return str(destination)
+
+
+def update_plugin(name, root=None):
+    """Reinstalla un plugin dello store dall'ultima versione del marketplace."""
+    root = _store_root(root)
+    name = safe_plugin_name(name)
+    record = _read_records(root).get(name)
+    source = record.get("source") if isinstance(record, dict) else ""
+    if not isinstance(source, str) or not source:
+        raise PluginStoreError(
+            f"Il plugin {name} non è stato installato dallo store: "
+            "aggiornalo a mano dalla sua cartella."
+        )
+    return install_plugin(source, name, root=root, replace=True)
 
 
 def installed_plugins(root=None):
@@ -374,6 +449,9 @@ def clear_cache(root=None):
 def store_snapshot(sources, root=None, refresh=False):
     """Stato dello store: sorgenti, plugin disponibili e plugin installati."""
     root = _store_root(root)
+    installed = installed_plugins(root)
+    if refresh:
+        clear_cache(root)
     try:
         clean_sources = normalize_plugin_sources(sources)
     except PluginStoreError as error:
@@ -381,25 +459,51 @@ def store_snapshot(sources, root=None, refresh=False):
             "store_dir": str(root),
             "sources": [],
             "marketplaces": [],
-            "installed": installed_plugins(root),
+            "installed": installed,
+            "update_count": 0,
             "error": str(error),
         }
-    if refresh:
-        clear_cache(root)
-    installed_names = {
-        plugin["name"] for plugin in installed_plugins(root)
-    }
     marketplaces = []
+    latest = {}
     for source in clean_sources:
         marketplace = _read_marketplace(source, root)
         for plugin in marketplace["plugins"]:
-            plugin["installed"] = plugin["name"] in installed_names
+            latest.setdefault(plugin["name"], plugin)
         marketplaces.append(marketplace)
+    installed_names = {plugin["name"] for plugin in installed}
+    installed_versions = {
+        plugin["name"]: plugin["version"] for plugin in installed
+    }
+    records = _read_records(root)
+    update_count = 0
+    for item in installed:
+        entry = latest.get(item["name"])
+        source = records.get(item["name"])
+        item["source"] = source.get("source", "") if isinstance(source, dict) else ""
+        item["latest_version"] = entry["version"] if entry else ""
+        item["update_available"] = bool(
+            entry
+            and entry["version"]
+            and entry["version"] != item["version"]
+        )
+        if item["update_available"]:
+            update_count += 1
+    for marketplace in marketplaces:
+        for plugin in marketplace["plugins"]:
+            plugin["installed"] = plugin["name"] in installed_names
+            plugin["update_available"] = bool(
+                plugin["installed"]
+                and plugin["version"]
+                and plugin["version"] != installed_versions.get(
+                    plugin["name"], plugin["version"]
+                )
+            )
     return {
         "store_dir": str(root),
         "sources": clean_sources,
         "marketplaces": marketplaces,
-        "installed": installed_plugins(root),
+        "installed": installed,
+        "update_count": update_count,
         "error": "",
     }
 
@@ -419,4 +523,7 @@ def uninstall_plugin(name, root=None):
         shutil.rmtree(destination)
     except OSError as error:
         raise PluginStoreError(f"Impossibile rimuovere il plugin: {error}") from None
+    records = _read_records(root)
+    records.pop(name, None)
+    _write_records(root, records)
     return str(destination)

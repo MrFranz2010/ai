@@ -71,13 +71,22 @@ from reminders import (
     parse_reminder as _parse_reminder,
 )
 from search import make_document, rank_documents, tokens as search_tokens
-from mcp_client import McpError, load_mcp_registry, normalize_mcp_servers
+from mcp_client import (
+    McpError,
+    McpServer,
+    load_mcp_registry,
+    normalize_mcp_servers,
+)
 from claude_plugins import load_claude_plugins, normalize_claude_plugins
+import plugin_store
 from plugin_store import (
+    PluginStoreError,
     install_plugin,
+    installed_plugins,
     normalize_plugin_sources,
     store_snapshot,
     uninstall_plugin,
+    update_plugin,
 )
 from api_access import (
     MAX_API_KEYS,
@@ -9839,6 +9848,142 @@ def apply_nokk_update():
     }
 
 
+def build_doctor_report():
+    """Controlli rapidi sullo stato di NOKK, senza chiamate di rete."""
+    checks = []
+
+    def add(status, name, detail):
+        checks.append({"status": status, "name": name, "detail": detail})
+
+    try:
+        import updater
+    except ImportError:
+        updater = None
+
+    repository = updater.find_repository(APP_DIR) if updater else None
+    if repository:
+        add(
+            "ok",
+            "Versione",
+            f"commit {updater.current_sha(repository)} sul branch "
+            f"{updater.current_branch(repository)}",
+        )
+    else:
+        add(
+            "warning",
+            "Versione",
+            "repository git non disponibile: aggiornamenti e changelog spenti",
+        )
+
+    try:
+        mode = CONFIG_FILE.stat().st_mode & 0o777
+        add("ok", "Configurazione", f"{CONFIG_FILE} presente (permessi {mode:o})")
+        if os.name != "nt" and mode & 0o077:
+            add(
+                "warning",
+                "Permessi configurazione",
+                f"{CONFIG_FILE} è leggibile da altri utenti",
+            )
+    except FileNotFoundError:
+        add(
+            "warning",
+            "Configurazione",
+            "nessun config.json: NOKK usa i valori predefiniti",
+        )
+    except OSError as error:
+        add("error", "Configurazione", f"impossibile leggere {CONFIG_FILE}: {error}")
+
+    with config_lock:
+        snapshot = {
+            key: config.get(key)
+            for key in (
+                "provider", "model", "api_key", "workspace",
+                "terminal_enabled", "approval_mode", "mcp_servers",
+                "claude_plugins", "plugin_sources",
+            )
+        }
+    provider = snapshot["provider"]
+    model = snapshot["model"]
+    if provider and model:
+        if snapshot["api_key"] or provider in API_KEY_OPTIONAL_PROVIDERS:
+            add("ok", "Provider AI", f"{provider} · {model}")
+        else:
+            add("error", "Provider AI", f"{provider} · {model} senza chiave API")
+    else:
+        add("warning", "Provider AI", "nessun provider configurato")
+
+    if AUTH.enabled:
+        detail = "password attiva"
+        if not AUTH.editable:
+            detail += " (gestita da NOKK_PASSWORD)"
+        add("ok", "Accesso", detail)
+    else:
+        add(
+            "warning",
+            "Accesso",
+            "nessuna password: chi raggiunge NOKK può entrare",
+        )
+
+    workspace = Path(snapshot["workspace"] or APP_DIR)
+    if workspace.is_dir():
+        writable = os.access(workspace, os.W_OK)
+        add(
+            "ok" if writable else "warning",
+            "Cartella di lavoro",
+            f"{workspace}" + ("" if writable else " (non scrivibile)"),
+        )
+    else:
+        add("error", "Cartella di lavoro", f"{workspace} non esiste")
+
+    servers = snapshot["mcp_servers"] or []
+    add(
+        "ok" if servers else "warning",
+        "Server MCP",
+        f"{len(servers)} configurati" if servers else "nessuno configurato",
+    )
+    add(
+        "ok",
+        "Terminale",
+        (
+            f"attivo, approvazione {snapshot['approval_mode']}"
+            if snapshot["terminal_enabled"] else "disattivato"
+        ),
+    )
+
+    catalog = load_claude_plugins(snapshot["claude_plugins"] or [])
+    if catalog.plugins:
+        add(
+            "ok",
+            "Plugin",
+            f"{len(catalog.plugins)} configurati, {len(catalog.items)} elementi",
+        )
+    else:
+        add("warning", "Plugin", "nessun plugin configurato")
+    for warning in catalog.warnings:
+        add("warning", "Plugin", warning)
+    store_plugins = installed_plugins(plugin_store.STORE_DIR)
+    if store_plugins:
+        add("ok", "Store dei plugin", f"{len(store_plugins)} installati")
+
+    disk = shutil.disk_usage(APP_DIR)
+    free_percent = round(disk.free / disk.total * 100, 1) if disk.total else 0.0
+    status = "error" if free_percent < 5 else "warning" if free_percent < 15 else "ok"
+    add(
+        status,
+        "Disco",
+        f"{free_percent}% libero su {disk.total / (1024 ** 3):.1f} GB",
+    )
+
+    errors = sum(1 for check in checks if check["status"] == "error")
+    warnings = sum(1 for check in checks if check["status"] == "warning")
+    return {
+        "checks": checks,
+        "errors": errors,
+        "warnings": warnings,
+        "generated_at": int(time.time()),
+    }
+
+
 class AppHandler(BaseHTTPRequestHandler):
     server_version = "AIStarter/1.0"
 
@@ -10172,6 +10317,12 @@ class AppHandler(BaseHTTPRequestHandler):
             return
         if self.path.split("?", 1)[0] == "/api/plugins":
             self._plugins_store()
+            return
+        if self.path.split("?", 1)[0] == "/api/mcp":
+            self._mcp_store()
+            return
+        if self.path.split("?", 1)[0] == "/api/doctor":
+            self._send_json(200, build_doctor_report())
             return
         if self.path == "/api/api-keys":
             with api_lock:
@@ -10545,7 +10696,7 @@ class AppHandler(BaseHTTPRequestHandler):
             "/api/google-calendar", "/api/api-keys", "/api/transcribe",
             "/api/world", "/api/godseye", "/api/hub", "/api/maintenance",
             "/api/provider-test", "/api/machine", "/api/login",
-            "/api/password", "/api/setup", "/api/plugins",
+            "/api/password", "/api/setup", "/api/plugins", "/api/mcp",
         } and not approval_match and not cancel_match:
             self._send_json(404, {"error": "Endpoint non trovato."})
             return
@@ -10566,6 +10717,8 @@ class AppHandler(BaseHTTPRequestHandler):
                 self._transcribe_audio(data)
             elif self.path == "/api/plugins":
                 self._plugins_action(data)
+            elif self.path == "/api/mcp":
+                self._mcp_action(data)
             elif self.path == "/api/config":
                 self._save_config(data)
             elif self.path == "/api/world":
@@ -10659,16 +10812,9 @@ class AppHandler(BaseHTTPRequestHandler):
             sources = list(config.get("plugin_sources") or [])
         self._send_json(200, store_snapshot(sources))
 
-    def _save_plugin_lists(self, claude_plugins=None, plugin_sources=None):
-        """Salva solo gli elenchi dei plugin, senza toccare il resto."""
+    def _persist_config_updates(self, updates):
+        """Salva nella configurazione solo le chiavi indicate."""
         with config_lock:
-            updates = {}
-            if claude_plugins is not None:
-                updates["claude_plugins"] = normalize_claude_plugins(claude_plugins)
-            if plugin_sources is not None:
-                updates["plugin_sources"] = normalize_plugin_sources(plugin_sources)
-            if not updates:
-                return
             merged = dict(config)
             merged.update(updates)
             defaults = default_config()
@@ -10677,6 +10823,16 @@ class AppHandler(BaseHTTPRequestHandler):
                 for key, default in defaults.items()
             })
             config.update(updates)
+
+    def _save_plugin_lists(self, claude_plugins=None, plugin_sources=None):
+        """Salva solo gli elenchi dei plugin, senza toccare il resto."""
+        updates = {}
+        if claude_plugins is not None:
+            updates["claude_plugins"] = normalize_claude_plugins(claude_plugins)
+        if plugin_sources is not None:
+            updates["plugin_sources"] = normalize_plugin_sources(plugin_sources)
+        if updates:
+            self._persist_config_updates(updates)
 
     def _plugins_action(self, data):
         action = data.get("action")
@@ -10704,6 +10860,16 @@ class AppHandler(BaseHTTPRequestHandler):
             self._save_plugin_lists(
                 claude_plugins=[item for item in enabled if item != path]
             )
+        elif action == "update":
+            update_plugin(data.get("name"))
+        elif action == "update_all":
+            for item in store_snapshot(sources)["installed"]:
+                if not item.get("update_available"):
+                    continue
+                try:
+                    update_plugin(item["name"])
+                except PluginStoreError as error:
+                    print(f"Plugin {item['name']}: {error}")
         elif action != "refresh":
             raise ValueError("Azione dello store non valida.")
         with config_lock:
@@ -10711,6 +10877,113 @@ class AppHandler(BaseHTTPRequestHandler):
         self._send_json(
             200, store_snapshot(saved_sources, refresh=action == "refresh")
         )
+
+    def _mcp_public(self, servers):
+        return [
+            {
+                "name": server["name"],
+                "command": server["command"],
+                "args": list(server.get("args") or []),
+                "enabled": bool(server.get("enabled", True)),
+                "env_keys": sorted((server.get("env") or {}).keys()),
+            }
+            for server in servers
+        ]
+
+    def _mcp_store(self):
+        with config_lock:
+            servers = list(config.get("mcp_servers") or [])
+        self._send_json(200, {"servers": self._mcp_public(servers)})
+
+    def _mcp_server_from_request(self, data):
+        raw_args = data.get("args")
+        if isinstance(raw_args, str):
+            try:
+                args = shlex.split(raw_args)
+            except ValueError as error:
+                raise ValueError(f"Argomenti del server non validi: {error}") from None
+        elif isinstance(raw_args, list):
+            args = raw_args
+        else:
+            args = []
+        raw_env = data.get("env")
+        environment = {}
+        if isinstance(raw_env, str):
+            for line in raw_env.splitlines():
+                line = line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                key, separator, value = line.partition("=")
+                if not separator or not key.strip():
+                    raise ValueError(
+                        f"Variabile d'ambiente non valida: {line[:60]}"
+                    )
+                environment[key.strip()] = value.strip()
+        elif isinstance(raw_env, dict):
+            environment = {
+                str(key): str(value) for key, value in raw_env.items()
+            }
+        payload = {
+            "name": data.get("name"),
+            "command": data.get("command"),
+            "args": args,
+            "enabled": data.get("enabled", True),
+        }
+        if environment:
+            payload["env"] = environment
+        return normalize_mcp_servers([payload])[0]
+
+    def _mcp_action(self, data):
+        action = data.get("action")
+        with config_lock:
+            servers = list(config.get("mcp_servers") or [])
+        if action == "test":
+            name = data.get("name")
+            target = next(
+                (server for server in servers if server["name"] == name), None
+            )
+            if target is None:
+                raise ValueError("Server MCP non trovato.")
+            if not target.get("enabled", True):
+                self._send_json(
+                    200,
+                    {"ok": False, "tools": [], "error": "Il server è disattivato."},
+                )
+                return
+            server = McpServer(target)
+            try:
+                server.start()
+                tools = [tool["name"] for tool in server.list_tools()]
+            except McpError as error:
+                self._send_json(200, {"ok": False, "tools": [], "error": str(error)})
+                return
+            finally:
+                server.close()
+            self._send_json(200, {"ok": True, "tools": tools, "error": ""})
+            return
+        if action == "add":
+            entry = self._mcp_server_from_request(data)
+            if any(server["name"] == entry["name"] for server in servers):
+                raise ValueError(
+                    f"Esiste già un server MCP chiamato {entry['name']}."
+                )
+            servers.append(entry)
+            self._persist_config_updates({
+                "mcp_servers": normalize_mcp_servers(servers),
+            })
+        elif action == "remove":
+            name = data.get("name")
+            remaining = [
+                server for server in servers if server["name"] != name
+            ]
+            if len(remaining) == len(servers):
+                raise ValueError("Server MCP non trovato.")
+            self._persist_config_updates({
+                "mcp_servers": normalize_mcp_servers(remaining),
+            })
+        else:
+            raise ValueError("Azione MCP non valida.")
+        self._mcp_store()
 
     def _extract_document(self, data):
         filename = data.get("name")
