@@ -171,6 +171,35 @@ class AppRouteTests(unittest.TestCase):
             return json.loads(response.read())
 
 
+    def test_environment_route_saves_without_returning_values(self):
+        path = app.CONFIG_FILE.with_name("env-route.json")
+        old_path = app.ENVIRONMENT_FILE
+        old_values = dict(app.environment_values)
+        app.ENVIRONMENT_FILE = path
+        with app.environment_lock:
+            app.environment_values.clear()
+        try:
+            saved = self.request_json(
+                "/api/env", {"name": "NOKK_ROUTE_TEST", "value": "segreto"}
+            )
+            self.assertEqual(saved["count"], 1)
+            self.assertNotIn("segreto", json.dumps(saved))
+            with urlopen(f"{self.base_url}/api/env") as response:
+                listed = json.loads(response.read())
+            self.assertEqual(listed["variables"][0]["name"], "NOKK_ROUTE_TEST")
+            self.assertNotIn("segreto", json.dumps(listed))
+            import os
+            self.assertEqual(os.environ["NOKK_ROUTE_TEST"], "segreto")
+        finally:
+            import os
+            os.environ.pop("NOKK_ROUTE_TEST", None)
+            with app.environment_lock:
+                app.environment_values.clear()
+                app.environment_values.update(old_values)
+            app.ENVIRONMENT_FILE = old_path
+            path.unlink(missing_ok=True)
+
+
     def test_godseye_status_reports_the_local_globe(self):
         app.godseye_cache.update({"at": 0.0, "tools": None})
         with patch(

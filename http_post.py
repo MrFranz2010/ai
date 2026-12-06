@@ -33,7 +33,7 @@ def dispatch_post(self, runtime):
         "/api/reminders", "/api/telegram",
         "/api/google-calendar", "/api/api-keys", "/api/transcribe",
         "/api/world", "/api/godseye", "/api/hub", "/api/maintenance",
-        "/api/provider-test", "/api/machine", "/api/login",
+        "/api/provider-test", "/api/env", "/api/machine", "/api/login",
         "/api/password", "/api/setup", "/api/plugins", "/api/mcp",
         "/api/users", "/api/chat/compact",
     } and not approval_match and not cancel_match:
@@ -67,6 +67,8 @@ def dispatch_post(self, runtime):
             self._plugins_action(data)
         elif self.path == "/api/mcp":
             self._mcp_action(data)
+        elif self.path == "/api/env":
+            self._send_json(200, runtime.save_environment(data))
         elif self.path == "/api/config":
             self._save_config(data)
         elif self.path == "/api/users":

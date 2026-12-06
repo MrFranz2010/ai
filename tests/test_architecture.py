@@ -14,6 +14,7 @@ MAX_APP_LINES = 7_200
 MAX_FUNCTION_LINES = 350
 LEAF_MODULES = (
     "attachments.py",
+    "env_service.py",
     "home_assistant_service.py",
     "image_service.py",
     "camera_service.py",

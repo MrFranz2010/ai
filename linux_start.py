@@ -9,6 +9,10 @@ from updater import auto_update
 
 auto_update(notify=print, restart_required=False)
 
+from env_service import apply_environment, default_env_file, load_env_file
+
+apply_environment(load_env_file(default_env_file()))
+
 import app
 from user_memory import install, validate_memories
 
