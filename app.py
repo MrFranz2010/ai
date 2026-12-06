@@ -6778,6 +6778,26 @@ class AppHandler(BaseHTTPRequestHandler):
                 }
             self._send_json(200, payload)
             return
+        if path == "/api/v1/workflows":
+            self._send_json(200, {
+                "workflows": [item.copy() for item in workflows],
+            })
+            return
+        if path == "/api/v1/memory":
+            loader = user_memory_loader
+            memories = loader() if callable(loader) else []
+            self._send_json(200, {"memories": validate_memories(memories)})
+            return
+        if path == "/api/v1/usage":
+            self._send_json(200, usage_today())
+            return
+        if path == "/api/v1/briefing":
+            try:
+                self._send_json(200, {"briefing": build_daily_briefing()})
+            except Exception as error:  # noqa: BLE001 - API returns JSON
+                self.log_error("Briefing API non riuscito: %r", error)
+                self._send_json(502, {"error": "Briefing non disponibile."})
+            return
         if path == "/api/v1/jobs":
             self._send_json(200, {"jobs": list_chat_jobs()})
             return
@@ -6837,6 +6857,21 @@ class AppHandler(BaseHTTPRequestHandler):
                 self._start_chat(data)
             elif path == "/api/v1/reminders":
                 self._save_reminder(data)
+            elif path == "/api/v1/planner":
+                self._save_planner(data)
+            elif path == "/api/v1/workflows":
+                self._save_workflow(data)
+            elif path == "/api/v1/memory":
+                action = data.get("action", "add")
+                if action == "add":
+                    result = add_user_memory(data.get("fact"))
+                elif action == "forget":
+                    result = forget_user_memory(data.get("fact"))
+                else:
+                    raise ValueError("Azione memoria non valida: usa add o forget.")
+                self._send_json(200, result)
+            elif path == "/api/v1/attachments":
+                self._extract_document(data)
             elif approval_job:
                 self._approve_action(approval_job, data)
             elif cancel_job:
