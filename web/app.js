@@ -190,6 +190,7 @@ const workflowOverlay = document.querySelector("#workflow-overlay");
 const workflowForm = document.querySelector("#workflow-form");
 const workflowNameInput = document.querySelector("#workflow-name");
 const workflowPromptInput = document.querySelector("#workflow-prompt");
+const workflowParametersInput = document.querySelector("#workflow-parameters");
 const workflowError = document.querySelector("#workflow-error");
 const workflowSave = document.querySelector("#workflow-save");
 const workflowTitle = document.querySelector("#workflow-form-title");
@@ -815,6 +816,9 @@ function openWorkflowEditor(workflow = null) {
   workflowTitle.textContent = workflow ? "Modifica procedura" : "Nuova procedura";
   workflowNameInput.value = workflow?.name || "";
   workflowPromptInput.value = workflow?.prompt || "";
+  workflowParametersInput.value = (workflow?.parameters || [])
+    .map((parameter) => `${parameter.name} = ${parameter.description || ""}`)
+    .join("\n");
   workflowScheduleEnabled.checked = Boolean(workflow?.schedule_enabled);
   workflowScheduleTime.value = workflow?.schedule_time || "07:00";
   const scheduleDays = new Set(
@@ -2640,11 +2644,48 @@ function renderWorkflows() {
     useButton.textContent = "Rivedi nella chat";
     useButton.disabled = !configured;
     useButton.addEventListener("click", () => {
-      input.value = workflow.prompt;
+      let text = workflow.prompt;
+      for (const parameter of workflow.parameters || []) {
+        text = text.split(`{{${parameter.name}}}`).join(parameter.default || "");
+      }
+      input.value = text;
       resizeComposer();
       welcome.hidden = true;
       setWorkflowPanelVisible(false);
       input.focus();
+    });
+    const runButton = document.createElement("button");
+    runButton.type = "button";
+    runButton.className = "workflow-use";
+    runButton.textContent = "Esegui";
+    runButton.disabled = !configured;
+    runButton.addEventListener("click", async () => {
+      const values = {};
+      for (const parameter of workflow.parameters || []) {
+        const value = window.prompt(
+          parameter.description || `Valore per ${parameter.name}`,
+          parameter.default || "",
+        );
+        if (value === null) return;
+        values[parameter.name] = value;
+      }
+      try {
+        const response = await fetch("/api/workflows/run", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: workflow.id, values }),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "Avvio non riuscito.");
+        window.alert("Procedura avviata: il risultato comparirà qui tra poco.");
+        window.setTimeout(async () => {
+          const refreshed = await fetch("/api/config").then((item) => item.json());
+          workflows = refreshed.workflows || workflows;
+          renderWorkflows();
+        }, 6000);
+      } catch (error) {
+        window.alert(error.message);
+      }
     });
     const editButton = document.createElement("button");
     editButton.type = "button";
@@ -2656,7 +2697,7 @@ function renderWorkflows() {
     deleteButton.className = "workflow-delete";
     deleteButton.textContent = "Elimina";
     deleteButton.addEventListener("click", () => deleteWorkflow(workflow));
-    actions.append(useButton, editButton, deleteButton);
+    actions.append(runButton, useButton, editButton, deleteButton);
     card.append(title, description);
     if (workflow.schedule_enabled) {
       const dayNames = ["Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"];

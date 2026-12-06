@@ -1614,6 +1614,7 @@ class AppRouteTests(unittest.TestCase):
             "schedule_enabled": False,
             "schedule_time": "07:00",
             "schedule_days": [],
+            "parameters": [],
             "last_run": None,
             "last_status": None,
             "last_result": None,
