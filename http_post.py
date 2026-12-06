@@ -92,6 +92,10 @@ def dispatch_post(self, runtime):
             self._save_planner(data)
         elif self.path == "/api/planner/import":
             self._send_json(200, runtime.import_calendar_events(data))
+        elif self.path == "/api/push/subscribe":
+            self._send_json(200, runtime.register_push_subscription(data))
+        elif self.path == "/api/push/unsubscribe":
+            self._send_json(200, runtime.unregister_push_subscription(data))
         elif self.path == "/api/google-calendar":
             self._save_google_calendar(data)
         elif self.path == "/api/api-keys":

@@ -155,6 +155,7 @@ from briefing import build_briefing
 from calendar_import import parse_ics, merge_events
 from user_memory import validate_memories
 from usage_service import normalize_usage, estimate_usage, add_to_day, validate_usage
+from push_service import generate_vapid, public_key_from_private, send_push
 from config_service import (
     collect_api_keys, configured_providers, normalize_base_url, custom_chat_endpoint, validate_config, default_config, load_config_file, save_config_file,
 )
@@ -217,6 +218,8 @@ POST_PATH_PERMISSIONS = {
     "/api/workflows": "chat",
     "/api/planner": "chat",
     "/api/planner/import": "chat",
+    "/api/push/subscribe": "settings",
+    "/api/push/unsubscribe": "settings",
     "/api/reminders": "chat",
     "/api/extract": "chat",
     "/api/transcribe": "chat",
@@ -494,13 +497,6 @@ CHAT_MODES = {
         "data cannot tell."
     ),
 }
-TELEGRAM_BOT_COMMANDS = (
-    {"command": "oggi", "description": "Materie di oggi"},
-    {"command": "orario", "description": "Orario settimanale completo"},
-    {"command": "data", "description": "Data e ora correnti"},
-    {"command": "compiti", "description": "Compiti e verifiche aperte"},
-    {"command": "nuova", "description": "Azzera la chat e riparte da zero"},
-)
 TELEGRAM_WEEKDAYS = (
     "lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato",
     "domenica",
@@ -802,6 +798,7 @@ else:
 WORKFLOWS_FILE = CONFIG_FILE.with_name("workflows.json")
 PLANNER_FILE = CONFIG_FILE.with_name("planner.json")
 USAGE_FILE = CONFIG_FILE.with_name("usage.json")
+PUSH_FILE = CONFIG_FILE.with_name("push.json")
 TELEGRAM_FILE = CONFIG_FILE.with_name("telegram.json")
 GOOGLE_CALENDAR_FILE = CONFIG_FILE.with_name("google_calendar.json")
 API_FILE = CONFIG_FILE.with_name("api.json")
@@ -835,6 +832,7 @@ user_memory_saver = None
 workflow_scheduler_thread = None
 workflow_scheduler_stop_event = threading.Event()
 usage_lock = threading.Lock()
+push_lock = threading.Lock()
 telegram_conversations = {}
 telegram_conversations_lock = threading.Lock()
 TELEGRAM_TOKEN_PATTERN = re.compile(r"^[0-9]+:[A-Za-z0-9_-]{20,}$")
@@ -899,6 +897,192 @@ def estimate_token_usage(messages, reply=""):
 def daily_token_budget_exceeded():
     current = usage_today()
     return current["budget"] > 0 and current["total"] >= current["budget"]
+
+
+def load_push_file():
+    try:
+        with PUSH_FILE.open("r", encoding="utf-8") as push_file:
+            saved = json.load(push_file)
+    except (OSError, json.JSONDecodeError):
+        return {"version": 1, "vapid": {}, "subscriptions": [], "sent": {}}
+    subscriptions = saved.get("subscriptions") if isinstance(saved, dict) else []
+    vapid = saved.get("vapid") if isinstance(saved, dict) else {}
+    sent = saved.get("sent") if isinstance(saved, dict) else {}
+    return {
+        "version": 1,
+        "vapid": vapid if isinstance(vapid, dict) else {},
+        "subscriptions": [
+            item for item in subscriptions
+            if isinstance(item, dict) and isinstance(item.get("endpoint"), str)
+        ][:20],
+        "sent": sent if isinstance(sent, dict) else {},
+    }
+
+
+def _save_push_state(updated):
+    global push
+    try:
+        save_json_file(PUSH_FILE, updated)
+    except OSError as error:
+        print(f"Notifiche push non salvate: {error}")
+        return
+    push = updated
+
+
+def push_public_info():
+    with push_lock:
+        updated = {
+            "version": 1,
+            "vapid": dict(push.get("vapid") or {}),
+            "subscriptions": list(push.get("subscriptions") or []),
+            "sent": dict(push.get("sent") or {}),
+        }
+        if not updated["vapid"].get("private"):
+            try:
+                public_key, private_pem = generate_vapid()
+            except RuntimeError as error:
+                raise ValueError(str(error)) from error
+            updated["vapid"] = {
+                "public": public_key,
+                "private": private_pem,
+            }
+            _save_push_state(updated)
+        elif not updated["vapid"].get("public"):
+            updated["vapid"]["public"] = public_key_from_private(
+                updated["vapid"]["private"]
+            )
+            _save_push_state(updated)
+        return {
+            "public_key": updated["vapid"]["public"],
+            "subscriptions": len(updated["subscriptions"]),
+        }
+
+
+def register_push_subscription(data):
+    subscription = data.get("subscription") if isinstance(data, dict) else None
+    if not isinstance(subscription, dict):
+        raise ValueError("Sottoscrizione push non valida.")
+    endpoint = subscription.get("endpoint")
+    keys = subscription.get("keys")
+    if (
+        not isinstance(endpoint, str)
+        or not endpoint.startswith("https://")
+        or len(endpoint) > 2000
+        or not isinstance(keys, dict)
+        or not isinstance(keys.get("p256dh"), str)
+        or not isinstance(keys.get("auth"), str)
+    ):
+        raise ValueError("Sottoscrizione push non valida.")
+    entry = {
+        "endpoint": endpoint,
+        "keys": {"p256dh": keys["p256dh"], "auth": keys["auth"]},
+    }
+    with push_lock:
+        subs = [
+            item for item in push.get("subscriptions") or []
+            if item.get("endpoint") != endpoint
+        ]
+        subs.append(entry)
+        updated = {
+            "version": 1,
+            "vapid": dict(push.get("vapid") or {}),
+            "subscriptions": subs[-20:],
+            "sent": dict(push.get("sent") or {}),
+        }
+        _save_push_state(updated)
+    return {"ok": True, "subscriptions": len(subs[-20:])}
+
+
+def unregister_push_subscription(data):
+    endpoint = data.get("endpoint") if isinstance(data, dict) else None
+    with push_lock:
+        subs = [
+            item for item in push.get("subscriptions") or []
+            if item.get("endpoint") != endpoint
+        ]
+        updated = {
+            "version": 1,
+            "vapid": dict(push.get("vapid") or {}),
+            "subscriptions": subs,
+            "sent": dict(push.get("sent") or {}),
+        }
+        _save_push_state(updated)
+    return {"ok": True, "subscriptions": len(subs)}
+
+
+def _send_push_notification(title, body, tag=None):
+    with config_lock:
+        if not config.get("notifications_enabled"):
+            return 0
+    with push_lock:
+        private_pem = (push.get("vapid") or {}).get("private")
+        subscriptions = [item.copy() for item in push.get("subscriptions") or []]
+    if not private_pem or not subscriptions:
+        return 0
+    payload = {"title": title, "body": body, "tag": tag or "nokk"}
+    dead = []
+    delivered = 0
+    for subscription in subscriptions:
+        try:
+            if send_push(subscription, payload, private_pem, "mailto:nokk@localhost"):
+                delivered += 1
+            else:
+                dead.append(subscription.get("endpoint"))
+        except Exception as error:
+            print(f"Notifica push non riuscita: {error}")
+    if dead:
+        with push_lock:
+            updated = {
+                "version": 1,
+                "vapid": dict(push.get("vapid") or {}),
+                "subscriptions": [
+                    item for item in push.get("subscriptions") or []
+                    if item.get("endpoint") not in dead
+                ],
+                "sent": dict(push.get("sent") or {}),
+            }
+            _save_push_state(updated)
+    return delivered
+
+
+def _maybe_send_push_reminders(now=None):
+    """Send due reminders over Web Push even without Telegram."""
+    now = now or datetime.datetime.now()
+    with push_lock:
+        subscriptions = bool(push.get("subscriptions"))
+    if not subscriptions:
+        return False
+    with config_lock:
+        if not config.get("notifications_enabled"):
+            return False
+    today = now.strftime("%Y-%m-%d")
+    reminders = build_task_reminders(now, _telegram_planner_tasks())
+    reminders.extend(_build_due_soon_reminders(now, _telegram_planner_tasks()))
+    delivered = False
+    for reminder in reminders:
+        key = str(reminder.get("key") or "")
+        if not key:
+            continue
+        with push_lock:
+            if (push.get("sent") or {}).get(key) == today:
+                continue
+        if _send_push_notification("NOKK · promemoria", reminder["message"], key):
+            delivered = True
+            with push_lock:
+                sent = {
+                    item_key: value
+                    for item_key, value in (push.get("sent") or {}).items()
+                    if value == today
+                }
+                sent[key] = today
+                updated = {
+                    "version": 1,
+                    "vapid": dict(push.get("vapid") or {}),
+                    "subscriptions": list(push.get("subscriptions") or []),
+                    "sent": sent,
+                }
+                _save_push_state(updated)
+    return delivered
 
 
 def load_planner_file():
@@ -1699,6 +1883,7 @@ hub_lock = threading.Lock()
 workflows = load_workflows_file()
 planner = load_planner_file()
 usage = load_usage_file()
+push = load_push_file()
 telegram_config = load_telegram_file()
 api_config = load_api_file()
 api_lock = threading.Lock()
@@ -4018,13 +4203,6 @@ def _maybe_send_briefing(now=None):
         briefing_time = config["briefing_time"]
     if not enabled:
         return False
-    with telegram_lock:
-        bot = telegram_config.copy()
-    if not bot.get("token"):
-        return False
-    chats = bot.get("authorized_chats") or []
-    if not chats:
-        return False
     now = now or _telegram_reminder_now()
     today = now.strftime("%Y-%m-%d")
     if briefing_sent_day == today:
@@ -4035,13 +4213,19 @@ def _maybe_send_briefing(now=None):
     if elapsed < 0 or elapsed > TELEGRAM_REMINDER_WINDOW_SECONDS:
         return False
     message = build_daily_briefing(now)
-    delivered = False
-    for chat_id in chats:
-        try:
-            _send_telegram_message(bot["token"], int(chat_id), message)
-            delivered = True
-        except (RuntimeError, ValueError, OSError) as error:
-            print(f"Telegram briefing: invio non riuscito: {error}")
+    delivered = _send_push_notification(
+        "NOKK · briefing", message, f"briefing-{today}"
+    ) > 0
+    with telegram_lock:
+        bot = telegram_config.copy()
+    chats = bot.get("authorized_chats") or []
+    if bot.get("token") and chats:
+        for chat_id in chats:
+            try:
+                _send_telegram_message(bot["token"], int(chat_id), message)
+                delivered = True
+            except (RuntimeError, ValueError, OSError) as error:
+                print(f"Telegram briefing: invio non riuscito: {error}")
     if delivered:
         briefing_sent_day = today
     return delivered

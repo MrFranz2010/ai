@@ -27,6 +27,13 @@ def static_files():
             WEB_DIR / "theme-boot.js", "text/javascript; charset=utf-8",
         ),
         "/favicon.svg": (WEB_DIR / "favicon.svg", "image/svg+xml"),
+        "/manifest.webmanifest": (
+            WEB_DIR / "manifest.webmanifest", "application/manifest+json",
+        ),
+        "/sw.js": (WEB_DIR / "sw.js", "text/javascript; charset=utf-8"),
+        "/offline.html": (WEB_DIR / "offline.html", "text/html; charset=utf-8"),
+        "/icon-192.png": (WEB_DIR / "icon-192.png", "image/png"),
+        "/icon-512.png": (WEB_DIR / "icon-512.png", "image/png"),
         "/app.js": (WEB_DIR / "app.js", "text/javascript; charset=utf-8"),
         "/style.css": (WEB_DIR / "style.css", "text/css; charset=utf-8"),
         "/maplibre-gl.js": (

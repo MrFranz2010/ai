@@ -142,6 +142,18 @@ def _configure_supabase_storage():
         except ValueError as error:
             raise RuntimeError(f"Supabase workflows are invalid: {error}") from error
 
+    def load_push():
+        saved = load_json(app.PUSH_FILE)
+        if not isinstance(saved, dict):
+            return {"version": 1, "vapid": {}, "subscriptions": [], "sent": {}}
+        return {
+            "version": 1,
+            "vapid": saved.get("vapid") if isinstance(saved.get("vapid"), dict) else {},
+            "subscriptions": saved.get("subscriptions")
+            if isinstance(saved.get("subscriptions"), list) else [],
+            "sent": saved.get("sent") if isinstance(saved.get("sent"), dict) else {},
+        }
+
     def load_usage():
         saved = load_json(app.USAGE_FILE)
         if saved is MISSING:
@@ -260,6 +272,8 @@ def _configure_supabase_storage():
     app.planner.update(load_planner())
     app.usage.clear()
     app.usage.update(load_usage())
+    app.push.clear()
+    app.push.update(load_push())
     app.telegram_config.clear()
     app.telegram_config.update(load_telegram())
     app.google_calendar_config.clear()
