@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="/style.css">
   <script src="/theme.js" defer></script>
   <script src="/app.js?v=ambiente-2" defer></script>
+  <script src="/prompt-library.js" defer></script>
 </head>
 <body>
   <svg class="icon-sprite" aria-hidden="true" focusable="false">
@@ -212,6 +213,18 @@
       <p class="chat-compaction-status" id="chat-compaction-status" role="status" aria-live="polite" hidden></p>
       <form class="composer" id="chat-form">
         <div class="command-menu" id="command-menu" role="listbox" aria-label="Comandi della chat" hidden></div>
+        <div class="prompt-library" id="prompt-library" hidden>
+          <div class="prompt-library-heading">
+            <strong>Prompt salvati</strong>
+            <div class="prompt-library-actions">
+              <button class="prompt-library-action" id="prompt-library-save" type="button">Salva bozza</button>
+              <button class="prompt-library-action" id="prompt-library-close" type="button" aria-label="Chiudi i prompt salvati">×</button>
+            </div>
+          </div>
+          <p class="prompt-library-help">Salva le istruzioni che riusi spesso. Restano solo in questo browser.</p>
+          <p class="prompt-library-status" id="prompt-library-status" role="status" aria-live="polite"></p>
+          <ul class="prompt-library-list" id="prompt-library-list"></ul>
+        </div>
         <div class="composer-attachments" id="attachment-list" aria-live="polite" hidden></div>
         <label class="sr-only" for="message-input">Scrivi un messaggio</label>
         <textarea id="message-input" rows="1" maxlength="12000"
@@ -225,6 +238,7 @@
           </button>
           <span id="voice-status" role="status" aria-live="polite">Microfono pronto · i file partono solo al tuo invio</span>
           <div class="composer-actions">
+            <button class="voice-button prompt-library-toggle" id="prompt-library-toggle" type="button" aria-expanded="false" aria-controls="prompt-library" title="Prompt salvati">Prompt</button>
             <button class="attach-button" id="attach-button" type="button" aria-label="Allega file" title="Allega file" disabled>
               <span aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg></span><span>Allega</span>
             </button>

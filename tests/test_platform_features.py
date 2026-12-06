@@ -97,6 +97,24 @@ class SettingsWiringTests(unittest.TestCase):
         self.assertIn('action: "media"', script)
 
 
+class PromptLibraryTests(unittest.TestCase):
+    def test_saved_prompts_are_wired_in_the_composer(self):
+        page = (WEB / "index.html").read_text(encoding="utf-8")
+        for marker in (
+            'id="prompt-library"', 'id="prompt-library-toggle"',
+            'id="prompt-library-save"', 'id="prompt-library-list"',
+            'src="/prompt-library.js"',
+        ):
+            self.assertIn(marker, page)
+        script = (WEB / "prompt-library.js").read_text(encoding="utf-8")
+        for marker in (
+            "nokk-saved-prompts-v1", "MAX_PROMPTS", "insertPrompt",
+            "renderPrompts", "window.prompt", "localStorage",
+        ):
+            self.assertIn(marker, script)
+        self.assertIn('"/prompt-library.js"', (WEB.parent / "web_static.py").read_text(encoding="utf-8"))
+
+
 class MachineControlTests(unittest.TestCase):
     def test_status_is_read_only_and_has_the_new_metrics(self):
         status = app.control_machine({"action": "status"})

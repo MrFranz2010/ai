@@ -35,6 +35,9 @@ def static_files():
         "/icon-192.png": (WEB_DIR / "icon-192.png", "image/png"),
         "/icon-512.png": (WEB_DIR / "icon-512.png", "image/png"),
         "/app.js": (WEB_DIR / "app.js", "text/javascript; charset=utf-8"),
+        "/prompt-library.js": (
+            WEB_DIR / "prompt-library.js", "text/javascript; charset=utf-8",
+        ),
         "/style.css": (WEB_DIR / "style.css", "text/css; charset=utf-8"),
         "/maplibre-gl.js": (
             WEB_DIR / "vendor" / "maplibre-gl.js",
