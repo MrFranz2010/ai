@@ -646,6 +646,9 @@ def parse_tool_response(provider, response):
             "role": "assistant",
             "content": message.get("content") or "",
         }
+        usage = runtime.normalize_usage(provider, response)
+        if usage:
+            assistant_message["_usage"] = usage
         if tool_calls:
             assistant_message["tool_calls"] = tool_calls
         return assistant_message, normalized_calls
@@ -666,6 +669,9 @@ def parse_tool_response(provider, response):
         if any(not isinstance(call["arguments"], dict) for call in normalized_calls):
             raise ValueError("Argomenti dello strumento non validi.")
         assistant_message = {"role": "assistant", "content": text}
+        usage = runtime.normalize_usage(provider, response)
+        if usage:
+            assistant_message["_usage"] = usage
         if normalized_calls:
             assistant_message["tool_calls"] = [
                 {
@@ -694,6 +700,9 @@ def parse_tool_response(provider, response):
         if any(not isinstance(call["arguments"], dict) for call in normalized_calls):
             raise ValueError("Argomenti dello strumento non validi.")
         assistant_message = {"role": "assistant", "content": text}
+        usage = runtime.normalize_usage(provider, response)
+        if usage:
+            assistant_message["_usage"] = usage
         if normalized_calls:
             assistant_message["tool_calls"] = [
                 {

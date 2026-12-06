@@ -166,6 +166,7 @@ from provider_service import (
 from chat_runtime import run_chat_job as _run_chat_job
 from briefing import build_briefing
 from user_memory import validate_memories
+from usage_service import normalize_usage, estimate_usage, add_to_day
 from config_service import (
     collect_api_keys, configured_providers, normalize_base_url, custom_chat_endpoint, validate_config, default_config, load_config_file, save_config_file,
 )
@@ -697,6 +698,7 @@ else:
     CONFIG_FILE = CONFIG_ROOT / "assistente-ai" / "config.json"
 WORKFLOWS_FILE = CONFIG_FILE.with_name("workflows.json")
 PLANNER_FILE = CONFIG_FILE.with_name("planner.json")
+USAGE_FILE = CONFIG_FILE.with_name("usage.json")
 TELEGRAM_FILE = CONFIG_FILE.with_name("telegram.json")
 GOOGLE_CALENDAR_FILE = CONFIG_FILE.with_name("google_calendar.json")
 API_FILE = CONFIG_FILE.with_name("api.json")
@@ -737,6 +739,7 @@ user_memory_loader = None
 user_memory_saver = None
 workflow_scheduler_thread = None
 workflow_scheduler_stop_event = threading.Event()
+usage_lock = threading.Lock()
 telegram_conversations = {}
 telegram_conversations_lock = threading.Lock()
 TELEGRAM_TOKEN_PATTERN = re.compile(r"^[0-9]+:[A-Za-z0-9_-]{20,}$")
@@ -750,6 +753,77 @@ TEXT_ATTACHMENT_NAMES = {
 
 
 
+
+
+def load_usage_file():
+    try:
+        if os.name != "nt":
+            os.chmod(USAGE_FILE, 0o600)
+        with USAGE_FILE.open("r", encoding="utf-8") as usage_file:
+            saved = json.load(usage_file)
+    except FileNotFoundError:
+        return {"version": 1, "days": {}}
+    except (OSError, json.JSONDecodeError):
+        return {"version": 1, "days": {}}
+    days = saved.get("days") if isinstance(saved, dict) else None
+    if not isinstance(days, dict):
+        return {"version": 1, "days": {}}
+    clean = {}
+    for day_key, day in days.items():
+        if (
+            not isinstance(day_key, str)
+            or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day_key)
+            or not isinstance(day, dict)
+        ):
+            continue
+        clean[day_key] = {
+            key: max(0, int(day.get(key, 0)))
+            for key in ("input", "output", "total", "requests")
+            if isinstance(day.get(key, 0), (int, float))
+        }
+    return {"version": 1, "days": clean}
+
+
+def usage_today(now=None):
+    now = now or datetime.datetime.now()
+    with usage_lock:
+        day = dict(usage["days"].get(now.strftime("%Y-%m-%d")) or {})
+    with config_lock:
+        budget = config.get("daily_token_budget", 0)
+    return {
+        "date": now.strftime("%Y-%m-%d"),
+        "input": int(day.get("input", 0)),
+        "output": int(day.get("output", 0)),
+        "total": int(day.get("total", 0)),
+        "requests": int(day.get("requests", 0)),
+        "budget": int(budget or 0),
+    }
+
+
+def record_token_usage(provider, model, usage_data):
+    global usage
+    day_key = datetime.datetime.now().strftime("%Y-%m-%d")
+    with usage_lock:
+        days = add_to_day(usage.get("days", {}), day_key, usage_data)
+        days = {
+            key: value for key, value in sorted(days.items())[-90:]
+        }
+        updated = {"version": 1, "days": days}
+        try:
+            save_json_file(USAGE_FILE, updated)
+        except OSError as error:
+            print(f"Consumi non salvati: {error}")
+            return
+        usage = updated
+
+
+def estimate_token_usage(messages, reply=""):
+    return estimate_usage(messages, reply)
+
+
+def daily_token_budget_exceeded():
+    current = usage_today()
+    return current["budget"] > 0 and current["total"] >= current["budget"]
 
 
 def load_planner_file():
@@ -1826,6 +1900,7 @@ hub_settings = load_hub_file()
 hub_lock = threading.Lock()
 workflows = load_workflows_file()
 planner = load_planner_file()
+usage = load_usage_file()
 telegram_config = load_telegram_file()
 api_config = load_api_file()
 api_lock = threading.Lock()
