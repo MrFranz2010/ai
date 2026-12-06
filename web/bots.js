@@ -569,6 +569,9 @@
     byId(id) {
       return bots.find((bot) => bot.id === id) || null;
     },
+    open() {
+      openPanel();
+    },
     select(id, options) {
       selectFromHistory(id);
       if (options && options.restore) return;

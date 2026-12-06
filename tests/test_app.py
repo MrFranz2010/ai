@@ -621,7 +621,7 @@ class AppRouteTests(unittest.TestCase):
     def test_the_globe_hands_a_point_to_the_chat(self):
         support.assert_globe_features(self, self.base_url)
         script = support.fetch_text(self.base_url, "/app.js")
-        self.assertIn("applyAskLink", script)
+        self.assertIn("applyIncomingLink", script)
         self.assertIn('params.get("ask")', script)
 
     def test_the_chat_shows_a_reply_while_it_streams(self):
