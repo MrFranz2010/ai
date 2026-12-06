@@ -5647,7 +5647,11 @@ async function requestReply(payloadMessages, mode) {
     const response = await fetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(mode ? { messages: outgoingMessages, mode } : { messages: outgoingMessages }),
+      body: JSON.stringify({
+        messages: outgoingMessages,
+        ...(mode ? { mode } : {}),
+        ...(window.NOKKBots?.payload?.() || {}),
+      }),
     });
     const result = await readJsonResponse(response, "La richiesta non è riuscita.");
     if (!response.ok) throw new Error(result.error || "La richiesta non è riuscita.");

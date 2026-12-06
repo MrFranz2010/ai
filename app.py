@@ -173,6 +173,7 @@ def _runtime():
     return sys.modules[__name__]
 
 
+import bots
 import camera_service
 import chat_runtime
 import config_service
@@ -183,7 +184,7 @@ import search_service
 import telegram_service
 import weather_service
 for _feature_module in (
-    camera_service, chat_runtime, config_service, globe_service,
+    bots, camera_service, chat_runtime, config_service, globe_service,
     google_calendar, provider_service, search_service, telegram_service,
     weather_service,
 ):
@@ -243,9 +244,11 @@ POST_PATH_PERMISSIONS = {
     "/api/password": "security",
     "/api/users": "users",
     "/api/chat/compact": "chat",
+    "/api/bots": "chat",
 }
 GET_PATH_PERMISSIONS = {
     "/api/users": "users",
+    "/api/bots": "chat",
     "/api/plugins": "plugins",
     "/api/mcp": "plugins",
     "/api/doctor": "updates",
@@ -4694,6 +4697,7 @@ def _workflow_scheduler_loop(stop_event):
                 if stop_event.is_set():
                     break
                 run_scheduled_workflow(workflow)
+            bots.run_due_bots()
         except Exception as error:
             print(f"Programmazione procedure: {error}")
         stop_event.wait(20)
@@ -6701,6 +6705,7 @@ class AppHandler(BaseHTTPRequestHandler):
         if "plugins" not in permissions:
             active_config["mcp_servers"] = []
             active_config["claude_plugins"] = []
+        active_config["bot"] = bots.require_bot(data.get("bot_id"))
         # Lo streaming è il comportamento predefinito: il client può
         # disattivarlo solo inviando esplicitamente stream=false.
         active_config["stream"] = data.get("stream", True) is not False

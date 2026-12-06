@@ -1,0 +1,461 @@
+/* Bot NOKK: scelta del bot attivo e gestione dei bot salvati sul server. */
+(() => {
+  const STORAGE_KEY = "nokk-bot-v1";
+  const DAYS = [
+    ["Lun", 0], ["Mar", 1], ["Mer", 2], ["Gio", 3],
+    ["Ven", 4], ["Sab", 5], ["Dom", 6],
+  ];
+  const form = document.querySelector("#chat-form");
+  const actions = document.querySelector(".composer-actions");
+  const attachmentList = document.querySelector("#attachment-list");
+  if (!form || !actions) return;
+
+  let bots = [];
+  let templates = [];
+  let selectedId = readSelected();
+  let panel = null;
+  let statusLine = null;
+  let listView = null;
+  let editorView = null;
+  let chip = null;
+  let refreshTimer = null;
+
+  function readSelected() {
+    try {
+      return window.localStorage.getItem(STORAGE_KEY) || "";
+    } catch {
+      return "";
+    }
+  }
+
+  function writeSelected(id) {
+    selectedId = id || "";
+    try {
+      if (selectedId) window.localStorage.setItem(STORAGE_KEY, selectedId);
+      else window.localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      /* la scelta resta valida per questa pagina */
+    }
+  }
+
+  function activeBot() {
+    return bots.find((bot) => bot.id === selectedId) || null;
+  }
+
+  function make(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function say(text) {
+    if (statusLine) statusLine.textContent = text || "";
+  }
+
+  async function request(url, options) {
+    const response = await fetch(url, options);
+    let data = null;
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
+    }
+    if (!response.ok) {
+      throw new Error((data && data.error) || "Richiesta non riuscita.");
+    }
+    return data || {};
+  }
+
+  function applyPayload(data) {
+    if (Array.isArray(data.bots)) bots = data.bots;
+    if (Array.isArray(data.templates)) templates = data.templates;
+    if (selectedId && !activeBot()) writeSelected("");
+    updateChip();
+  }
+
+  async function refresh() {
+    try {
+      applyPayload(await request("/api/bots"));
+      if (panel && !panel.hidden) renderList();
+    } catch (error) {
+      say(error.message);
+    }
+  }
+
+  function updateChip() {
+    if (!chip) return;
+    const bot = activeBot();
+    chip.textContent = bot ? `${bot.emoji} ${bot.name}` : "🤖 Bot";
+    chip.classList.toggle("bots-toggle-active", Boolean(bot));
+    chip.title = bot
+      ? `Bot attivo: ${bot.name}. Tocca per cambiarlo.`
+      : "Scegli un bot per questa conversazione";
+  }
+
+  function scheduleLabel(bot) {
+    const schedule = bot.schedule || {};
+    if (!schedule.enabled) return "Nessun avvio automatico";
+    const days = schedule.days || [];
+    const when = days.length
+      ? days.map((day) => (DAYS.find((item) => item[1] === day) || ["?", ""])[0]).join(" ")
+      : "Tutti i giorni";
+    return `${when} alle ${schedule.time}`;
+  }
+
+  function selectBot(id) {
+    writeSelected(id);
+    updateChip();
+    renderList();
+    say(activeBot() ? `Bot attivo: ${activeBot().name}.` : "Chat senza bot.");
+    closePanel();
+  }
+
+  function openPanel() {
+    if (!panel) buildPanel();
+    panel.hidden = false;
+    chip.setAttribute("aria-expanded", "true");
+    renderList();
+    refresh();
+  }
+
+  function closePanel() {
+    if (!panel) return;
+    panel.hidden = true;
+    chip.setAttribute("aria-expanded", "false");
+  }
+
+  function buildPanel() {
+    panel = make("div", "bots-panel");
+    panel.hidden = true;
+    const heading = make("div", "bots-heading");
+    heading.append(make("strong", "", "Bot NOKK"));
+    const headingActions = make("div", "bots-heading-actions");
+    const close = make("button", "bots-action", "×");
+    close.type = "button";
+    close.setAttribute("aria-label", "Chiudi i bot");
+    close.addEventListener("click", closePanel);
+    headingActions.append(close);
+    heading.append(headingActions);
+    statusLine = make("p", "bots-status");
+    statusLine.setAttribute("role", "status");
+    listView = make("div", "bots-list");
+    editorView = make("div", "bots-editor");
+    editorView.hidden = true;
+    panel.append(
+      heading,
+      make(
+        "p",
+        "bots-help",
+        "Un bot ha un compito stabile, una memoria propria e può controllare le cose da solo a un orario fisso.",
+      ),
+      statusLine,
+      listView,
+      editorView,
+    );
+    form.insertBefore(panel, attachmentList || form.querySelector("#message-input"));
+  }
+
+  function renderList() {
+    if (!listView) return;
+    listView.replaceChildren();
+    editorView.hidden = true;
+
+    const none = make("button", "bots-row", "💬  Nessun bot · chat normale");
+    none.type = "button";
+    none.classList.toggle("bots-row-active", !activeBot());
+    none.addEventListener("click", () => selectBot(""));
+    listView.append(none);
+
+    for (const bot of bots) {
+      const row = make("button", "bots-row");
+      row.type = "button";
+      row.classList.toggle("bots-row-active", bot.id === selectedId);
+      const title = make("span", "bots-row-title");
+      title.append(make("span", "bots-row-emoji", bot.emoji || "🤖"));
+      title.append(make("strong", "", bot.name));
+      row.append(title, make("span", "bots-row-meta", scheduleLabel(bot)));
+      const actionsCell = make("span", "bots-row-actions");
+      const edit = make("span", "bots-row-edit", "Modifica");
+      actionsCell.append(edit);
+      row.append(actionsCell);
+      row.addEventListener("click", (event) => {
+        if (event.target === edit) {
+          event.stopPropagation();
+          openEditor(bot);
+        } else {
+          selectBot(bot.id);
+        }
+      });
+      listView.append(row);
+    }
+
+    const create = make("button", "bots-create", "+ Nuovo bot");
+    create.type = "button";
+    create.addEventListener("click", () => openEditor(null));
+    listView.append(create);
+
+    if (templates.length) {
+      listView.append(make("p", "bots-label", "Parti da un modello"));
+      const chips = make("div", "bots-templates");
+      for (const template of templates) {
+        const chipButton = make(
+          "button", "bots-template", `${template.emoji} ${template.name}`,
+        );
+        chipButton.type = "button";
+        chipButton.addEventListener("click", () => openEditor(null, template));
+        chips.append(chipButton);
+      }
+      listView.append(chips);
+    }
+
+    if (activeBot()) {
+      const runs = activeBot().runs || [];
+      listView.append(make("p", "bots-label", "Ultimi controlli"));
+      if (!runs.length) {
+        listView.append(make("p", "bots-empty", "Il bot non è ancora partito."));
+      } else {
+        const runList = make("ul", "bots-runs");
+        for (const run of runs.slice(-3).reverse()) {
+          const item = make("li", `bots-run ${run.status === "ok" ? "" : "bots-run-error"}`);
+          item.append(make("span", "bots-run-time", String(run.at || "").replace("T", " ").slice(0, 16)));
+          item.append(make("span", "bots-run-text", run.text || ""));
+          runList.append(item);
+        }
+        listView.append(runList);
+      }
+      const runNow = make("button", "bots-create", "▶ Esegui ora");
+      runNow.type = "button";
+      runNow.addEventListener("click", () => runBot(activeBot()));
+      listView.append(runNow);
+    }
+  }
+
+  function field(labelText, input) {
+    const wrapper = make("label", "bots-field");
+    wrapper.append(make("span", "", labelText), input);
+    return wrapper;
+  }
+
+  function openEditor(bot, template) {
+    if (!editorView) return;
+    listView.hidden = true;
+    editorView.hidden = false;
+    editorView.replaceChildren();
+
+    const source = bot || template || {};
+    const title = make("p", "bots-label", bot ? `Modifica ${bot.name}` : "Nuovo bot");
+    editorView.append(title);
+
+    const name = document.createElement("input");
+    name.type = "text";
+    name.maxLength = 60;
+    name.value = source.name || "";
+    name.placeholder = "Es. Ricercatore";
+
+    const emoji = document.createElement("input");
+    emoji.type = "text";
+    emoji.maxLength = 8;
+    emoji.value = source.emoji || "🤖";
+    emoji.className = "bots-emoji";
+
+    const role = document.createElement("textarea");
+    role.rows = 4;
+    role.maxLength = 4000;
+    role.value = source.role || "";
+    role.placeholder = "Cosa deve fare questo bot, con quale tono e quali limiti.";
+
+    const tools = source.tools || {};
+    const terminal = document.createElement("input");
+    terminal.type = "checkbox";
+    terminal.checked = Boolean(tools.terminal);
+    const terminalLabel = make("label", "bots-check");
+    terminalLabel.append(terminal, make("span", "", "Può usare il terminale (solo su richiesta)"));
+    const appTools = document.createElement("input");
+    appTools.type = "checkbox";
+    appTools.checked = tools.app_tools !== false;
+    const appToolsLabel = make("label", "bots-check");
+    appToolsLabel.append(appTools, make("span", "", "Può usare calendario, attività e ricerca"));
+
+    const schedule = source.schedule || {};
+    const enabled = document.createElement("input");
+    enabled.type = "checkbox";
+    enabled.checked = Boolean(schedule.enabled);
+    const enabledLabel = make("label", "bots-check");
+    enabledLabel.append(enabled, make("span", "", "Si avvia da solo"));
+
+    const time = document.createElement("input");
+    time.type = "time";
+    time.value = schedule.time || "08:00";
+
+    const dayBoxes = [];
+    const dayWrap = make("div", "bots-days");
+    for (const [label, value] of DAYS) {
+      const dayLabel = make("label", "bots-day");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.value = String(value);
+      box.checked = (schedule.days || []).includes(value);
+      dayLabel.append(box, make("span", "", label));
+      dayBoxes.push(box);
+      dayWrap.append(dayLabel);
+    }
+    dayWrap.append(make("span", "bots-hint", "Nessun giorno = tutti i giorni"));
+
+    const schedulePrompt = document.createElement("textarea");
+    schedulePrompt.rows = 3;
+    schedulePrompt.maxLength = 2000;
+    schedulePrompt.value = (schedule.prompt || source.schedule_prompt || "");
+    schedulePrompt.placeholder = "Cosa deve fare quando parte da solo, per esempio: «Controlla le attività di oggi».";
+
+    const memory = document.createElement("textarea");
+    memory.rows = 3;
+    memory.placeholder = "Una voce per riga: preferenze, obiettivi, contesto stabile.";
+    memory.value = (source.memory || []).join("\n");
+
+    const save = make("button", "bots-save", bot ? "Salva modifiche" : "Crea bot");
+    save.type = "button";
+    const cancel = make("button", "bots-action", "Annulla");
+    cancel.type = "button";
+    cancel.addEventListener("click", () => {
+      listView.hidden = false;
+      editorView.hidden = true;
+      renderList();
+    });
+
+    const actionsRow = make("div", "bots-form-actions");
+    actionsRow.append(save, cancel);
+
+    if (bot) {
+      const remove = make("button", "bots-delete", "Elimina");
+      remove.type = "button";
+      remove.addEventListener("click", () => deleteBot(bot));
+      actionsRow.append(remove);
+    }
+
+    save.addEventListener("click", async () => {
+      const payload = {
+        action: "save",
+        bot: {
+          id: bot ? bot.id : undefined,
+          name: name.value.trim(),
+          emoji: emoji.value.trim() || "🤖",
+          role: role.value,
+          tools: { terminal: terminal.checked, app_tools: appTools.checked },
+          schedule: {
+            enabled: enabled.checked,
+            time: time.value || "08:00",
+            days: dayBoxes.filter((box) => box.checked).map((box) => Number(box.value)),
+            prompt: schedulePrompt.value,
+            last_run: schedule.last_run || null,
+          },
+          memory: memory.value.split("\n").map((line) => line.trim()).filter(Boolean),
+        },
+      };
+      if (!payload.bot.name) {
+        say("Dai un nome al bot.");
+        name.focus();
+        return;
+      }
+      save.disabled = true;
+      try {
+        applyPayload(await request("/api/bots", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        }));
+        const saved = bots.find((item) => item.name === payload.bot.name);
+        say(bot ? "Bot aggiornato." : "Bot creato.");
+        if (saved && !bot) writeSelected(saved.id);
+        updateChip();
+        listView.hidden = false;
+        renderList();
+      } catch (error) {
+        say(error.message);
+      } finally {
+        save.disabled = false;
+      }
+    });
+
+    editorView.append(
+      field("Nome", name),
+      field("Icona", emoji),
+      field("Compito e istruzioni", role),
+      make("p", "bots-label", "Strumenti"),
+      terminalLabel,
+      appToolsLabel,
+      make("p", "bots-label", "Avvio automatico"),
+      enabledLabel,
+      field("Ora", time),
+      dayWrap,
+      field("Cosa fa quando parte da solo", schedulePrompt),
+      make("p", "bots-label", "Memoria"),
+      field("Voci salvate", memory),
+      actionsRow,
+    );
+    name.focus();
+  }
+
+  async function runBot(bot) {
+    if (!bot) return;
+    say(`Avvio di ${bot.name}…`);
+    try {
+      await request("/api/bots", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "run", id: bot.id }),
+      });
+      say("Esecuzione avviata. Il risultato compare tra poco negli ultimi controlli.");
+      window.clearTimeout(refreshTimer);
+      refreshTimer = window.setTimeout(refresh, 4000);
+      window.setTimeout(refresh, 12000);
+    } catch (error) {
+      say(error.message);
+    }
+  }
+
+  async function deleteBot(bot) {
+    if (!window.confirm(`Eliminare il bot “${bot.name}”? La sua memoria andrà persa.`)) return;
+    try {
+      applyPayload(await request("/api/bots", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "delete", id: bot.id }),
+      }));
+      if (selectedId === bot.id) writeSelected("");
+      updateChip();
+      listView.hidden = false;
+      renderList();
+      say("Bot eliminato.");
+    } catch (error) {
+      say(error.message);
+    }
+  }
+
+  chip = make("button", "voice-button bots-toggle");
+  chip.type = "button";
+  chip.textContent = "🤖 Bot";
+  chip.setAttribute("aria-expanded", "false");
+  chip.title = "Scegli un bot per questa conversazione";
+  chip.addEventListener("click", () => {
+    if (panel && !panel.hidden) closePanel();
+    else openPanel();
+  });
+  actions.insertBefore(chip, actions.firstChild);
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && panel && !panel.hidden) {
+      closePanel();
+      chip.focus();
+    }
+  });
+
+  window.NOKKBots = {
+    payload() {
+      return activeBot() ? { bot_id: selectedId } : {};
+    },
+    refresh,
+  };
+
+  refresh();
+})();
