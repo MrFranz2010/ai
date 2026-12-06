@@ -199,6 +199,56 @@ def normalize_due_date(value):
     raise ValueError("Scadenza attività non valida. Usa il formato YYYY-MM-DD.")
 
 
+RECURRENCE_FREQUENCIES = {"daily", "weekly", "monthly", "yearly"}
+
+
+def normalize_recurrence(value):
+    """Validate the optional recurrence rule of an event or task."""
+    if value is None or value == "":
+        return None
+    if not isinstance(value, dict):
+        raise ValueError("Regola di ricorrenza non valida.")
+    frequency = value.get("frequency")
+    if frequency not in RECURRENCE_FREQUENCIES:
+        raise ValueError("Frequenza di ricorrenza non valida.")
+    interval = value.get("interval", 1)
+    if (
+        not isinstance(interval, int)
+        or isinstance(interval, bool)
+        or not 1 <= interval <= 12
+    ):
+        raise ValueError("L'intervallo di ricorrenza deve stare tra 1 e 12.")
+    weekdays = value.get("weekdays", [])
+    if not isinstance(weekdays, list) or len(weekdays) > 7:
+        raise ValueError("Giorni della ricorrenza non validi.")
+    clean_weekdays = []
+    for day in weekdays:
+        if (
+            not isinstance(day, int)
+            or isinstance(day, bool)
+            or not 0 <= day <= 6
+            or day in clean_weekdays
+        ):
+            raise ValueError("Giorni della ricorrenza non validi.")
+        clean_weekdays.append(day)
+    until = normalize_due_date(value.get("until"))
+    raw_exceptions = value.get("exceptions", [])
+    if not isinstance(raw_exceptions, list) or len(raw_exceptions) > 50:
+        raise ValueError("Eccezioni della ricorrenza non valide.")
+    exceptions = []
+    for item in raw_exceptions:
+        date = normalize_due_date(item)
+        if date and date not in exceptions:
+            exceptions.append(date)
+    return {
+        "frequency": frequency,
+        "interval": interval,
+        "weekdays": sorted(clean_weekdays),
+        "until": until,
+        "exceptions": exceptions,
+    }
+
+
 def validate_planner(planner):
     if not isinstance(planner, dict) or set(planner) != {"events", "tasks"}:
         raise ValueError("Formato calendario e attività non valido.")
@@ -241,6 +291,10 @@ def validate_planner(planner):
                     "starts_at": starts_at,
                     "description": description.strip(),
                 })
+                if item.get("recurrence") is not None:
+                    clean_item["recurrence"] = normalize_recurrence(
+                        item.get("recurrence")
+                    )
             else:
                 due_date = normalize_due_date(item.get("due_date"))
                 completed = item.get("completed")
@@ -259,6 +313,10 @@ def validate_planner(planner):
                         item.get("remind_days_before")
                     ),
                 })
+                if item.get("recurrence") is not None:
+                    clean_item["recurrence"] = normalize_recurrence(
+                        item.get("recurrence")
+                    )
             seen_ids.add(item_id)
             validated[kind].append(clean_item)
     return validated

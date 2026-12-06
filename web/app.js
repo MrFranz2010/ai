@@ -1099,6 +1099,64 @@ function dateKey(date) {
   return `${year}-${month}-${day}`;
 }
 
+const recurrenceLabels = {
+  daily: "Ogni giorno",
+  weekly: "Ogni settimana",
+  monthly: "Ogni mese",
+  yearly: "Ogni anno",
+};
+
+function recurrenceLabel(recurrence) {
+  if (!recurrence || !recurrence.frequency) return "";
+  const base = recurrenceLabels[recurrence.frequency] || "Ricorrente";
+  const interval = Number(recurrence.interval) || 1;
+  const step = interval > 1 ? ` ogni ${interval}` : "";
+  return recurrence.until ? `${base}${step} fino al ${recurrence.until}` : `${base}${step}`;
+}
+
+function recurrenceFrom(select) {
+  if (!select.value) return null;
+  return { frequency: select.value, interval: 1 };
+}
+
+function dayNumber(value) {
+  const [year, month, day] = value.split("-").map(Number);
+  return Date.UTC(year, month - 1, day) / 86400000;
+}
+
+function eventOccursOn(event, key) {
+  const startKey = String(event.starts_at || "").slice(0, 10);
+  if (!startKey || key < startKey) return false;
+  const recurrence = event.recurrence;
+  if (!recurrence || !recurrence.frequency) return startKey === key;
+  if ((recurrence.until && key > recurrence.until)
+    || (recurrence.exceptions || []).includes(key)) return false;
+  const interval = Math.max(1, Number(recurrence.interval) || 1);
+  const diffDays = dayNumber(key) - dayNumber(startKey);
+  if (recurrence.frequency === "daily") return diffDays % interval === 0;
+  const startDay = new Date(dayNumber(startKey) * 86400000);
+  const targetDay = new Date(dayNumber(key) * 86400000);
+  if (recurrence.frequency === "weekly") {
+    const allowed = Array.isArray(recurrence.weekdays) && recurrence.weekdays.length
+      ? recurrence.weekdays
+      : [(startDay.getUTCDay() + 6) % 7];
+    const target = (targetDay.getUTCDay() + 6) % 7;
+    return Math.floor(diffDays / 7) % interval === 0 && allowed.includes(target);
+  }
+  if (recurrence.frequency === "monthly") {
+    const months = (targetDay.getUTCFullYear() - startDay.getUTCFullYear()) * 12
+      + targetDay.getUTCMonth() - startDay.getUTCMonth();
+    return targetDay.getUTCDate() === startDay.getUTCDate() && months % interval === 0;
+  }
+  if (recurrence.frequency === "yearly") {
+    const years = targetDay.getUTCFullYear() - startDay.getUTCFullYear();
+    return targetDay.getUTCMonth() === startDay.getUTCMonth()
+      && targetDay.getUTCDate() === startDay.getUTCDate()
+      && years % interval === 0;
+  }
+  return false;
+}
+
 let launcherNotes = [];
 let launcherNotesTimer = null;
 let launcherNotesRequest = 0;
@@ -1432,10 +1490,11 @@ function renderCalendarApp(container) {
   }
   const firstDay = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth(), 1);
   const start = new Date(firstDay.getFullYear(), firstDay.getMonth(), 1 - ((firstDay.getDay() + 6) % 7));
-  const eventDates = new Set(planner.events.map((event) => event.starts_at.slice(0, 10)));
+  const eventDates = new Set();
   for (let offset = 0; offset < 42; offset += 1) {
     const date = new Date(start.getFullYear(), start.getMonth(), start.getDate() + offset);
     const key = dateKey(date);
+    if (planner.events.some((item) => eventOccursOn(item, key))) eventDates.add(key);
     const dayButton = makeElement("button", "calendar-day", String(date.getDate()));
     dayButton.type = "button";
     dayButton.setAttribute("role", "gridcell");
@@ -1464,7 +1523,7 @@ function renderCalendarApp(container) {
   );
   const eventList = makeElement("div", "planner-list");
   const dayEvents = planner.events
-    .filter((event) => event.starts_at.startsWith(selectedCalendarDate))
+    .filter((event) => eventOccursOn(event, selectedCalendarDate))
     .sort((left, right) => left.starts_at.localeCompare(right.starts_at));
   if (dayEvents.length === 0) eventList.append(makeElement("p", "planner-empty", "Nessun appuntamento in questa data."));
   for (const event of dayEvents) {
@@ -1473,6 +1532,7 @@ function renderCalendarApp(container) {
     const details = makeElement("div", "planner-item-details");
     details.append(makeElement("strong", "", event.title));
     if (event.description) details.append(makeElement("p", "", event.description));
+    if (event.recurrence) details.append(makeElement("small", "", recurrenceLabel(event.recurrence)));
     const remove = makeElement("button", "planner-delete", "Elimina");
     remove.type = "button";
     remove.addEventListener("click", async () => {
@@ -1510,11 +1570,18 @@ function renderCalendarApp(container) {
   description.rows = 2;
   description.placeholder = "Dettagli facoltativi";
   descriptionLabel.append(description);
+  const repeat = makeElement("select");
+  repeat.name = "recurrence";
+  repeat.setAttribute("aria-label", "Ripetizione");
+  [["", "Non si ripete"], ["daily", "Ogni giorno"], ["weekly", "Ogni settimana"], ["monthly", "Ogni mese"], ["yearly", "Ogni anno"]]
+    .forEach(([value, label]) => repeat.append(new Option(label, value)));
+  const repeatLabel = makeElement("label", "", "Ripeti");
+  repeatLabel.append(repeat);
   const error = makeElement("p", "planner-error");
   error.hidden = true;
   const submit = makeElement("button", "planner-submit", "Aggiungi al calendario");
   submit.type = "submit";
-  form.append(titleLabel, datetimeLabel, descriptionLabel, error, submit);
+  form.append(titleLabel, datetimeLabel, descriptionLabel, repeatLabel, error, submit);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     submit.disabled = true;
@@ -1530,6 +1597,7 @@ function renderCalendarApp(container) {
         title: title.value,
         starts_at: startsAt.value,
         description: description.value,
+        recurrence: recurrenceFrom(repeat),
       });
     } catch (saveError) {
       error.textContent = saveError.message;
@@ -1576,13 +1644,18 @@ function renderTasksApp(container) {
   dueDate.type = "date";
   dueDate.name = "due_date";
   dueDate.setAttribute("aria-label", "Scadenza facoltativa");
+  const repeat = makeElement("select");
+  repeat.name = "recurrence";
+  repeat.setAttribute("aria-label", "Ripetizione");
+  [["", "Non si ripete"], ["daily", "Ogni giorno"], ["weekly", "Ogni settimana"], ["monthly", "Ogni mese"], ["yearly", "Ogni anno"]]
+    .forEach(([value, label]) => repeat.append(new Option(label, value)));
   const error = makeElement("p", "planner-error");
   error.hidden = true;
   const submit = makeElement("button", "planner-submit", "Aggiungi");
   submit.type = "submit";
   const cancel = makeElement("button", "task-add-cancel", "Annulla");
   cancel.type = "button";
-  form.append(title, dueDate, submit, cancel, error);
+  form.append(title, dueDate, repeat, submit, cancel, error);
   form.hidden = true;
   addButton.addEventListener("click", () => {
     form.hidden = false;
@@ -1602,6 +1675,7 @@ function renderTasksApp(container) {
         title: title.value,
         due_date: dueDate.value || null,
         completed: false,
+        recurrence: recurrenceFrom(repeat),
       });
     } catch (saveError) {
       error.textContent = saveError.message;
@@ -1689,6 +1763,7 @@ function renderTasksApp(container) {
     });
     const details = makeElement("div", "planner-item-details");
     details.append(makeElement("strong", "", task.title));
+    if (task.recurrence) details.append(makeElement("small", "", recurrenceLabel(task.recurrence)));
     if (task.due_date) {
       const dueDateValue = new Date(
         Number(task.due_date.slice(0, 4)),

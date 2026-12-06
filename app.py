@@ -4645,7 +4645,8 @@ def store_planner_item(data):
                 for key, value in data.items()
                 if key in {
                     "id", "title", "starts_at", "description",
-                    "due_date", "completed",
+                    "due_date", "completed", "remind_days_before",
+                    "recurrence",
                 }
             }
             replacement["id"] = item_id

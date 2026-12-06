@@ -151,7 +151,7 @@ def _tool_manage_planner_item(runtime, arguments, user_text):
         key: value for key, value in arguments.items()
         if key in {
             "id", "title", "starts_at", "description", "due_date", "completed",
-            "remind_days_before",
+            "remind_days_before", "recurrence",
         }
     })
     saved = runtime.store_planner_item({
