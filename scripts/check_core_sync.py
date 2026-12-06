@@ -21,6 +21,7 @@ CORE_FILES = (
     "http_get.py",
     "http_post.py",
     "machine.py",
+    "nokk_workspace.py",
     "planner_model.py",
     "provider_service.py",
     "search_service.py",
@@ -29,6 +30,7 @@ CORE_FILES = (
     "web_static.py",
     "tests/test_architecture.py",
     "tests/test_bot_pipelines.py",
+    "tests/test_nokk_workspace.py",
 )
 
 

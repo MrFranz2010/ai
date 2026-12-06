@@ -12,6 +12,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
 
 import bot_pipelines
+import nokk_workspace
 from bot_routes import bots_payload
 from web_static import serve_static
 
@@ -85,6 +86,9 @@ def dispatch_get(self, runtime):
         return
     if self.path == "/api/bot-pipelines":
         self._send_json(200, bot_pipelines.payload())
+        return
+    if self.path == "/api/workspace":
+        self._send_json(200, nokk_workspace.payload())
         return
     if self.path == "/api/config":
         with runtime.config_lock:

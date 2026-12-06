@@ -7,6 +7,7 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
 
+import nokk_workspace
 from bot_routes import handle_bot_pipelines, handle_bots
 from image_routes import test_image_provider
 
@@ -40,7 +41,7 @@ def dispatch_post(self, runtime):
         "/api/machine", "/api/login",
         "/api/password", "/api/setup", "/api/plugins", "/api/mcp",
         "/api/users", "/api/chat/compact", "/api/bots",
-        "/api/bot-pipelines",
+        "/api/bot-pipelines", "/api/workspace",
     } and not approval_match and not cancel_match:
         self._send_json(404, {"error": "Endpoint non trovato."})
         return
@@ -94,6 +95,8 @@ def dispatch_post(self, runtime):
             handle_bots(self, data)
         elif self.path == "/api/bot-pipelines":
             handle_bot_pipelines(self, data)
+        elif self.path == "/api/workspace":
+            self._send_json(200, nokk_workspace.action(data))
         elif self.path == "/api/chat":
             self._start_chat(data)
         elif self.path == "/api/workflows":
