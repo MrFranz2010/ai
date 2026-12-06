@@ -45,6 +45,9 @@ def _build_chat_context(runtime, messages, active_config, mode):
         if app_code_request or ambiguous_topic_request
         else ()
     )
+    if isinstance(bot, dict):
+        # Un bot risponde direttamente: le deleghe sono riservate alla chat.
+        excluded_app_tools = tuple(excluded_app_tools) + ("ask_bot",)
     plugin_catalog = runtime.load_claude_plugins(active_config.get("claude_plugins") or [])
     for warning in plugin_catalog.warnings:
         print(f"Plugin Claude Code: {warning}")

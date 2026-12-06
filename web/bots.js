@@ -109,6 +109,14 @@
     renderList();
     say(activeBot() ? `Bot attivo: ${activeBot().name}.` : "Chat senza bot.");
     closePanel();
+    document.dispatchEvent(new CustomEvent("nokk-bot-selected", { detail: { id: id || "" } }));
+  }
+
+  function selectFromHistory(id) {
+    const value = typeof id === "string" ? id : "";
+    writeSelected(value);
+    updateChip();
+    if (panel && !panel.hidden) renderList();
   }
 
   function openPanel() {
@@ -229,6 +237,64 @@
       runNow.addEventListener("click", () => runBot(activeBot()));
       listView.append(runNow);
     }
+
+    const shareRow = make("div", "bots-share");
+    const exportButton = make("button", "bots-create", "Esporta JSON");
+    exportButton.type = "button";
+    exportButton.addEventListener("click", () => exportBot(activeBot()));
+    const importButton = make("label", "bots-create bots-import", "Importa JSON");
+    const importInput = document.createElement("input");
+    importInput.type = "file";
+    importInput.accept = "application/json,.json";
+    importInput.hidden = true;
+    importInput.addEventListener("change", () => importBot(importInput));
+    importButton.append(importInput);
+    shareRow.append(exportButton, importButton);
+    listView.append(shareRow);
+  }
+
+  function exportBot(bot) {
+    if (!bot) {
+      say("Seleziona un bot da esportare.");
+      return;
+    }
+    const copy = { ...bot, id: undefined, runs: [], schedule: { ...(bot.schedule || {}) } };
+    delete copy.id;
+    delete copy.runs;
+    const blob = new Blob([JSON.stringify(copy, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `nokk-bot-${String(bot.name || "bot").toLowerCase().replace(/\s+/g, "-")}.json`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    say("Bot esportato: puoi condividerlo con un'altra persona che usa NOKK.");
+  }
+
+  async function importBot(input) {
+    const file = input.files && input.files[0];
+    input.value = "";
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text());
+      if (!parsed || typeof parsed !== "object") throw new Error("File non valido.");
+      const bot = {
+        ...parsed,
+        id: undefined,
+        runs: [],
+        name: `${String(parsed.name || "Bot").slice(0, 50)} (importato)`,
+      };
+      delete bot.id;
+      applyPayload(await request("/api/bots", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "save", bot }),
+      }));
+      renderList();
+      say("Bot importato.");
+    } catch (error) {
+      say(`Importazione non riuscita: ${error.message}`);
+    }
   }
 
   function field(labelText, input) {
@@ -313,6 +379,12 @@
     memory.placeholder = "Una voce per riga: preferenze, obiettivi, contesto stabile.";
     memory.value = (source.memory || []).join("\n");
 
+    const webhook = document.createElement("input");
+    webhook.type = "url";
+    webhook.maxLength = 500;
+    webhook.value = source.notify_webhook || "";
+    webhook.placeholder = "https://hooks.slack.com/services/…";
+
     const save = make("button", "bots-save", bot ? "Salva modifiche" : "Crea bot");
     save.type = "button";
     const cancel = make("button", "bots-action", "Annulla");
@@ -350,6 +422,7 @@
             last_run: schedule.last_run || null,
           },
           memory: memory.value.split("\n").map((line) => line.trim()).filter(Boolean),
+          notify_webhook: webhook.value.trim(),
         },
       };
       if (!payload.bot.name) {
@@ -391,6 +464,11 @@
       field("Cosa fa quando parte da solo", schedulePrompt),
       make("p", "bots-label", "Memoria"),
       field("Voci salvate", memory),
+      field("Webhook Slack/Teams/Discord (opzionale)", webhook),
+      make(
+        "p", "bots-hint",
+        "Il risultato dei controlli viene inviato al webhook. Incolla l'indirizzo del webhook in ingresso del canale.",
+      ),
       actionsRow,
     );
     name.focus();
@@ -453,6 +531,19 @@
   window.NOKKBots = {
     payload() {
       return activeBot() ? { bot_id: selectedId } : {};
+    },
+    selected() {
+      return selectedId;
+    },
+    byId(id) {
+      return bots.find((bot) => bot.id === id) || null;
+    },
+    select(id, options) {
+      selectFromHistory(id);
+      if (options && options.restore) return;
+      document.dispatchEvent(
+        new CustomEvent("nokk-bot-selected", { detail: { id: selectedId } }),
+      );
     },
     refresh,
   };

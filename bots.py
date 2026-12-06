@@ -12,6 +12,9 @@ import threading
 import time
 import uuid
 from datetime import datetime
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
 
 runtime = None
 
@@ -89,6 +92,7 @@ TEMPLATES = (
 
 _lock = threading.RLock()
 _bots = None
+_delegation = threading.local()
 
 
 def join_text(value, limit, label, required=False):
@@ -235,6 +239,17 @@ def validate_bot(data, existing=None):
     if enabled and not schedule_prompt:
         raise ValueError("Scrivi cosa deve fare il bot quando si avvia da solo.")
 
+    webhook = data.get("notify_webhook") or ""
+    if not isinstance(webhook, str) or len(webhook) > 500:
+        raise ValueError("Webhook del bot non valido.")
+    webhook = webhook.strip()
+    if webhook:
+        parts = urlsplit(webhook)
+        if parts.scheme != "https" or not parts.netloc or parts.username or parts.password:
+            raise ValueError(
+                "Il webhook deve essere un indirizzo https:// senza credenziali."
+            )
+
     memory = data.get("memory") or []
     if not isinstance(memory, list):
         raise ValueError("Memoria del bot non valida.")
@@ -264,6 +279,7 @@ def validate_bot(data, existing=None):
             "last_run": schedule.get("last_run") or existing.get("schedule", {}).get("last_run"),
         },
         "memory": clean_memory,
+        "notify_webhook": webhook,
         "runs": runs[-MAX_STORED_RUNS:],
         "created_at": existing.get("created_at") or _now_iso(),
         "updated_at": _now_iso(),
@@ -447,12 +463,199 @@ def _run_bot(bot_id, scheduled):
             )
         except Exception:  # noqa: BLE001 - le notifiche sono opzionali
             pass
+        _post_webhook(bot, reply)
     else:
         _record_run(
             bot_id, "error",
             job.get("error") or "Il bot non ha prodotto un risultato.",
             scheduled=scheduled,
         )
+
+
+def _post_webhook(bot, reply):
+    """Inoltra il risultato a Slack, Teams o Discord tramite webhook."""
+    url = bot.get("notify_webhook") if isinstance(bot, dict) else ""
+    if not url:
+        return
+    text = f"{bot.get('emoji', '🤖')} {bot.get('name', 'Bot')}\n{reply[:3500]}"
+    payload = {
+        "text": text,
+        "content": text,
+        "username": f"NOKK · {bot.get('name', 'Bot')}",
+    }
+    request = Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", "User-Agent": "NOKK"},
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=10):
+            pass
+    except (HTTPError, URLError, OSError) as error:
+        print(f"Webhook del bot {bot.get('name', '')}: {error}")
+
+
+def ask_bot(runtime, arguments):
+    """Strumento ask_bot: un assistente delega un compito a un altro bot."""
+    if getattr(_delegation, "depth", 0) > 0:
+        raise ValueError(
+            "Un bot non può delegare a un altro bot: rispondi direttamente."
+        )
+    if not isinstance(arguments, dict):
+        raise ValueError("Argomenti della delega non validi.")
+    target = arguments.get("bot") or arguments.get("bot_id")
+    if not isinstance(target, str) or not target.strip():
+        raise ValueError("Indica a quale bot delegare il compito.")
+    task = arguments.get("task")
+    if not isinstance(task, str) or not task.strip():
+        raise ValueError("Indica il compito da affidare al bot.")
+    task = task.strip()
+    if len(task) > 4000:
+        raise ValueError("Il compito per il bot è troppo lungo.")
+    target = target.strip()
+    bot = get_bot(target) if BOT_ID_PATTERN.fullmatch(target) else None
+    if bot is None:
+        lowered = target.casefold()
+        bot = next(
+            (item for item in list_bots() if item["name"].casefold() == lowered),
+            None,
+        )
+    if bot is None:
+        names = ", ".join(item["name"] for item in list_bots()) or "nessuno"
+        raise ValueError(f"Bot non trovato. Bot disponibili: {names}.")
+    with runtime.config_lock:
+        active_config = dict(runtime.config)
+    if not active_config.get("api_key"):
+        raise ValueError("Configura un provider AI prima di usare i bot.")
+    system_prompt = "\n\n".join(
+        part for part in (
+            getattr(runtime, "DEFAULT_SYSTEM_PROMPT", ""), bot_prompt(bot),
+        ) if part
+    )
+    request = runtime.build_provider_request(
+        active_config["provider"],
+        active_config["model"],
+        active_config["api_key"],
+        [{"role": "user", "content": task}],
+        system_prompt=system_prompt,
+        enable_tools=False,
+        enable_app_tools=False,
+        base_url=active_config.get("base_url", ""),
+        stream=False,
+    )
+    _delegation.depth = getattr(_delegation, "depth", 0) + 1
+    try:
+        with runtime.urlopen(request, timeout=60) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        assistant, _calls = runtime.parse_tool_response(
+            active_config["provider"], payload
+        )
+    except HTTPError as error:
+        raise ValueError(
+            f"Il provider ha rifiutato la delega (HTTP {error.code})."
+        ) from None
+    except URLError:
+        raise ValueError("Il provider non ha risposto alla delega.") from None
+    finally:
+        _delegation.depth = getattr(_delegation, "depth", 0) - 1
+    reply = assistant.get("content") if isinstance(assistant, dict) else ""
+    if not isinstance(reply, str) or not reply.strip():
+        raise ValueError("Il bot non ha restituito una risposta.")
+    return {"bot": bot["name"], "reply": reply.strip()[:8000]}
+
+
+def _post_webhook(bot, reply):
+    """Inoltra il risultato a Slack, Teams o Discord tramite webhook."""
+    url = bot.get("notify_webhook") if isinstance(bot, dict) else ""
+    if not url:
+        return
+    text = f"{bot.get('emoji', '🤖')} {bot.get('name', 'Bot')}\n{reply[:3500]}"
+    payload = {
+        "text": text,
+        "content": text,
+        "username": f"NOKK · {bot.get('name', 'Bot')}",
+    }
+    request = Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", "User-Agent": "NOKK"},
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=10):
+            pass
+    except (HTTPError, URLError, OSError) as error:
+        print(f"Webhook del bot {bot.get('name', '')}: {error}")
+
+
+def ask_bot(runtime, arguments):
+    """Strumento ask_bot: un assistente delega un compito a un altro bot."""
+    if getattr(_delegation, "depth", 0) > 0:
+        raise ValueError(
+            "Un bot non può delegare a un altro bot: rispondi direttamente."
+        )
+    if not isinstance(arguments, dict):
+        raise ValueError("Argomenti della delega non validi.")
+    target = arguments.get("bot") or arguments.get("bot_id")
+    if not isinstance(target, str) or not target.strip():
+        raise ValueError("Indica a quale bot delegare il compito.")
+    task = arguments.get("task")
+    if not isinstance(task, str) or not task.strip():
+        raise ValueError("Indica il compito da affidare al bot.")
+    task = task.strip()
+    if len(task) > 4000:
+        raise ValueError("Il compito per il bot è troppo lungo.")
+    target = target.strip()
+    bot = get_bot(target) if BOT_ID_PATTERN.fullmatch(target) else None
+    if bot is None:
+        lowered = target.casefold()
+        bot = next(
+            (item for item in list_bots() if item["name"].casefold() == lowered),
+            None,
+        )
+    if bot is None:
+        names = ", ".join(item["name"] for item in list_bots()) or "nessuno"
+        raise ValueError(f"Bot non trovato. Bot disponibili: {names}.")
+    with runtime.config_lock:
+        active_config = dict(runtime.config)
+    if not active_config.get("api_key"):
+        raise ValueError("Configura un provider AI prima di usare i bot.")
+    system_prompt = "\n\n".join(
+        part for part in (
+            getattr(runtime, "DEFAULT_SYSTEM_PROMPT", ""), bot_prompt(bot),
+        ) if part
+    )
+    request = runtime.build_provider_request(
+        active_config["provider"],
+        active_config["model"],
+        active_config["api_key"],
+        [{"role": "user", "content": task}],
+        system_prompt=system_prompt,
+        enable_tools=False,
+        enable_app_tools=False,
+        base_url=active_config.get("base_url", ""),
+        stream=False,
+    )
+    _delegation.depth = getattr(_delegation, "depth", 0) + 1
+    try:
+        with runtime.urlopen(request, timeout=60) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        assistant, _calls = runtime.parse_tool_response(
+            active_config["provider"], payload
+        )
+    except HTTPError as error:
+        raise ValueError(
+            f"Il provider ha rifiutato la delega (HTTP {error.code})."
+        ) from None
+    except URLError:
+        raise ValueError("Il provider non ha risposto alla delega.") from None
+    finally:
+        _delegation.depth = getattr(_delegation, "depth", 0) - 1
+    reply = assistant.get("content") if isinstance(assistant, dict) else ""
+    if not isinstance(reply, str) or not reply.strip():
+        raise ValueError("Il bot non ha restituito una risposta.")
+    return {"bot": bot["name"], "reply": reply.strip()[:8000]}
 
 
 def _start_run(bot_id, scheduled=False):

@@ -128,7 +128,7 @@ class ProviderTests(unittest.TestCase):
                     "web_search",
                     "fetch_url",
                     "google_calendar", "home_assistant", "generate_image",
-                    "export_file",
+                    "export_file", "ask_bot",
                     "list_repository_files", "read_repository_file",
                     "create_pull_request",
                 ])

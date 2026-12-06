@@ -7,6 +7,8 @@ lookup dinamici usati dai test e dai punti di estensione.
 import json
 import re
 
+import bots
+
 
 TOOL_HANDLERS = {}
 
@@ -289,6 +291,11 @@ def _tool_web_search(runtime, arguments, user_text):
         arguments.get("query"),
         arguments.get("num_results", runtime.DEFAULT_SEARCH_RESULTS),
     )
+
+
+@_tool("ask_bot")
+def _tool_ask_bot(runtime, arguments, user_text):
+    return bots.ask_bot(runtime, arguments)
 
 
 def execute_app_tool(runtime, name, arguments, user_text=None):
