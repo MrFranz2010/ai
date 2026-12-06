@@ -87,6 +87,12 @@ def config_from_state(saved):
             auto_compact_threshold=saved.get(
                 "auto_compact_threshold", app.AUTO_COMPACT_THRESHOLD_DEFAULT
             ),
+            briefing_enabled=saved.get("briefing_enabled", False),
+            briefing_time=saved.get(
+                "briefing_time", app.BRIEFING_DEFAULT_TIME
+            ),
+            home_assistant_url=saved.get("home_assistant_url", ""),
+            home_assistant_token=saved.get("home_assistant_token", ""),
         )
     except ValueError as error:
         raise RuntimeError(f"Supabase configuration is invalid: {error}") from error

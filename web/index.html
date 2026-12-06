@@ -513,6 +513,11 @@
                   <label for="briefing-time">Ora del briefing</label>
                   <input id="briefing-time" name="briefing_time" type="time" value="07:00" step="60">
                   <p class="field-help">Un unico messaggio con materie, attività, prossimi eventi e meteo. Richiedilo quando vuoi anche con <code>/briefing</code>.</p>
+                  <label for="home-assistant-url">Home Assistant · indirizzo</label>
+                  <input id="home-assistant-url" name="home_assistant_url" type="url" placeholder="https://homeassistant.local:8123">
+                  <label for="home-assistant-token">Home Assistant · token</label>
+                  <input id="home-assistant-token" name="home_assistant_token" type="password" autocomplete="off" placeholder="Token di accesso a lunga durata">
+                  <p class="field-help">Crea un token in Home Assistant → Profilo → Token di accesso. Lascia i campi vuoti per scollegarlo.</p>
                   <label class="toggle-label" for="alerts-enabled">
                     <input id="alerts-enabled" name="alerts_enabled" type="checkbox">
                     <span>Avvisami su Telegram se la macchina è sotto pressione</span>

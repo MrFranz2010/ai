@@ -56,6 +56,11 @@ def _tool_control_machine(runtime, arguments, user_text):
     return runtime.control_machine(arguments)
 
 
+@_tool("home_assistant")
+def _tool_home_assistant(runtime, arguments, user_text):
+    return runtime.home_assistant_request(arguments)
+
+
 @_tool("world_view")
 def _tool_world_view(runtime, arguments, user_text):
     return runtime.world_view(arguments)
