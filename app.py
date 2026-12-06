@@ -151,6 +151,7 @@ from search_service import (
 from provider_service import (
     transcribe_audio, build_provider_request, _provider_error_message, _parse_google_stream, _parse_anthropic_stream, parse_stream_response, parse_tool_response, _provider_models_url, probe_provider, list_ollama_models,
 )
+from briefing import build_briefing
 from config_service import (
     collect_api_keys, configured_providers, normalize_base_url, custom_chat_endpoint, validate_config, default_config, load_config_file, save_config_file,
 )
@@ -354,6 +355,8 @@ TELEGRAM_REMINDER_DEFAULT_TIME = "07:00"
 TELEGRAM_REMINDER_WINDOW_SECONDS = 15 * 60
 TELEGRAM_REMINDER_TIMEZONE = "Europe/Rome"
 TELEGRAM_REMINDER_TIME_PATTERN = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
+BRIEFING_DEFAULT_TIME = "07:00"
+BRIEFING_TIME_PATTERN = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
 CHAT_MODES = {
     "codice": (
         "The user picked the senior developer mode. Answer like an experienced "
@@ -375,6 +378,7 @@ CHAT_MODES = {
     ),
 }
 TELEGRAM_BOT_COMMANDS = (
+    {"command": "briefing", "description": "Briefing di oggi"},
     {"command": "oggi", "description": "Materie di oggi"},
     {"command": "orario", "description": "Orario settimanale completo"},
     {"command": "data", "description": "Data e ora correnti"},
@@ -3941,6 +3945,50 @@ def collect_search_documents():
 
 
 
+briefing_sent_day = None
+
+
+def build_daily_briefing(now=None):
+    return build_briefing(_runtime(), now)
+
+
+def _maybe_send_briefing(now=None):
+    """Send the morning briefing once a day at the configured time."""
+    global briefing_sent_day
+    with config_lock:
+        enabled = config["briefing_enabled"]
+        briefing_time = config["briefing_time"]
+    if not enabled:
+        return False
+    with telegram_lock:
+        bot = telegram_config.copy()
+    if not bot.get("token"):
+        return False
+    chats = bot.get("authorized_chats") or []
+    if not chats:
+        return False
+    now = now or _telegram_reminder_now()
+    today = now.strftime("%Y-%m-%d")
+    if briefing_sent_day == today:
+        return False
+    hour, minute = (int(part) for part in briefing_time.split(":"))
+    scheduled = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    elapsed = (now - scheduled).total_seconds()
+    if elapsed < 0 or elapsed > TELEGRAM_REMINDER_WINDOW_SECONDS:
+        return False
+    message = build_daily_briefing(now)
+    delivered = False
+    for chat_id in chats:
+        try:
+            _send_telegram_message(bot["token"], int(chat_id), message)
+            delivered = True
+        except (RuntimeError, ValueError, OSError) as error:
+            print(f"Telegram briefing: invio non riuscito: {error}")
+    if delivered:
+        briefing_sent_day = today
+    return delivered
+
+
 def _maybe_send_telegram_reminder(now=None):
     global telegram_reminder_sent_day
     with telegram_lock:
@@ -4056,9 +4104,11 @@ def _handle_telegram_update(update):
         return
 
     command = text.strip().split(maxsplit=1)[0].split("@", 1)[0].casefold()
-    if command in {"/orario", "/oggi", "/data", "/compiti", "/nuova"}:
+    if command in {"/briefing", "/orario", "/oggi", "/data", "/compiti", "/nuova"}:
         now = _telegram_reminder_now()
-        if command == "/data":
+        if command == "/briefing":
+            message = build_daily_briefing(now)
+        elif command == "/data":
             message = build_current_datetime_message(now)
         elif command == "/orario":
             message = build_weekly_timetable(now, _telegram_memory_facts())
@@ -5663,6 +5713,13 @@ class AppHandler(BaseHTTPRequestHandler):
                 current_config.get(
                     "auto_compact_threshold", AUTO_COMPACT_THRESHOLD_DEFAULT
                 ),
+            ),
+            briefing_enabled=data.get(
+                "briefing_enabled", current_config.get("briefing_enabled", False)
+            ),
+            briefing_time=data.get(
+                "briefing_time",
+                current_config.get("briefing_time", BRIEFING_DEFAULT_TIME),
             ),
         )
         with config_lock:

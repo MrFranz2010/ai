@@ -107,6 +107,8 @@ def validate_config(
     plugin_sources=None,
     auto_compact=None,
     auto_compact_threshold=None,
+    briefing_enabled=False,
+    briefing_time="07:00",
 ):
     if wake_window_seconds is None:
         wake_window_seconds = runtime.WAKE_WINDOW_DEFAULT
@@ -118,6 +120,13 @@ def validate_config(
         context_token_budget = runtime.CONTEXT_BUDGET_DEFAULT
     if auto_compact is None:
         auto_compact = runtime.AUTO_COMPACT_DEFAULT
+    if not isinstance(briefing_enabled, bool):
+        raise ValueError("Impostazione del briefing non valida.")
+    if (
+        not isinstance(briefing_time, str)
+        or not runtime.BRIEFING_TIME_PATTERN.fullmatch(briefing_time)
+    ):
+        raise ValueError("Orario del briefing non valido.")
     if auto_compact_threshold is None:
         auto_compact_threshold = runtime.AUTO_COMPACT_THRESHOLD_DEFAULT
     if not isinstance(provider, str) or provider not in runtime.PROVIDERS:
@@ -290,6 +299,8 @@ def validate_config(
         "plugin_sources": saved_plugin_sources,
         "auto_compact": auto_compact,
         "auto_compact_threshold": auto_compact_threshold,
+        "briefing_enabled": briefing_enabled,
+        "briefing_time": briefing_time,
     }
 
 
@@ -324,6 +335,8 @@ def default_config():
         "plugin_sources": [],
         "auto_compact": runtime.AUTO_COMPACT_DEFAULT,
         "auto_compact_threshold": runtime.AUTO_COMPACT_THRESHOLD_DEFAULT,
+        "briefing_enabled": False,
+        "briefing_time": runtime.BRIEFING_DEFAULT_TIME,
     }
 
 
@@ -380,6 +393,8 @@ def load_config_file():
             auto_compact_threshold=saved.get(
                 "auto_compact_threshold", runtime.AUTO_COMPACT_THRESHOLD_DEFAULT
             ),
+            briefing_enabled=saved.get("briefing_enabled", False),
+            briefing_time=saved.get("briefing_time", runtime.BRIEFING_DEFAULT_TIME),
         )
     except ValueError as error:
         raise RuntimeError(f"File di configurazione non valido: {error}") from error

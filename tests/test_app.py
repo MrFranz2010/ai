@@ -2398,6 +2398,8 @@ class AppRouteTests(unittest.TestCase):
             "plugin_sources": [],
             "auto_compact": True,
             "auto_compact_threshold": 70,
+            "briefing_enabled": False,
+            "briefing_time": "07:00",
         })
         if os.name != "nt":
             self.assertEqual(app.CONFIG_FILE.stat().st_mode & 0o777, 0o600)
