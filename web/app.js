@@ -3376,6 +3376,65 @@ function formatCost(value) {
   return `$${value.toFixed(2)}`;
 }
 
+function urlBase64ToUint8Array(value) {
+  const padding = "=".repeat((4 - (value.length % 4)) % 4);
+  const raw = window.atob((value + padding).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(raw, (char) => char.charCodeAt(0));
+}
+
+async function registerServiceWorker() {
+  if (!("serviceWorker" in navigator)) return null;
+  try {
+    return await navigator.serviceWorker.register("/sw.js");
+  } catch {
+    return null;
+  }
+}
+
+async function enablePushNotifications() {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)) return false;
+  const permission = await Notification.requestPermission();
+  if (permission !== "granted") return false;
+  const registration = await navigator.serviceWorker.ready;
+  const keyResponse = await fetch("/api/push/public-key");
+  const keyData = await keyResponse.json();
+  if (!keyResponse.ok || !keyData.public_key) return false;
+  let subscription = await registration.pushManager.getSubscription();
+  if (!subscription) {
+    subscription = await registration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(keyData.public_key),
+    });
+  }
+  await fetch("/api/push/subscribe", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ subscription }),
+  });
+  return true;
+}
+
+async function disablePushNotifications() {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
+  const registration = await navigator.serviceWorker.ready;
+  const subscription = await registration.pushManager.getSubscription();
+  if (!subscription) return;
+  await fetch("/api/push/unsubscribe", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ endpoint: subscription.endpoint }),
+  });
+  await subscription.unsubscribe();
+}
+
+async function syncPushPreference() {
+  if (!notificationsInput?.checked) {
+    await disablePushNotifications().catch(() => {});
+    return;
+  }
+  await enablePushNotifications().catch(() => {});
+}
+
 async function refreshServerUsage() {
   try {
     const response = await fetch("/api/usage");
@@ -4065,9 +4124,7 @@ newChatButton.addEventListener("click", () => {
 
 providerSelect.addEventListener("change", updateProviderFields);
 notificationsInput.addEventListener("change", async () => {
-  if (notificationsInput.checked && "Notification" in window && Notification.permission === "default") {
-    await Notification.requestPermission();
-  }
+  await syncPushPreference();
 });
 exportDataButton.addEventListener("click", () => {
   exportData().catch((error) => window.alert(error.message));
@@ -4945,9 +5002,8 @@ settingsForm.addEventListener("submit", async (event) => {
       providerSelect.value,
       modelInput.value.trim(),
     );
-    if (notificationsInput.checked && "Notification" in window && Notification.permission === "default") {
-      await Notification.requestPermission();
-    }
+    if (notificationsInput.checked) await syncPushPreference();
+    else await disablePushNotifications().catch(() => {});
     closeSettings();
     refreshWeather();
     welcome.hidden = true;
@@ -5959,4 +6015,8 @@ doctorRun?.addEventListener("click", () => {
 });
 document.querySelector("#settings-tab-updates")?.addEventListener("click", () => {
   void loadDoctor();
+});
+
+void registerServiceWorker().then(() => {
+  if (notificationsInput?.checked) void syncPushPreference();
 });
