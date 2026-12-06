@@ -131,6 +131,12 @@ def _build_chat_context(runtime, messages, active_config, mode):
             "remind_days_before on the task accordingly."
         )
         app_prompt += (
+            " Use remember_fact only when the user explicitly asks you to "
+            "remember something, and forget_fact with the exact saved text "
+            "when they ask to forget it. Never store secrets or sensitive "
+            "data unless the user clearly asks."
+        )
+        app_prompt += (
             " Use get_app_data with section=datetime whenever you need to "
             "confirm today's date or time, and save_timetable when the user "
             "asks you to remember their weekly school timetable."

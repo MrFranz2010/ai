@@ -141,6 +141,9 @@ def install(app, handler_class, load_memories, save_memories):
 
     def do_get(self):
         if self.path == "/api/memory":
+            checker = getattr(self, "_require_permission", None)
+            if callable(checker) and not checker("memory"):
+                return
             try:
                 self._send_json(200, {"memories": validate_memories(load_memories())})
             except Exception as error:
@@ -152,6 +155,9 @@ def install(app, handler_class, load_memories, save_memories):
     def do_post(self):
         if self.path != "/api/memory":
             return original_post(self)
+        checker = getattr(self, "_require_permission", None)
+        if callable(checker) and not checker("memory"):
+            return
         try:
             data = self._read_json()
             if not isinstance(data, dict):

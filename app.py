@@ -165,6 +165,7 @@ from provider_service import (
 
 from chat_runtime import run_chat_job as _run_chat_job
 from briefing import build_briefing
+from user_memory import validate_memories
 from config_service import (
     collect_api_keys, configured_providers, normalize_base_url, custom_chat_endpoint, validate_config, default_config, load_config_file, save_config_file,
 )
@@ -4702,6 +4703,42 @@ def _timetable_tool_facts(days):
     if not facts:
         raise ValueError("L'orario non contiene materie.")
     return facts
+
+
+def add_user_memory(text):
+    """Store one personal fact, ignoring an exact duplicate."""
+    if not isinstance(text, str):
+        raise ValueError("Il fatto da ricordare deve essere testo.")
+    fact = " ".join(text.split()).strip()
+    if not fact:
+        raise ValueError("Scrivi cosa vuoi che NOKK ricordi.")
+    loader = user_memory_loader
+    saver = user_memory_saver
+    if not callable(loader) or not callable(saver):
+        raise ValueError("La memoria personale non è disponibile.")
+    current = validate_memories(loader())
+    if any(item.casefold() == fact.casefold() for item in current):
+        return {"ok": True, "already_saved": True, "fact": fact, "memories": current}
+    updated = validate_memories(current + [fact])
+    saver(updated)
+    return {"ok": True, "already_saved": False, "fact": fact, "memories": updated}
+
+
+def forget_user_memory(text):
+    """Remove one personal fact by exact text."""
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("Indica il fatto da dimenticare.")
+    target = " ".join(text.split()).strip().casefold()
+    loader = user_memory_loader
+    saver = user_memory_saver
+    if not callable(loader) or not callable(saver):
+        raise ValueError("La memoria personale non è disponibile.")
+    current = validate_memories(loader())
+    kept = [item for item in current if item.casefold() != target]
+    if len(kept) == len(current):
+        raise ValueError("Questo fatto non è in memoria.")
+    saver(kept)
+    return {"ok": True, "fact": text.strip(), "memories": kept}
 
 
 def save_timetable_from_tool(days):
