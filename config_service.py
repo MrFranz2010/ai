@@ -111,6 +111,9 @@ def validate_config(
     briefing_time="07:00",
     home_assistant_url="",
     home_assistant_token="",
+    image_base_url="",
+    image_model="",
+    image_api_key="",
 ):
     if wake_window_seconds is None:
         wake_window_seconds = runtime.WAKE_WINDOW_DEFAULT
@@ -140,6 +143,23 @@ def validate_config(
         raise ValueError(
             "Per collegare Home Assistant servono sia l'indirizzo sia il token."
         )
+    image_base_url = normalize_base_url(image_base_url)
+    if image_model is None:
+        image_model = ""
+    if not isinstance(image_model, str):
+        raise ValueError("Nome del modello immagini non valido.")
+    image_model = image_model.strip()
+    if image_model and (
+        len(image_model) > 120 or not runtime.MODEL_PATTERN.fullmatch(image_model)
+    ):
+        raise ValueError("Nome del modello immagini non valido.")
+    if image_api_key is None:
+        image_api_key = ""
+    if not isinstance(image_api_key, str) or len(image_api_key) > 4096:
+        raise ValueError("Chiave API immagini non valida.")
+    image_api_key = image_api_key.strip()
+    if not image_model:
+        image_api_key = ""
     if not isinstance(briefing_enabled, bool):
         raise ValueError("Impostazione del briefing non valida.")
     if (
@@ -323,6 +343,9 @@ def validate_config(
         "briefing_time": briefing_time,
         "home_assistant_url": home_assistant_url,
         "home_assistant_token": home_assistant_token,
+        "image_base_url": image_base_url,
+        "image_model": image_model,
+        "image_api_key": image_api_key,
     }
 
 
@@ -361,6 +384,9 @@ def default_config():
         "briefing_time": runtime.BRIEFING_DEFAULT_TIME,
         "home_assistant_url": "",
         "home_assistant_token": "",
+        "image_base_url": "",
+        "image_model": "",
+        "image_api_key": "",
     }
 
 
@@ -421,6 +447,9 @@ def load_config_file():
             briefing_time=saved.get("briefing_time", runtime.BRIEFING_DEFAULT_TIME),
             home_assistant_url=saved.get("home_assistant_url", ""),
             home_assistant_token=saved.get("home_assistant_token", ""),
+            image_base_url=saved.get("image_base_url", ""),
+            image_model=saved.get("image_model", ""),
+            image_api_key=saved.get("image_api_key", ""),
         )
     except ValueError as error:
         raise RuntimeError(f"File di configurazione non valido: {error}") from error

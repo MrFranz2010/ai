@@ -126,6 +126,9 @@ def dispatch_get(self, runtime):
                     runtime.config.get("home_assistant_url")
                     and runtime.config.get("home_assistant_token")
                 ),
+                "image_base_url": runtime.config.get("image_base_url", ""),
+                "image_model": runtime.config.get("image_model", ""),
+                "image_configured": bool(runtime.config.get("image_model")),
                 "workflows": list(runtime.workflows),
             }
         self._send_json(200, public_config)

@@ -155,6 +155,7 @@ from provider_service import (
 from briefing import build_briefing
 from calendar_import import parse_ics, merge_events
 from home_assistant_service import request as _home_assistant_request
+from image_service import generate_image
 from user_memory import validate_memories
 from usage_service import normalize_usage, estimate_usage, add_to_day, validate_usage
 from push_service import generate_vapid, public_key_from_private, send_push
@@ -1535,8 +1536,6 @@ def save_api_file(new_config):
 
 
 
-
-
 EXPORT_MIME_TYPES = {
     ".md": "text/markdown",
     ".txt": "text/plain",
@@ -1562,8 +1561,6 @@ def export_filename(value):
         stem = f"{stem}{extension}"
         extension = ".txt"
     return f"{stem or 'nokk-export'}{extension}"
-
-
 
 
 exports = {}
@@ -1648,6 +1645,32 @@ def export_file(arguments):
         "bytes": len(payload),
         "download_url": artifact["url"],
         "telegram": telegram,
+        "artifact": artifact,
+    }
+
+
+def generate_image_from_tool(arguments):
+    """Generate an image with the configured OpenAI-compatible model."""
+    prompt = arguments.get("prompt")
+    size = arguments.get("size") or "1024x1024"
+    with config_lock:
+        base_url = config.get("image_base_url", "")
+        model = config.get("image_model", "")
+        api_key = config.get("image_api_key", "")
+    if not model:
+        raise ValueError(
+            "Configura un modello immagini nelle impostazioni → Immagini."
+        )
+    content, mime_type, extension = generate_image(
+        base_url, api_key, model, prompt, size
+    )
+    artifact = store_export(
+        f"nokk-immagine{extension}", content, mime_type
+    )
+    return {
+        "ok": True,
+        "prompt": " ".join(prompt.split())[:4000],
+        "download_url": artifact["url"],
         "artifact": artifact,
     }
 
@@ -6090,6 +6113,19 @@ class AppHandler(BaseHTTPRequestHandler):
                 else (
                     data.get("home_assistant_token") or
                     current_config.get("home_assistant_token", "")
+                )
+            ),
+            image_base_url=data.get(
+                "image_base_url", current_config.get("image_base_url", "")
+            ),
+            image_model=data.get(
+                "image_model", current_config.get("image_model", "")
+            ),
+            image_api_key=(
+                "" if not str(data.get("image_model", "")).strip()
+                else (
+                    data.get("image_api_key") or
+                    current_config.get("image_api_key", "")
                 )
             ),
         )

@@ -127,7 +127,8 @@ class ProviderTests(unittest.TestCase):
                     "claude_plugin", "godseye", "world_view",
                     "web_search",
                     "fetch_url",
-                    "google_calendar", "home_assistant", "export_file",
+                    "google_calendar", "home_assistant", "generate_image",
+                    "export_file",
                 ])
                 if provider == "google":
                     task_tool = payload["tools"][0]["functionDeclarations"][2]

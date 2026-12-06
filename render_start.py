@@ -93,6 +93,9 @@ def config_from_state(saved):
             ),
             home_assistant_url=saved.get("home_assistant_url", ""),
             home_assistant_token=saved.get("home_assistant_token", ""),
+            image_base_url=saved.get("image_base_url", ""),
+            image_model=saved.get("image_model", ""),
+            image_api_key=saved.get("image_api_key", ""),
         )
     except ValueError as error:
         raise RuntimeError(f"Supabase configuration is invalid: {error}") from error
