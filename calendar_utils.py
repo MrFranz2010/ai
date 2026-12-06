@@ -92,6 +92,30 @@ def ics_escape(value):
     )
 
 
+WEEKDAY_CODES = ("MO", "TU", "WE", "TH", "FR", "SA", "SU")
+
+
+def recurrence_rule(recurrence, start):
+    """Return an RFC 5545 RRULE for a validated NOKK recurrence."""
+    if not isinstance(recurrence, dict):
+        return ""
+    frequency = str(recurrence.get("frequency") or "").upper()
+    if frequency not in {"DAILY", "WEEKLY", "MONTHLY", "YEARLY"}:
+        return ""
+    parts = [f"FREQ={frequency}"]
+    interval = recurrence.get("interval", 1)
+    if isinstance(interval, int) and interval > 1:
+        parts.append(f"INTERVAL={interval}")
+    weekdays = recurrence.get("weekdays") or []
+    if frequency == "WEEKLY":
+        days = weekdays or [start.weekday()]
+        parts.append("BYDAY=" + ",".join(WEEKDAY_CODES[day] for day in days))
+    until = recurrence.get("until")
+    if isinstance(until, str) and until:
+        parts.append(f"UNTIL={until.replace('-', '')}T235959")
+    return "RRULE:" + ";".join(parts)
+
+
 def build_calendar_ics(events, tasks):
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     lines = [
@@ -114,6 +138,9 @@ def build_calendar_ics(events, tasks):
         ])
         if event.get("description"):
             lines.append(f"DESCRIPTION:{ics_escape(event['description'])}")
+        rule = recurrence_rule(event.get("recurrence"), start)
+        if rule:
+            lines.append(rule)
         lines.append("END:VEVENT")
     for task in tasks:
         lines.extend([
@@ -126,6 +153,11 @@ def build_calendar_ics(events, tasks):
             lines.append(f"DUE;VALUE=DATE:{task['due_date'].replace('-', '')}")
         if task.get("completed"):
             lines.extend(["STATUS:COMPLETED", f"COMPLETED:{stamp}"])
+        if task.get("due_date") and task.get("recurrence"):
+            due = datetime.date.fromisoformat(task["due_date"])
+            rule = recurrence_rule(task["recurrence"], due)
+            if rule:
+                lines.append(rule)
         lines.append("END:VTODO")
     lines.append("END:VCALENDAR")
     return "\r\n".join(lines) + "\r\n"

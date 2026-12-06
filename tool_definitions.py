@@ -145,6 +145,33 @@ APP_TOOLS = [
                     ),
                 },
                 "completed": {"type": "boolean"},
+                "recurrence": {
+                    "type": ["object", "null"],
+                    "description": (
+                        "Ricorrenza facoltativa. frequency: daily, weekly, "
+                        "monthly o yearly; interval da 1 a 12; weekdays con "
+                        "0=lunedì e 6=domenica; until e exceptions in "
+                        "YYYY-MM-DD."
+                    ),
+                    "properties": {
+                        "frequency": {
+                            "type": "string",
+                            "enum": ["daily", "weekly", "monthly", "yearly"],
+                        },
+                        "interval": {"type": "integer"},
+                        "weekdays": {
+                            "type": "array",
+                            "items": {"type": "integer"},
+                        },
+                        "until": {"type": ["string", "null"]},
+                        "exceptions": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                        },
+                    },
+                    "required": ["frequency"],
+                    "additionalProperties": False,
+                },
             },
             "required": ["section", "action"],
             "additionalProperties": False,
