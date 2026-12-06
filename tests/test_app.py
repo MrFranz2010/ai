@@ -171,6 +171,21 @@ class AppRouteTests(unittest.TestCase):
             return json.loads(response.read())
 
 
+    def test_image_provider_test_returns_catalog(self):
+        payload = {"models": [{"id": "sensenova/sensenova-u1.5-lite",
+                               "name": "SenseNova U1.5 Lite"}], "count": 1}
+        with patch("http_post.test_image_provider", return_value=payload) as probe:
+            result = self.request_json(
+                "/api/image-provider-test",
+                {"base_url": "https://api.xkiro.com/v1", "api_key": "segreto"},
+            )
+        self.assertEqual(result, payload)
+        args, _ = probe.call_args
+        self.assertEqual(args[0], {
+            "base_url": "https://api.xkiro.com/v1",
+            "api_key": "segreto",
+        })
+
     def test_environment_route_saves_without_returning_values(self):
         path = app.CONFIG_FILE.with_name("env-route.json")
         old_path = app.ENVIRONMENT_FILE

@@ -219,6 +219,9 @@ const imageModelInput = document.querySelector("#image-model");
 const imageModelHelp = document.querySelector("#image-model-help");
 const imageBaseUrlInput = document.querySelector("#image-base-url");
 const imageApiKeyInput = document.querySelector("#image-api-key");
+const imageModelCheckButton = document.querySelector("#image-model-check");
+const imageModelCheckStatus = document.querySelector("#image-model-check-status");
+const imageModelList = document.querySelector("#image-model-list");
 const environmentStatus = document.querySelector("#environment-status");
 const environmentList = document.querySelector("#environment-list");
 const environmentNameInput = document.querySelector("#environment-name");
@@ -642,11 +645,45 @@ function syncImageProvider() {
   if (imageModelHelp) imageModelHelp.textContent = imageProviderDefaults[imageProviderSelect.value].help;
 }
 
+function clearImageModelCheck() {
+  imageModelCheckStatus.textContent = "";
+  imageModelList.replaceChildren();
+}
+
 function applyImageProvider(provider) {
   const defaults = imageProviderDefaults[provider];
   if (defaults?.baseUrl) imageBaseUrlInput.value = defaults.baseUrl;
   if (defaults?.model) imageModelInput.value = defaults.model;
   if (imageModelHelp) imageModelHelp.textContent = defaults?.help || imageProviderDefaults.custom.help;
+  clearImageModelCheck();
+}
+
+function renderImageModels(result) {
+  const models = Array.isArray(result?.models) ? result.models : [];
+  imageModelList.replaceChildren();
+  if (!models.length) {
+    imageModelCheckStatus.textContent = "Il provider non ha restituito modelli immagine.";
+    return;
+  }
+  for (const model of models) {
+    const item = document.createElement("li");
+    const name = document.createElement("span");
+    name.textContent = model.name && model.name !== model.id
+      ? `${model.name} · ${model.id}`
+      : model.id;
+    const use = document.createElement("button");
+    use.type = "button";
+    use.className = "telegram-action";
+    use.textContent = "Usa";
+    use.addEventListener("click", () => {
+      imageModelInput.value = model.id;
+      syncImageProvider();
+      imageModelCheckStatus.textContent = `Modello selezionato: ${model.id}. Salva per applicarlo.`;
+    });
+    item.append(name, use);
+    imageModelList.append(item);
+  }
+  imageModelCheckStatus.textContent = `${models.length} modelli immagine disponibili.`;
 }
 
 function updateProviderFields() {
@@ -4284,6 +4321,28 @@ newChatButton.addEventListener("click", () => {
 
 providerSelect.addEventListener("change", updateProviderFields);
 imageProviderSelect.addEventListener("change", () => applyImageProvider(imageProviderSelect.value));
+imageModelCheckButton?.addEventListener("click", async () => {
+  imageModelCheckButton.disabled = true;
+  imageModelCheckStatus.textContent = "Lettura del catalogo immagini…";
+  imageModelList.replaceChildren();
+  try {
+    const response = await fetch("/api/image-provider-test", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        base_url: imageBaseUrlInput.value.trim(),
+        api_key: imageApiKeyInput.value.trim(),
+      }),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Verifica non riuscita.");
+    renderImageModels(result);
+  } catch (error) {
+    imageModelCheckStatus.textContent = error.message;
+  } finally {
+    imageModelCheckButton.disabled = false;
+  }
+});
 imageBaseUrlInput.addEventListener("change", syncImageProvider);
 notificationsInput.addEventListener("change", async () => {
   await syncPushPreference();

@@ -7,6 +7,8 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
 
+from image_routes import test_image_provider
+
 
 def dispatch_post(self, runtime):
     if not self._require_web_auth():
@@ -33,7 +35,8 @@ def dispatch_post(self, runtime):
         "/api/reminders", "/api/telegram",
         "/api/google-calendar", "/api/api-keys", "/api/transcribe",
         "/api/world", "/api/godseye", "/api/hub", "/api/maintenance",
-        "/api/provider-test", "/api/env", "/api/machine", "/api/login",
+        "/api/provider-test", "/api/image-provider-test", "/api/env",
+        "/api/machine", "/api/login",
         "/api/password", "/api/setup", "/api/plugins", "/api/mcp",
         "/api/users", "/api/chat/compact",
     } and not approval_match and not cancel_match:
@@ -44,6 +47,8 @@ def dispatch_post(self, runtime):
         if not isinstance(data, dict):
             raise ValueError("Il corpo della richiesta deve essere un oggetto JSON.")
         required_permission = runtime.POST_PATH_PERMISSIONS.get(self.path)
+        if self.path == "/api/image-provider-test":
+            required_permission = "settings"
         if required_permission is not None and not self._require_permission(
             required_permission
         ):
@@ -126,6 +131,10 @@ def dispatch_post(self, runtime):
             if not isinstance(base_url, str):
                 raise ValueError("Indirizzo API non valido.")
             self._send_json(200, runtime.probe_provider(provider, model.strip(), base_url))
+        elif self.path == "/api/image-provider-test":
+            self._send_json(200, test_image_provider(
+                data, runtime.config, runtime.config_lock
+            ))
         elif self.path == "/api/maintenance":
             self._maintenance(data)
         elif cancel_match:

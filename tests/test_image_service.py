@@ -10,6 +10,7 @@ from image_service import (
     XKIRO_BASE_URL,
     generate_image,
     generations_endpoint,
+    list_models,
     models_endpoint,
 )
 
@@ -144,6 +145,24 @@ class ImageServiceTests(unittest.TestCase):
             f"{XKIRO_BASE_URL}/models?modality=image",
         )
         self.assertEqual(catalog_request.get_header("Authorization"), "Bearer secret")
+
+    def test_list_models_returns_ids_and_display_names(self):
+        payload = json.dumps({
+            "object": "list",
+            "data": [
+                {"id": "sensenova/sensenova-u1.5-lite", "display_name": "SenseNova U1.5 Lite"},
+                {"id": "openai/gpt-image-2.5"},
+                {"bad": "entry"},
+            ],
+        }).encode("utf-8")
+        with patch("image_service.urlopen", return_value=FakeResponse(payload)) as call:
+            result = list_models(XKIRO_BASE_URL, "secret")
+        self.assertEqual(result["count"], 2)
+        self.assertEqual(result["models"][0]["name"], "SenseNova U1.5 Lite")
+        self.assertEqual(result["models"][1]["name"], "openai/gpt-image-2.5")
+        request = call.call_args.args[0]
+        self.assertEqual(request.full_url, f"{XKIRO_BASE_URL}/models?modality=image")
+        self.assertEqual(request.get_header("Authorization"), "Bearer secret")
 
     def test_models_endpoint_removes_generations_path(self):
         self.assertEqual(
