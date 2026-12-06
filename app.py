@@ -174,6 +174,7 @@ def _runtime():
 
 
 import bots
+import bot_pipelines
 import camera_service
 import chat_runtime
 import config_service
@@ -184,7 +185,7 @@ import search_service
 import telegram_service
 import weather_service
 for _feature_module in (
-    bots, camera_service, chat_runtime, config_service, globe_service,
+    bots, bot_pipelines, camera_service, chat_runtime, config_service, globe_service,
     google_calendar, provider_service, search_service, telegram_service,
     weather_service,
 ):
@@ -245,6 +246,7 @@ POST_PATH_PERMISSIONS = {
     "/api/users": "users",
     "/api/chat/compact": "chat",
     "/api/bots": "chat",
+    "/api/bot-pipelines": "chat",
 }
 GET_PATH_PERMISSIONS = {
     "/api/users": "users",
@@ -255,6 +257,7 @@ GET_PATH_PERMISSIONS = {
     "/api/api-keys": "integrations",
     "/api/telegram": "integrations",
     "/api/env": "settings",
+    "/api/bot-pipelines": "chat",
 }
 
 
@@ -401,6 +404,8 @@ TELEGRAM_BOT_COMMANDS = (
     {"command": "data", "description": "Data e ora correnti"},
     {"command": "compiti", "description": "Compiti e verifiche aperte"},
     {"command": "nuova", "description": "Azzera la chat e riparte da zero"},
+    {"command": "pipeline", "description": "Pipeline tra bot: idee, sviluppo, report"},
+    {"command": "scegli", "description": "Scegli l'idea da sviluppare"},
 )
 TELEGRAM_WEEKDAYS = (
     "lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato",
@@ -4372,6 +4377,11 @@ def _handle_telegram_update(update):
                 chat["id"],
                 "Chat collegata a NOKK. Ora puoi scrivermi qui in privato.",
             )
+        return
+
+    pipeline_reply = bot_pipelines.telegram_reply(text)
+    if pipeline_reply is not None:
+        _send_telegram_message(bot["token"], chat["id"], pipeline_reply)
         return
 
     command = text.strip().split(maxsplit=1)[0].split("@", 1)[0].casefold()

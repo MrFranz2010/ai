@@ -19,6 +19,9 @@
   let editorView = null;
   let chip = null;
   let refreshTimer = null;
+  let pipelineView = null;
+  let pipelines = [];
+  let pipelineTimer = null;
 
   function readSelected() {
     try {
@@ -139,17 +142,23 @@
     const heading = make("div", "bots-heading");
     heading.append(make("strong", "", "Bot NOKK"));
     const headingActions = make("div", "bots-heading-actions");
+    const pipelinesButton = make("button", "bots-action", "🧩 Pipeline");
+    pipelinesButton.type = "button";
+    pipelinesButton.title = "Idee, sviluppo e revisione in fila tra tre bot";
+    pipelinesButton.addEventListener("click", openPipelines);
     const close = make("button", "bots-action", "×");
     close.type = "button";
     close.setAttribute("aria-label", "Chiudi i bot");
     close.addEventListener("click", closePanel);
-    headingActions.append(close);
+    headingActions.append(pipelinesButton, close);
     heading.append(headingActions);
     statusLine = make("p", "bots-status");
     statusLine.setAttribute("role", "status");
     listView = make("div", "bots-list");
     editorView = make("div", "bots-editor");
     editorView.hidden = true;
+    pipelineView = make("div", "bots-pipelines");
+    pipelineView.hidden = true;
     panel.append(
       heading,
       make(
@@ -160,6 +169,7 @@
       statusLine,
       listView,
       editorView,
+      pipelineView,
     );
     form.insertBefore(panel, attachmentList || form.querySelector("#message-input"));
   }
@@ -282,6 +292,244 @@
     importButton.append(importInput);
     shareRow.append(exportButton, importButton);
     listView.append(shareRow);
+  }
+
+  function pipelineStatus(pipeline) {
+    const labels = {
+      ideas_running: "idee in corso",
+      choosing: "in attesa della scelta",
+      build_running: "sviluppo in corso",
+      review_running: "revisione in corso",
+      done: "completata",
+      error: "errore",
+    };
+    return labels[pipeline.status] || pipeline.status || "";
+  }
+
+  function ideasOf(pipeline) {
+    return String((pipeline.stages || {}).ideas || "")
+      .split("\n")
+      .map((line) => line.match(/^\s*(\d{1,2})[.)]\s+(.+)$/))
+      .filter(Boolean)
+      .map((match) => ({ number: Number(match[1]), text: match[2].trim() }));
+  }
+
+  async function loadPipelines() {
+    try {
+      const data = await request("/api/bot-pipelines");
+      pipelines = Array.isArray(data.pipelines) ? data.pipelines : [];
+      if (pipelineView && !pipelineView.hidden) renderPipelines();
+    } catch (error) {
+      say(error.message);
+    }
+  }
+
+  function openPipelines() {
+    if (!panel) buildPanel();
+    panel.hidden = false;
+    chip.setAttribute("aria-expanded", "true");
+    listView.hidden = true;
+    if (editorView) editorView.hidden = true;
+    pipelineView.hidden = false;
+    renderPipelines();
+    loadPipelines();
+    window.clearInterval(pipelineTimer);
+    pipelineTimer = window.setInterval(loadPipelines, 6000);
+  }
+
+  function closePipelines() {
+    window.clearInterval(pipelineTimer);
+    pipelineTimer = null;
+    if (pipelineView) pipelineView.hidden = true;
+    listView.hidden = false;
+    renderList();
+  }
+
+  function renderPipelines() {
+    if (!pipelineView) return;
+    pipelineView.replaceChildren();
+    const back = make("button", "bots-back", "← Bot");
+    back.type = "button";
+    back.addEventListener("click", closePipelines);
+    pipelineView.append(back);
+    pipelineView.append(make(
+      "p", "bots-help",
+      "Tre bot in fila: uno propone le idee, uno sviluppa quella che scegli, "
+      + "l'ultimo controlla il lavoro e scrive il report finale.",
+    ));
+
+    const create = make("div", "bots-pipeline-form");
+    const topic = document.createElement("input");
+    topic.className = "bots-input";
+    topic.placeholder = "Cosa vuoi aggiungere a NOKK?";
+    topic.maxLength = 400;
+    const selects = {};
+    for (const [key, label] of [
+      ["idea", "Bot delle idee"],
+      ["build", "Bot dello sviluppo"],
+      ["review", "Bot della revisione"],
+    ]) {
+      const select = document.createElement("select");
+      select.className = "bots-input";
+      for (const bot of bots) {
+        const option = document.createElement("option");
+        option.value = bot.id;
+        option.textContent = `${bot.emoji || "🤖"} ${bot.name}`;
+        select.append(option);
+      }
+      const field = make("label", "bots-pipeline-field");
+      field.append(make("span", "", label), select);
+      create.append(field);
+      selects[key] = select;
+    }
+    if (bots.length >= 3) {
+      selects.idea.value = bots[0].id;
+      selects.build.value = bots[1].id;
+      selects.review.value = bots[2].id;
+    }
+    const commandRow = make("label", "bots-pipeline-check");
+    const commandBox = document.createElement("input");
+    commandBox.type = "checkbox";
+    commandRow.append(
+      commandBox,
+      make("span", "", "Consenti comandi a sviluppo e revisione (auto-approvati)"),
+    );
+    const start = make("button", "bots-save", "Avvia pipeline");
+    start.type = "button";
+    start.disabled = bots.length < 3;
+    start.addEventListener("click", async () => {
+      if (!topic.value.trim()) {
+        say("Scrivi su cosa deve lavorare la pipeline.");
+        return;
+      }
+      start.disabled = true;
+      try {
+        await request("/api/bot-pipelines", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "create",
+            topic: topic.value.trim(),
+            idea_bot: selects.idea.value,
+            build_bot: selects.build.value,
+            review_bot: selects.review.value,
+            allow_terminal: commandBox.checked,
+          }),
+        });
+        topic.value = "";
+        say("Pipeline avviata: le idee arrivano qui e su Telegram.");
+        await loadPipelines();
+      } catch (error) {
+        say(error.message);
+      } finally {
+        start.disabled = false;
+      }
+    });
+    create.append(topic, commandRow, start);
+    pipelineView.append(create);
+    if (bots.length < 3) {
+      pipelineView.append(make(
+        "p", "bots-empty",
+        "Servono tre bot diversi per avviare una pipeline.",
+      ));
+    }
+
+    if (!pipelines.length) {
+      pipelineView.append(make("p", "bots-empty", "Nessuna pipeline: avviane una qui sopra."));
+      return;
+    }
+    for (const pipeline of [...pipelines].reverse()) {
+      pipelineView.append(renderPipeline(pipeline));
+    }
+  }
+
+  function renderPipeline(pipeline) {
+    const names = pipeline.names || {};
+    const card = make("div", "bots-pipeline");
+    const head = make("div", "bots-pipeline-head");
+    head.append(make("strong", "", pipeline.topic || "Pipeline"));
+    head.append(make(
+      "span", `bots-pipeline-status status-${pipeline.status || ""}`,
+      pipelineStatus(pipeline),
+    ));
+    card.append(head);
+    card.append(make(
+      "p", "bots-hint",
+      `${names.idea || "Bot"} → ${names.build || "Bot"} → ${names.review || "Bot"}`,
+    ));
+    if (pipeline.error) card.append(make("p", "bots-run-error", pipeline.error));
+    if (pipeline.choice) {
+      card.append(make("p", "bots-hint", `Idea scelta: ${pipeline.choice}`));
+    }
+
+    const ideas = ideasOf(pipeline);
+    if (ideas.length) {
+      const list = make("div", "bots-ideas");
+      for (const idea of ideas) {
+        const row = make("div", "bots-idea-row");
+        row.append(make("span", "bots-idea-text", `${idea.number}. ${idea.text}`));
+        if (pipeline.status === "choosing") {
+          const choose = make("button", "bots-choose", "Scegli");
+          choose.type = "button";
+          choose.addEventListener("click", () => chooseIdea(pipeline, idea.number));
+          row.append(choose);
+        }
+        list.append(row);
+      }
+      card.append(list);
+    } else if ((pipeline.stages || {}).ideas) {
+      const details = document.createElement("details");
+      details.append(make("summary", "", "Idee"));
+      details.append(make("pre", "bots-pipeline-text", pipeline.stages.ideas));
+      card.append(details);
+    }
+
+    for (const stage of ["build", "review"]) {
+      const text = (pipeline.stages || {})[stage];
+      if (!text) continue;
+      const details = document.createElement("details");
+      details.append(make("summary", "", stage === "build" ? "Sviluppo" : "Revisione"));
+      details.append(make("pre", "bots-pipeline-text", text));
+      card.append(details);
+    }
+    if (pipeline.report) {
+      const details = document.createElement("details");
+      details.open = true;
+      details.append(make("summary", "", "Report finale"));
+      details.append(make("pre", "bots-pipeline-text", pipeline.report));
+      card.append(details);
+    }
+    const remove = make("button", "bots-delete", "Elimina");
+    remove.type = "button";
+    remove.addEventListener("click", async () => {
+      if (!window.confirm(`Eliminare la pipeline «${pipeline.topic}»?`)) return;
+      try {
+        await request("/api/bot-pipelines", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "delete", id: pipeline.id }),
+        });
+        await loadPipelines();
+      } catch (error) {
+        say(error.message);
+      }
+    });
+    card.append(remove);
+    return card;
+  }
+
+  async function chooseIdea(pipeline, number) {
+    try {
+      await request("/api/bot-pipelines", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "choose", id: pipeline.id, choice: String(number) }),
+      });
+      say(`Idea ${number} scelta: ${(pipeline.names || {}).build || "il bot"} sta lavorando.`);
+      await loadPipelines();
+    } catch (error) {
+      say(error.message);
+    }
   }
 
   function exportBot(bot) {
@@ -580,6 +828,9 @@
       );
     },
     refresh,
+    openPipelines() {
+      openPipelines();
+    },
   };
 
   refresh();

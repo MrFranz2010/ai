@@ -326,7 +326,11 @@ class ApiTests(unittest.TestCase):
 def _tomorrow_at(hour):
     import datetime
 
-    tomorrow = datetime.date.today() + datetime.timedelta(days=1)
+    # Il server interpreta «domani» nel suo fuso (Europe/Rome): la data di
+    # riferimento del test deve essere la stessa, altrimenti a cavallo della
+    # mezzanotte UTC il confronto slitta di un giorno.
+    today = app._local_now().date()
+    tomorrow = today + datetime.timedelta(days=1)
     return f"{tomorrow.isoformat()}T{hour:02d}:00"
 
 

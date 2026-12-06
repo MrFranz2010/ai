@@ -122,3 +122,47 @@
   font-size: 11px;
   cursor: pointer;
 }
+
+/* Pipeline tra bot */
+.bots-pipelines { display: flex; flex-direction: column; gap: 10px; padding: 2px; }
+.bots-back {
+  align-self: flex-start; padding: 4px 9px; color: var(--text);
+  background: rgba(127, 127, 127, .1); border: 1px solid var(--border);
+  border-radius: 6px; font-size: 10px; cursor: pointer;
+}
+.bots-pipeline-form {
+  display: flex; flex-direction: column; gap: 7px; padding: 10px;
+  background: rgba(127, 127, 127, .06); border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.bots-pipeline-field { display: flex; flex-direction: column; gap: 3px; font-size: 10px; color: #8c93a4; }
+.bots-input {
+  padding: 7px 8px; color: var(--text); background: var(--panel);
+  border: 1px solid var(--border); border-radius: 6px; font-size: 11px;
+}
+.bots-pipeline-check { display: flex; align-items: center; gap: 6px; font-size: 10px; color: #8c93a4; }
+.bots-pipeline {
+  display: flex; flex-direction: column; gap: 6px; padding: 10px;
+  background: rgba(127, 127, 127, .05); border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.bots-pipeline-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
+.bots-pipeline-status {
+  flex: 0 0 auto; padding: 2px 7px; background: rgba(127, 127, 127, .12);
+  border-radius: 999px; font-size: 9px; letter-spacing: .5px; text-transform: uppercase;
+}
+.bots-pipeline-status.status-choosing { color: #9b85ff; }
+.bots-pipeline-status.status-done { color: #4caf50; }
+.bots-pipeline-status.status-error { color: #ef6b60; }
+.bots-ideas { display: flex; flex-direction: column; gap: 5px; }
+.bots-idea-row {
+  display: flex; align-items: flex-start; gap: 8px; padding: 6px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 6px;
+}
+.bots-idea-text { flex: 1; font-size: 10px; line-height: 1.4; }
+.bots-choose {
+  flex: 0 0 auto; padding: 4px 9px; color: #fff; background: var(--accent);
+  border: 0; border-radius: 6px; font-size: 10px; cursor: pointer;
+}
+.bots-pipeline-text { max-height: 190px; overflow: auto; margin: 4px 0 0; font-size: 9.5px; white-space: pre-wrap; }
+.bots-pipeline details summary { cursor: pointer; font-size: 10px; color: var(--muted, #8c93a4); }
