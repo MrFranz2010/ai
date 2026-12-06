@@ -30,6 +30,28 @@ def job_endpoint(endpoint, job_id):
     return f"{endpoint.rstrip('/')}/{quote(str(job_id), safe='')}"
 
 
+def models_endpoint(base_url):
+    base = (base_url or DEFAULT_BASE_URL).strip().rstrip("/")
+    suffix = "/images/generations"
+    if base.endswith(suffix):
+        base = base[: -len(suffix)]
+    return f"{base}/models?modality=image"
+
+
+def _catalog_lists_model(base_url, headers, model):
+    """Controlla se Xkiro elenca ancora il modello che ha rifiutato."""
+    try:
+        request = Request(models_endpoint(base_url), headers=headers, method="GET")
+        with urlopen(request, timeout=15) as response:
+            catalog = json.loads(response.read().decode("utf-8"))
+    except (HTTPError, URLError, TimeoutError, OSError, json.JSONDecodeError):
+        return False
+    items = catalog.get("data") if isinstance(catalog, dict) else None
+    return isinstance(items, list) and any(
+        isinstance(item, dict) and item.get("id") == model for item in items
+    )
+
+
 def _poll_job(endpoint, job_id, headers):
     """Attende un job asincrono (Xkiro) e restituisce la risposta finale."""
     url = job_endpoint(endpoint, job_id)
@@ -125,23 +147,22 @@ def generate_image(base_url, api_key, model, prompt, size="1024x1024"):
     except HTTPError as error:
         details = ""
         try:
-            details = error.read().decode("utf-8", errors="replace")[:300]
+            details = error.read().decode("utf-8", errors="replace")[:4000]
         except OSError:
             pass
+        message = f"Il provider immagini ha risposto {error.code}."
+        if details:
+            message += f" Risposta esatta: {details}"
         if (
             error.code == 404
             and is_xkiro(base_url)
-            and "sensenova-u1.5-lite" in (model or "")
+            and _catalog_lists_model(base_url, headers, model.strip())
         ):
-            raise ValueError(
-                "Il modello gratuito SenseNova U1.5 Lite non è più disponibile "
-                "su Xkiro. Scegli openai/gpt-image-2.5, che richiede un piano "
-                "a pagamento o credito nel wallet Xkiro."
-            ) from None
-        raise ValueError(
-            f"Il provider immagini ha risposto {error.code}."
-            + (f" {details}" if details else "")
-        ) from None
+            message += (
+                " Xkiro elenca questo modello nel catalogo immagini, "
+                "ma la generazione lo rifiuta con 404."
+            )
+        raise ValueError(message) from None
     except (URLError, TimeoutError, OSError) as error:
         raise ValueError(f"Il provider immagini non è raggiungibile: {error}") from None
     except json.JSONDecodeError:
