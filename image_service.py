@@ -3,10 +3,14 @@
 import base64
 import json
 import re
+import time
 from urllib.error import HTTPError, URLError
+from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
+XKIRO_BASE_URL = "https://api.xkiro.com/v1"
+XKIRO_POLL_TIMEOUT = 300
 MAX_IMAGE_BYTES = 12 * 1024 * 1024
 SIZE_PATTERN = re.compile(r"^(auto|[1-9][0-9]{1,3}x[1-9][0-9]{1,3})$")
 
@@ -16,6 +20,49 @@ def generations_endpoint(base_url):
     if base.endswith("/images/generations"):
         return base
     return f"{base}/images/generations"
+
+
+def is_xkiro(base_url):
+    return "xkiro.com" in (base_url or "").strip().lower()
+
+
+def job_endpoint(endpoint, job_id):
+    return f"{endpoint.rstrip('/')}/{quote(str(job_id), safe='')}"
+
+
+def _poll_job(endpoint, job_id, headers):
+    """Attende un job asincrono (Xkiro) e restituisce la risposta finale."""
+    url = job_endpoint(endpoint, job_id)
+    deadline = time.monotonic() + XKIRO_POLL_TIMEOUT
+    wait = 2.0
+    while time.monotonic() < deadline:
+        time.sleep(wait)
+        wait = min(wait * 1.5, 10.0)
+        request = Request(url, headers=headers, method="GET")
+        try:
+            with urlopen(request, timeout=30) as response:
+                result = json.loads(response.read().decode("utf-8"))
+        except (URLError, TimeoutError, OSError) as error:
+            raise ValueError(
+                f"Il provider immagini non è raggiungibile durante l'attesa: {error}"
+            ) from None
+        except json.JSONDecodeError:
+            raise ValueError(
+                "Il provider immagini ha restituito una risposta non valida."
+            ) from None
+        status = result.get("status") if isinstance(result, dict) else None
+        if status == "succeeded":
+            return result
+        if status in {"failed", "blocked"}:
+            error = result.get("error")
+            message = error.get("message") if isinstance(error, dict) else error
+            if status == "blocked":
+                message = message or "contenuto rifiutato dal provider"
+                raise ValueError(f"Il provider ha bloccato la richiesta: {message}")
+            raise ValueError(
+                f"Generazione immagine fallita: {message or status}"
+            )
+    raise ValueError("La generazione dell'immagine ha impiegato troppo tempo.")
 
 
 def _image_mime(content):
@@ -57,15 +104,17 @@ def generate_image(base_url, api_key, model, prompt, size="1024x1024"):
     headers = {"Content-Type": "application/json", "Accept": "application/json"}
     if isinstance(api_key, str) and api_key:
         headers["Authorization"] = f"Bearer {api_key}"
+    endpoint = generations_endpoint(base_url)
     payload = {
         "model": model.strip(),
         "prompt": prompt,
         "n": 1,
         "size": size,
-        "response_format": "b64_json",
     }
+    if not is_xkiro(base_url):
+        payload["response_format"] = "b64_json"
     request = Request(
-        generations_endpoint(base_url),
+        endpoint,
         data=json.dumps(payload).encode("utf-8"),
         headers=headers,
         method="POST",
@@ -87,6 +136,12 @@ def generate_image(base_url, api_key, model, prompt, size="1024x1024"):
         raise ValueError(f"Il provider immagini non è raggiungibile: {error}") from None
     except json.JSONDecodeError:
         raise ValueError("Il provider immagini ha restituito una risposta non valida.") from None
+    if is_xkiro(base_url):
+        if not isinstance(result, dict) or not result.get("id"):
+            raise ValueError("Il provider immagini non ha restituito un job valido.")
+        status = result.get("status")
+        if status != "succeeded":
+            result = _poll_job(endpoint, result["id"], headers)
     items = result.get("data") if isinstance(result, dict) else None
     if not isinstance(items, list) or not items or not isinstance(items[0], dict):
         raise ValueError("Il provider immagini non ha restituito un'immagine.")

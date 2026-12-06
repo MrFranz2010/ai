@@ -381,15 +381,26 @@
                   <p class="field-help">Il fallback usa la chiave già salvata per quel provider. Lascia vuoto per disattivarlo.</p>
                 </section>
                 <section class="settings-panel" id="settings-panel-images" role="tabpanel" aria-labelledby="settings-tab-images" data-settings-panel="images" hidden>
+                  <label for="image-provider">Provider immagini</label>
+                  <select id="image-provider">
+                    <option value="openai">OpenAI</option>
+                    <option value="xkiro">Xkiro</option>
+                    <option value="custom">Compatibile OpenAI personalizzato</option>
+                  </select>
                   <label for="image-model">Modello per generare immagini</label>
-                  <input id="image-model" name="image_model" maxlength="120" autocomplete="off" placeholder="gpt-image-1">
-                  <p class="field-help">Il modello deve accettare <code>POST /images/generations</code>. Lascia vuoto per disattivare la generazione immagini.</p>
-                  <label for="image-base-url">Endpoint API compatibile OpenAI</label>
+                  <input id="image-model" name="image_model" maxlength="120" autocomplete="off" list="image-model-options" placeholder="gpt-image-1">
+                  <datalist id="image-model-options">
+                    <option value="gpt-image-1"></option>
+                    <option value="sensenova/sensenova-u1.5-lite"></option>
+                    <option value="openai/gpt-image-2.5"></option>
+                  </datalist>
+                  <p class="field-help" id="image-model-help">Il modello deve accettare <code>POST /images/generations</code>. Lascia vuoto per disattivare la generazione immagini.</p>
+                  <label for="image-base-url">Endpoint API</label>
                   <input id="image-base-url" name="image_base_url" type="url" maxlength="300" autocomplete="off" placeholder="https://api.openai.com/v1">
-                  <p class="field-help">Puoi incollare la base (<code>https://…/v1</code>) oppure l’endpoint completo <code>/images/generations</code>. Se vuoto usa OpenAI.</p>
+                  <p class="field-help">Xkiro usa <code>https://api.xkiro.com/v1</code> e modelli come <code>openai/gpt-image-2.5</code> o il gratuito <code>sensenova/sensenova-u1.5-lite</code>; la generazione è asincrona e NOKK attende il completamento.</p>
                   <label for="image-api-key">Chiave API immagini</label>
                   <input id="image-api-key" name="image_api_key" type="password" autocomplete="off" maxlength="4096" placeholder="Incolla la chiave API">
-                  <p class="field-help">La chiave resta sul backend e viene usata solo per generare immagini. Lascia vuoto per mantenere quella salvata.</p>
+                  <p class="field-help">La chiave resta sul backend e viene usata solo per generare immagini. Lascia vuoto per mantenere quella salvata. Per Xkiro puoi crearne una dalla console del servizio.</p>
                 </section>
                 <section class="settings-panel" id="settings-panel-personality" role="tabpanel" aria-labelledby="settings-tab-personality" data-settings-panel="personality" hidden>
                   <label for="system-prompt">Istruzioni per NOKK</label>

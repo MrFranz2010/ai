@@ -3,7 +3,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from image_service import DEFAULT_BASE_URL, generate_image, generations_endpoint
+from image_service import DEFAULT_BASE_URL, XKIRO_BASE_URL, generate_image, generations_endpoint
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"nokk"
 
@@ -52,6 +52,56 @@ class ImageServiceTests(unittest.TestCase):
         body = json.loads(request.data)
         self.assertEqual(body["model"], "gpt-image-1")
         self.assertEqual(body["response_format"], "b64_json")
+
+    def test_xkiro_job_is_polled_and_image_downloaded(self):
+        job = json.dumps({
+            "id": "job-123",
+            "object": "image.generation.job",
+            "status": "processing",
+        }).encode("utf-8")
+        processing = json.dumps({
+            "id": "job-123",
+            "status": "processing",
+        }).encode("utf-8")
+        succeeded = json.dumps({
+            "id": "job-123",
+            "status": "succeeded",
+            "data": [{"url": "https://cdn.xkiro.com/images/test.png"}],
+        }).encode("utf-8")
+        with patch(
+            "image_service.urlopen",
+            side_effect=[FakeResponse(job), FakeResponse(processing), FakeResponse(succeeded), FakeResponse(PNG)],
+        ) as call, patch("image_service.time.sleep") as sleep:
+            content, mime, extension = generate_image(
+                XKIRO_BASE_URL, "secret", "openai/gpt-image-2.5",
+                "Un faro", "1024x1024",
+            )
+        self.assertEqual((content, mime, extension), (PNG, "image/png", ".png"))
+        self.assertEqual(call.call_count, 4)
+        post = call.call_args_list[0].args[0]
+        self.assertEqual(post.full_url, f"{XKIRO_BASE_URL}/images/generations")
+        self.assertEqual(post.get_header("Authorization"), "Bearer secret")
+        body = json.loads(post.data)
+        self.assertNotIn("response_format", body)
+        self.assertEqual(body["model"], "openai/gpt-image-2.5")
+        poll = call.call_args_list[1].args[0]
+        self.assertEqual(poll.full_url, f"{XKIRO_BASE_URL}/images/generations/job-123")
+        self.assertEqual(poll.get_header("Authorization"), "Bearer secret")
+        self.assertEqual(sleep.call_count, 2)
+
+    def test_xkiro_blocked_job_reports_reason(self):
+        job = json.dumps({"id": "job-456", "status": "processing"}).encode("utf-8")
+        blocked = json.dumps({
+            "id": "job-456",
+            "status": "blocked",
+            "error": {"message": "contenuto non consentito"},
+        }).encode("utf-8")
+        with patch(
+            "image_service.urlopen",
+            side_effect=[FakeResponse(job), FakeResponse(blocked)],
+        ), patch("image_service.time.sleep"):
+            with self.assertRaisesRegex(ValueError, "contenuto non consentito"):
+                generate_image(XKIRO_BASE_URL, "secret", "sensenova/sensenova-u1.5-lite", "test")
 
     def test_invalid_bytes_are_refused(self):
         payload = json.dumps({

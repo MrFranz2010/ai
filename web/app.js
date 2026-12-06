@@ -214,7 +214,9 @@ const briefingEnabledInput = document.querySelector("#briefing-enabled");
 const briefingTimeInput = document.querySelector("#briefing-time");
 const homeAssistantUrlInput = document.querySelector("#home-assistant-url");
 const homeAssistantTokenInput = document.querySelector("#home-assistant-token");
+const imageProviderSelect = document.querySelector("#image-provider");
 const imageModelInput = document.querySelector("#image-model");
+const imageModelHelp = document.querySelector("#image-model-help");
 const imageBaseUrlInput = document.querySelector("#image-base-url");
 const imageApiKeyInput = document.querySelector("#image-api-key");
 const environmentStatus = document.querySelector("#environment-status");
@@ -614,6 +616,37 @@ function apiKeyPlaceholder(provider) {
 function modelForProvider(provider) {
   if (provider === "openrouter") return providerDefaults.openrouter;
   return savedModels[provider] || providerDefaults[provider] || "";
+}
+
+const imageProviderDefaults = {
+  openai: {
+    baseUrl: "https://api.openai.com/v1",
+    model: "gpt-image-1",
+    help: "Modello OpenAI per le immagini. Lascia vuoto per disattivare la generazione immagini.",
+  },
+  xkiro: {
+    baseUrl: "https://api.xkiro.com/v1",
+    model: "sensenova/sensenova-u1.5-lite",
+    help: "Modelli Xkiro: sensenova/sensenova-u1.5-lite (gratuito) oppure openai/gpt-image-2.5. La generazione è asincrona: NOKK attende il risultato.",
+  },
+  custom: {
+    help: "Il modello deve accettare POST /images/generations sull'endpoint indicato. Lascia vuoto per disattivare la generazione immagini.",
+  },
+};
+
+function syncImageProvider() {
+  const baseUrl = imageBaseUrlInput.value.trim().toLowerCase();
+  if (baseUrl.includes("xkiro.com")) imageProviderSelect.value = "xkiro";
+  else if (!baseUrl || baseUrl.includes("api.openai.com")) imageProviderSelect.value = "openai";
+  else imageProviderSelect.value = "custom";
+  if (imageModelHelp) imageModelHelp.textContent = imageProviderDefaults[imageProviderSelect.value].help;
+}
+
+function applyImageProvider(provider) {
+  const defaults = imageProviderDefaults[provider];
+  if (defaults?.baseUrl) imageBaseUrlInput.value = defaults.baseUrl;
+  if (defaults?.model) imageModelInput.value = defaults.model;
+  if (imageModelHelp) imageModelHelp.textContent = defaults?.help || imageProviderDefaults.custom.help;
 }
 
 function updateProviderFields() {
@@ -4040,6 +4073,7 @@ async function loadConfig() {
     : "Token di accesso a lunga durata";
   imageModelInput.value = saved.image_model || "";
   imageBaseUrlInput.value = saved.image_base_url || "";
+  syncImageProvider();
   imageApiKeyInput.value = "";
   imageApiKeyInput.placeholder = saved.image_configured
     ? "Chiave salvata · lascia vuoto per mantenerla"
@@ -4246,6 +4280,8 @@ newChatButton.addEventListener("click", () => {
 });
 
 providerSelect.addEventListener("change", updateProviderFields);
+imageProviderSelect.addEventListener("change", () => applyImageProvider(imageProviderSelect.value));
+imageBaseUrlInput.addEventListener("change", syncImageProvider);
 notificationsInput.addEventListener("change", async () => {
   await syncPushPreference();
 });
