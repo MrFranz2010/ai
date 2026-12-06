@@ -225,6 +225,16 @@ def _build_chat_context(runtime, messages, active_config, mode):
 
 
 def run_chat_job(runtime, job_id, messages, active_config, mode=None):
+    if runtime.daily_token_budget_exceeded():
+        runtime._finish_job(
+            job_id,
+            "failed",
+            error=(
+                "Limite token giornaliero raggiunto. Alzalo dalle impostazioni "
+                "dei consumi oppure riprova domani."
+            ),
+        )
+        return
     tool_events = []
     _context = _build_chat_context(runtime, messages, active_config, mode)
     user_text = _context["user_text"]
@@ -317,6 +327,14 @@ def run_chat_job(runtime, job_id, messages, active_config, mode=None):
                 if switch_to_fallback():
                     continue
                 raise
+            usage_data = assistant_message.pop("_usage", None)
+            if not usage_data:
+                usage_data = runtime.estimate_token_usage(
+                    messages, assistant_message.get("content", "")
+                )
+            runtime.record_token_usage(
+                active_config["provider"], active_config["model"], usage_data
+            )
             if not tool_calls:
                 reply = assistant_message["content"]
                 if not isinstance(reply, str) or not reply.strip():

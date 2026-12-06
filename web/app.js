@@ -798,6 +798,7 @@ function openSettings(sectionName = "") {
   settingsOverlay.hidden = false;
   activateSettingsTab(sectionName, { focus: true });
   renderUsage();
+  void refreshServerUsage();
   if (sectionName === "activity") void loadActivity();
   if (sectionName === "security") void loadSecuritySettings();
   if (sectionName === "users") void loadUsers();
@@ -3345,6 +3346,21 @@ function formatCost(value) {
   if (value < 0.0001) return "< $0.0001";
   if (value < 0.01) return `$${value.toFixed(4)}`;
   return `$${value.toFixed(2)}`;
+}
+
+async function refreshServerUsage() {
+  try {
+    const response = await fetch("/api/usage");
+    const result = await response.json();
+    if (!response.ok) return;
+    const summary = document.getElementById("usage-summary");
+    if (!summary) return;
+    const total = new Intl.NumberFormat("it-IT").format(result.total || 0);
+    const budget = result.budget > 0
+      ? ` · limite ${new Intl.NumberFormat("it-IT").format(result.budget)}`
+      : "";
+    summary.textContent = `Oggi sul server: ${total} token · ${result.requests || 0} richieste${budget}`;
+  } catch {}
 }
 
 function renderUsage() {

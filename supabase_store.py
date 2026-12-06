@@ -13,6 +13,8 @@ STATE_FILES = frozenset({
     "jobs.json",
     "api.json",
     "hub.json",
+    "usage.json",
+    "push.json",
 })
 MISSING = object()
 
