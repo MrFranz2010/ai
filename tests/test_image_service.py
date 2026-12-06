@@ -1,6 +1,8 @@
 import base64
+import io
 import json
 import unittest
+from urllib.error import HTTPError
 from unittest.mock import patch
 
 from image_service import DEFAULT_BASE_URL, XKIRO_BASE_URL, generate_image, generations_endpoint
@@ -102,6 +104,23 @@ class ImageServiceTests(unittest.TestCase):
         ), patch("image_service.time.sleep"):
             with self.assertRaisesRegex(ValueError, "contenuto non consentito"):
                 generate_image(XKIRO_BASE_URL, "secret", "sensenova/sensenova-u1.5-lite", "test")
+
+    def test_retired_xkiro_free_model_has_actionable_error(self):
+        error = HTTPError(
+            f"{XKIRO_BASE_URL}/images/generations",
+            404,
+            "Not Found",
+            None,
+            io.BytesIO(json.dumps({
+                "error": {"message": "Model 'sensenova/sensenova-u1.5-lite' not found"},
+            }).encode("utf-8")),
+        )
+        with patch("image_service.urlopen", side_effect=error):
+            with self.assertRaisesRegex(ValueError, "non è più disponibile"):
+                generate_image(
+                    XKIRO_BASE_URL, "secret", "sensenova/sensenova-u1.5-lite",
+                    "Un gatto",
+                )
 
     def test_invalid_bytes_are_refused(self):
         payload = json.dumps({
