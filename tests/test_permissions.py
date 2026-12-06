@@ -37,7 +37,7 @@ class UserAccountTests(unittest.TestCase):
         visitor = self.gate.create_user("ospite", "password-lunga", "visitor")
         user = self.gate.create_user("marta", "password-lunga", "user")
         self.assertEqual(visitor["permissions"], ["chat"])
-        self.assertEqual(set(user["permissions"]), {"chat", "settings"})
+        self.assertEqual(set(user["permissions"]), {"chat", "settings", "memory"})
         self.assertEqual(
             self.gate.permissions_for("ospite"), frozenset({"chat"})
         )

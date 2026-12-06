@@ -220,6 +220,40 @@ APP_TOOLS = [
         },
     },
     {
+        "name": "remember_fact",
+        "description": (
+            "Salva un fatto personale che l'utente chiede esplicitamente di "
+            "ricordare. Usalo solo per preferenze, abitudini o dati utili e "
+            "non inventare nulla. Se il fatto esiste già, non duplicarlo."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "fact": {
+                    "type": "string",
+                    "description": "Fatto breve, massimo 500 caratteri.",
+                },
+            },
+            "required": ["fact"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "forget_fact",
+        "description": (
+            "Rimuove dalla memoria personale un fatto che l'utente chiede di "
+            "dimenticare. Usa il testo esatto del fatto salvato."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "fact": {"type": "string"},
+            },
+            "required": ["fact"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "claude_plugin",
         "description": (
             "Elenca o legge le skill, i comandi e gli agenti dei plugin di "

@@ -18,6 +18,16 @@ def _tool(name):
     return register
 
 
+@_tool("remember_fact")
+def _tool_remember_fact(runtime, arguments, user_text):
+    return runtime.add_user_memory(arguments.get("fact"))
+
+
+@_tool("forget_fact")
+def _tool_forget_fact(runtime, arguments, user_text):
+    return runtime.forget_user_memory(arguments.get("fact"))
+
+
 @_tool("claude_plugin")
 def _tool_claude_plugin(runtime, arguments, user_text):
     action = arguments.get("action")

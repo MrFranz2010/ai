@@ -141,7 +141,11 @@ def install(app, handler_class, load_memories, save_memories):
 
     def do_get(self):
         if self.path == "/api/memory":
-            if not _memory_authenticated(self):
+            checker = getattr(self, "_require_permission", None)
+            if callable(checker):
+                if not checker("memory"):
+                    return
+            elif not _memory_authenticated(self):
                 return
             try:
                 self._send_json(200, {"memories": validate_memories(load_memories())})
@@ -154,7 +158,11 @@ def install(app, handler_class, load_memories, save_memories):
     def do_post(self):
         if self.path != "/api/memory":
             return original_post(self)
-        if not _memory_authenticated(self):
+        checker = getattr(self, "_require_permission", None)
+        if callable(checker):
+            if not checker("memory"):
+                return
+        elif not _memory_authenticated(self):
             return
         try:
             data = self._read_json()
