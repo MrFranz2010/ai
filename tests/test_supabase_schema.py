@@ -21,8 +21,10 @@ class SupabaseSchemaTests(unittest.TestCase):
                     r"app_state_key_check check \((.*?)\);", sql, re.DOTALL
                 )
                 self.assertIsNotNone(match)
-                allowed = set(re.findall(r"'([^']+)'", match.group(1)))
-                self.assertEqual(allowed, set(STATE_FILES))
+                body = match.group(1)
+                self.assertIn("user/[A-Za-z0-9_.-]+/", body)
+                for name in STATE_FILES:
+                    self.assertIn(name.replace(".", r"\."), body)
 
 
 if __name__ == "__main__":
