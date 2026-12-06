@@ -128,6 +128,16 @@ def generate_image(base_url, api_key, model, prompt, size="1024x1024"):
             details = error.read().decode("utf-8", errors="replace")[:300]
         except OSError:
             pass
+        if (
+            error.code == 404
+            and is_xkiro(base_url)
+            and "sensenova-u1.5-lite" in (model or "")
+        ):
+            raise ValueError(
+                "Il modello gratuito SenseNova U1.5 Lite non è più disponibile "
+                "su Xkiro. Scegli openai/gpt-image-2.5, che richiede un piano "
+                "a pagamento o credito nel wallet Xkiro."
+            ) from None
         raise ValueError(
             f"Il provider immagini ha risposto {error.code}."
             + (f" {details}" if details else "")

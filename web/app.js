@@ -626,8 +626,8 @@ const imageProviderDefaults = {
   },
   xkiro: {
     baseUrl: "https://api.xkiro.com/v1",
-    model: "sensenova/sensenova-u1.5-lite",
-    help: "Modelli Xkiro: sensenova/sensenova-u1.5-lite (gratuito) oppure openai/gpt-image-2.5. La generazione è asincrona: NOKK attende il risultato.",
+    model: "openai/gpt-image-2.5",
+    help: "Xkiro usa openai/gpt-image-2.5. Il vecchio modello gratuito sensenova/sensenova-u1.5-lite non è più disponibile. La generazione è asincrona: NOKK attende il risultato.",
   },
   custom: {
     help: "Il modello deve accettare POST /images/generations sull'endpoint indicato. Lascia vuoto per disattivare la generazione immagini.",
