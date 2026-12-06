@@ -9,3 +9,10 @@ telegram.json
 google_calendar.json
 planner.json
 nokk-auth.json
+
+# App Android in mobile/
+mobile/.gradle/
+mobile/build/
+mobile/app/build/
+mobile/local.properties
+*.apk
