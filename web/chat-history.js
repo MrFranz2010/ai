@@ -57,6 +57,15 @@
 
   function chatMetaFor(id) { return chatMeta()[id] || {}; }
 
+  // Ogni conversazione ricorda il bot che l'ha aperta: è il legame che rende
+  // separate le chat dei diversi bot, anche se restano nella stessa cronologia.
+  function chatBotId(id) { return chatMetaFor(id).bot_id || ""; }
+
+  function chatBot(id) {
+    const botId = chatBotId(id);
+    return botId ? window.NOKKBots?.byId?.(botId) || null : null;
+  }
+
   function setChatMeta(id, patch) {
     const all = chatMeta();
     all[id] = { ...(all[id] || {}), ...patch };
@@ -129,8 +138,10 @@
       open.type = "button";
       open.className = "chat-history-open";
       open.classList.toggle("active", chat.id === activeChatId);
-      open.textContent = chat.title || "Nuova chat";
-      open.title = open.textContent;
+      const bot = chatBot(chat.id);
+      const chatTitle = chat.title || "Nuova chat";
+      open.textContent = bot ? `${bot.emoji || "🤖"} ${chatTitle}` : chatTitle;
+      open.title = bot ? `${chatTitle} · bot ${bot.name}` : chatTitle;
       open.disabled = state().sending;
       open.addEventListener("click", () => openChat(chat.id));
       const rename = document.createElement("button");
@@ -284,6 +295,7 @@
     current.pageTitle.textContent = chat.messages.length ? (chat.title || "Conversazione") : "Una nuova conversazione";
     activeChatId = chat.id;
     isLoadingChat = false;
+    window.NOKKBots?.select?.(chatBotId(chat.id), { restore: true });
     renderChats();
   }
 
@@ -310,6 +322,22 @@
 
   window.nokkOpenChatFromSearch = openChatFromSearch;
 
+  // Cambiando bot si passa alla sua conversazione più recente, oppure se ne
+  // apre una nuova già legata a quel bot.
+  document.addEventListener("nokk-bot-selected", (event) => {
+    if (state().sending) return;
+    const botId = event.detail?.id || "";
+    syncActive(false);
+    const target = chats
+      .filter((chat) => chatBotId(chat.id) === botId)
+      .sort((left, right) => right.updated_at - left.updated_at)[0];
+    if (target) {
+      showChat(target);
+      return;
+    }
+    createChat();
+  });
+
   async function createChat() {
     if (state().sending) return;
     syncActive(false);
@@ -320,6 +348,7 @@
     }
     const chat = newChatRecord();
     chats.unshift(chat);
+    setChatMeta(chat.id, { bot_id: window.NOKKBots?.selected?.() || "" });
     showChat(chat);
   }
 

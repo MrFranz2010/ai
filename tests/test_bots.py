@@ -57,6 +57,18 @@ class BotValidationTests(BotTestCase):
                 "memory": [f"voce {index}" for index in range(51)],
             })
 
+    def test_webhook_must_be_https_without_credentials(self):
+        with self.assertRaises(ValueError):
+            bots.validate_bot({"name": "X", "notify_webhook": "http://example.com/hook"})
+        with self.assertRaises(ValueError):
+            bots.validate_bot({
+                "name": "X", "notify_webhook": "https://user:pass@example.com/hook",
+            })
+        bot = bots.validate_bot({
+            "name": "X", "notify_webhook": "https://hooks.slack.com/services/abc",
+        })
+        self.assertEqual(bot["notify_webhook"], "https://hooks.slack.com/services/abc")
+
     def test_memory_is_cleaned_and_deduplicated(self):
         bot = bots.validate_bot({
             "name": "Studio",
@@ -111,6 +123,64 @@ class BotStorageTests(BotTestCase):
         self.assertTrue(handler.payload["templates"])
 
 
+class BotDelegationTests(BotTestCase):
+    class ProviderRuntime:
+        config = {
+            "provider": "openai", "model": "test", "api_key": "key",
+            "base_url": "",
+        }
+        config_lock = __import__("threading").Lock()
+        DEFAULT_SYSTEM_PROMPT = "Sei NOKK."
+
+        @staticmethod
+        def build_provider_request(*args, **kwargs):
+            return {"request": True, "kwargs": kwargs}
+
+        @staticmethod
+        def urlopen(request, timeout=60):
+            class Response:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    return False
+
+                def read(self):
+                    return json.dumps({
+                        "choices": [{"message": {"content": "Risposta del bot"}}],
+                    }).encode("utf-8")
+            return Response()
+
+        @staticmethod
+        def parse_tool_response(provider, payload):
+            return {"role": "assistant", "content": "Risposta del bot"}, []
+
+    def test_delegates_to_a_bot_by_name(self):
+        bots.save_bot({"name": "Ricercatore", "role": "Cerchi fonti."})
+        result = bots.ask_bot(
+            self.ProviderRuntime(),
+            {"bot": "ricercatore", "task": "Cerca le novità di oggi."},
+        )
+        self.assertEqual(result["bot"], "Ricercatore")
+        self.assertIn("Risposta", result["reply"])
+
+    def test_rejects_unknown_bot_and_missing_task(self):
+        with self.assertRaises(ValueError):
+            bots.ask_bot(self.ProviderRuntime(), {"bot": "Nessuno", "task": "Fai."})
+        bots.save_bot({"name": "Casa"})
+        with self.assertRaises(ValueError):
+            bots.ask_bot(self.ProviderRuntime(), {"bot": "Casa", "task": " "})
+
+    def test_bots_cannot_delegate_again(self):
+        bots.save_bot({"name": "Casa"})
+        bots._delegation.depth = 1
+        try:
+            with self.assertRaises(ValueError):
+                bots.ask_bot(self.ProviderRuntime(), {"bot": "Casa", "task": "Fai."})
+        finally:
+            bots._delegation.depth = 0
+
+
 class BotPromptTests(BotTestCase):
     def test_prompt_keeps_role_and_memory(self):
         prompt = bots.bot_prompt({
@@ -162,6 +232,10 @@ class BotWiringTests(unittest.TestCase):
         runtime = (ROOT / "chat_runtime.py").read_text(encoding="utf-8")
         self.assertIn("bot_prompt", runtime)
         self.assertIn('active_config.get("bot")', runtime)
+        tools = (ROOT / "tool_definitions.py").read_text(encoding="utf-8")
+        self.assertIn('"ask_bot"', tools)
+        registry = (ROOT / "tool_registry.py").read_text(encoding="utf-8")
+        self.assertIn('@_tool("ask_bot")', registry)
 
         page = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
         self.assertIn('src="/bots.js"', page)
@@ -169,6 +243,11 @@ class BotWiringTests(unittest.TestCase):
         script = (ROOT / "web" / "bots.js").read_text(encoding="utf-8")
         self.assertIn('"/api/bots"', script)
         self.assertIn("NOKKBots", script)
+        self.assertIn("notify_webhook", script)
+        self.assertIn("nokk-bot-selected", script)
+        history = (ROOT / "web" / "chat-history.js").read_text(encoding="utf-8")
+        self.assertIn("nokk-bot-selected", history)
+        self.assertIn("chatBotId", history)
         app_js = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
         self.assertIn("window.NOKKBots", app_js)
         static = (ROOT / "web_static.py").read_text(encoding="utf-8")

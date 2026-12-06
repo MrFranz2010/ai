@@ -486,4 +486,30 @@ APP_TOOLS = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "ask_bot",
+        "description": (
+            "Affida un compito a un altro bot NOKK e restituisce la sua "
+            "risposta. Usalo quando un bot specializzato serve per una parte "
+            "del lavoro; non chiamarlo da dentro l'esecuzione di un bot."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "bot": {
+                    "type": "string",
+                    "description": "Nome del bot a cui delegare il compito.",
+                },
+                "task": {
+                    "type": "string",
+                    "description": (
+                        "Compito completo e autosufficiente per il bot, con il "
+                        "contesto che gli serve."
+                    ),
+                },
+            },
+            "required": ["bot", "task"],
+            "additionalProperties": False,
+        },
+    },
 ]
