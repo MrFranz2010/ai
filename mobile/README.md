@@ -8,10 +8,14 @@ App Android nativa per NOKK e i suoi bot. Vive solo su questo ramo
 
 - **Chat**: messaggi con risposta in streaming (interrogazione del job, come la
   web app) e scelta del provider già configurato su NOKK.
-- **Bot**: elenco dei bot creati sul server, con ruolo e memoria; la
-  conversazione usa `bot_id`, quindi risponde il bot selezionato.
-- **Widget** `NOKK · chat rapida`: ultima risposta, pulsanti Apri e Bot.
-  Si aggiorna quando l'app riceve una risposta.
+- **Bot**: elenco dei bot del server, con ruolo e memoria; la conversazione
+  usa `bot_id`, quindi risponde il bot selezionato. Da qui puoi anche
+  **creare un bot** (nome, icona, cosa deve fare, permesso comandi): viene
+  salvato sul server con `POST /api/bots` e compare anche sul computer.
+- **Widget** `NOKK · chat rapida`: ultima risposta e pulsanti Apri chat / Bot,
+  con angoli arrotondati. Si aggiorna quando l'app riceve una risposta.
+- **Impostazioni** a schede: account e server, bot, widget, condivisione,
+  approvazioni e uscita.
 - **Condivisione dal telefono**: *Condividi → NOKK* da qualsiasi app (testo e
   link) e *NOKK* nel menu del testo selezionato (`ACTION_PROCESS_TEXT`).
   Il testo arriva già scritto nella chat, non viene inviato da solo.
@@ -52,6 +56,12 @@ di debug: va bene per uso personale, non per il Play Store.
 2. Indirizzo del server, per esempio `http://192.168.1.10:8000`.
 3. Nome utente e password impostati su NOKK.
 4. Se il server usa HTTPS con certificato valido, scrivi `https://...`.
+
+## Interfaccia
+
+Tema scuro con superfici a schede e angoli arrotondati; chat con fumetti
+Distinti per NOKK e l'utente, schermata Bot con creazione guidata e
+impostazioni raggruppate per argomento.
 
 ## Struttura
 

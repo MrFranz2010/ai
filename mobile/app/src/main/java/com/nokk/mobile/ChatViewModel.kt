@@ -29,6 +29,9 @@ data class UiState(
     val botsError: String? = null,
     val selectedBot: Bot? = null,
     val busy: Boolean = false,
+    val showBotForm: Boolean = false,
+    val botSaving: Boolean = false,
+    val botNotice: String? = null,
 )
 
 class ChatViewModel(app: Application) : AndroidViewModel(app) {
@@ -83,7 +86,14 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     fun logout() {
         prefs.clearSession()
         _state.update {
-            it.copy(loggedIn = false, messages = emptyList(), bots = emptyList(), selectedBot = null)
+            it.copy(
+                loggedIn = false,
+                messages = emptyList(),
+                bots = emptyList(),
+                selectedBot = null,
+                showBotForm = false,
+                botNotice = null,
+            )
         }
     }
 
@@ -146,6 +156,65 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         prefs.selectedBotId = bot?.id.orEmpty()
         prefs.selectedBotName = bot?.name.orEmpty()
         _state.update { it.copy(selectedBot = bot, tab = 0) }
+    }
+
+    fun openBotForm() {
+        _state.update { it.copy(showBotForm = true, botsError = null, botNotice = null) }
+    }
+
+    fun closeBotForm() {
+        _state.update { it.copy(showBotForm = false, botSaving = false) }
+    }
+
+    fun dismissBotNotice() {
+        _state.update { it.copy(botNotice = null) }
+    }
+
+    /** Crea un bot sul server con nome, icona, ruolo e permesso terminale. */
+    fun createBot(name: String, emoji: String, role: String, allowTerminal: Boolean) {
+        val cleanName = name.trim()
+        val current = _state.value
+        if (current.botSaving) return
+        if (cleanName.isEmpty()) {
+            _state.update { it.copy(botsError = "Dai un nome al bot.") }
+            return
+        }
+        if (!current.loggedIn) {
+            _state.update { it.copy(botsError = "Accedi al server per creare un bot.") }
+            return
+        }
+        _state.update { it.copy(botSaving = true, botsError = null) }
+        viewModelScope.launch {
+            try {
+                val bots = client.createBot(
+                    baseUrl = prefs.baseUrl,
+                    name = cleanName,
+                    emoji = emoji,
+                    role = role,
+                    allowTerminal = allowTerminal,
+                )
+                val created = bots.firstOrNull { it.name == cleanName }
+                _state.update {
+                    it.copy(
+                        botSaving = false,
+                        bots = bots,
+                        showBotForm = false,
+                        botsError = null,
+                        botNotice = created?.let { bot -> "${bot.emoji} ${bot.name} è pronto" }
+                            ?: "Bot creato",
+                    )
+                }
+            } catch (expired: SessionExpired) {
+                expireSession()
+            } catch (error: Exception) {
+                _state.update {
+                    it.copy(
+                        botSaving = false,
+                        botsError = error.message ?: "Non sono riuscito a creare il bot.",
+                    )
+                }
+            }
+        }
     }
 
     fun send(text: String = _state.value.draft) {

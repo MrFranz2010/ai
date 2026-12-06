@@ -101,11 +101,41 @@ class NokkClient(private val prefs: NokkPrefs) {
             .url("$base/api/bots")
             .header("Accept", "application/json")
             .build()
+        return readBots(request, "Bot non disponibili")
+    }
+
+    /** Crea un bot sul server e restituisce l'elenco aggiornato. */
+    suspend fun createBot(
+        baseUrl: String,
+        name: String,
+        emoji: String,
+        role: String,
+        allowTerminal: Boolean,
+    ): List<Bot> {
+        val base = normaliseBaseUrl(baseUrl)
+        val bot = JSONObject()
+            .put("name", name.trim())
+            .put("emoji", emoji.trim().ifBlank { "🤖" })
+            .put("role", role.trim())
+            .put("tools", JSONObject().put("terminal", allowTerminal).put("app_tools", true))
+        val body = JSONObject().put("action", "save").put("bot", bot)
+        val request = Request.Builder()
+            .url("$base/api/bots")
+            .header("Accept", "application/json")
+            .post(body.toString().toRequestBody(jsonType))
+            .build()
+        return readBots(request, "Bot non creato")
+    }
+
+    private suspend fun readBots(
+        request: Request,
+        fallback: String,
+    ): List<Bot> {
         val (code, payload) = call(request)
         if (code == 401) throw SessionExpired()
         if (code !in 200..299) {
             throw IllegalStateException(
-                payload.optString("error").ifBlank { "Bot non disponibili (codice $code)." },
+                payload.optString("error").ifBlank { "$fallback (codice $code)." },
             )
         }
         val array = payload.optJSONArray("bots") ?: JSONArray()
