@@ -29,7 +29,7 @@ def dispatch_post(self, runtime):
         return
     if self.path not in {
         "/api/config", "/api/chat", "/api/workflows", "/api/extract",
-        "/api/planner", "/api/reminders", "/api/telegram",
+        "/api/planner", "/api/planner/import", "/api/reminders", "/api/telegram",
         "/api/google-calendar", "/api/api-keys", "/api/transcribe",
         "/api/world", "/api/godseye", "/api/hub", "/api/maintenance",
         "/api/provider-test", "/api/machine", "/api/login",
@@ -90,6 +90,8 @@ def dispatch_post(self, runtime):
             self._save_reminder(data)
         elif self.path == "/api/planner":
             self._save_planner(data)
+        elif self.path == "/api/planner/import":
+            self._send_json(200, runtime.import_calendar_events(data))
         elif self.path == "/api/google-calendar":
             self._save_google_calendar(data)
         elif self.path == "/api/api-keys":

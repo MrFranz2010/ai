@@ -152,6 +152,7 @@ from provider_service import (
     transcribe_audio, build_provider_request, _provider_error_message, _parse_google_stream, _parse_anthropic_stream, parse_stream_response, parse_tool_response, _provider_models_url, probe_provider, list_ollama_models,
 )
 from briefing import build_briefing
+from calendar_import import parse_ics, merge_events
 from user_memory import validate_memories
 from usage_service import normalize_usage, estimate_usage, add_to_day, validate_usage
 from config_service import (
@@ -215,6 +216,7 @@ POST_PATH_PERMISSIONS = {
     "/api/chat": "chat",
     "/api/workflows": "chat",
     "/api/planner": "chat",
+    "/api/planner/import": "chat",
     "/api/reminders": "chat",
     "/api/extract": "chat",
     "/api/transcribe": "chat",
@@ -4753,6 +4755,40 @@ def _is_planner_mutation(name, arguments):
     return False
 
 
+
+
+def import_calendar_events(data):
+    """Merge VEVENT drafts from an uploaded .ics into the local planner."""
+    content = data.get("content") if isinstance(data, dict) else None
+    drafts = parse_ics(content)
+    if not drafts:
+        raise ValueError("Il file non contiene eventi importabili.")
+    with config_lock:
+        existing = [item.copy() for item in planner["events"]]
+        fresh, skipped = merge_events(existing, drafts)
+        if not fresh:
+            return {"ok": True, "imported": 0, "skipped": skipped}
+        event_limit = MAX_PLANNER_EVENTS
+        if len(existing) + len(fresh) > event_limit:
+            raise ValueError(
+                f"Il calendario può contenere al massimo {event_limit} eventi."
+            )
+        for event in fresh:
+            event["id"] = uuid.uuid4().hex
+        updated = {
+            "events": existing + fresh,
+            "tasks": [item.copy() for item in planner["tasks"]],
+        }
+        updated = validate_planner(updated)
+        save_json_file(PLANNER_FILE, updated)
+        planner.clear()
+        planner.update(updated)
+        return {
+            "ok": True,
+            "imported": len(fresh),
+            "skipped": skipped,
+            "events": [item.copy() for item in fresh],
+        }
 
 
 def build_calendar_ics():

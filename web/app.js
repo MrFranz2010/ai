@@ -1482,7 +1482,35 @@ function renderCalendarApp(container) {
   const exportIcs = makeElement("a", "calendar-export", "Esporta .ics");
   exportIcs.href = "/api/calendar.ics";
   exportIcs.download = "nokk-calendario.ics";
-  toolbar.append(previous, monthTitle, next, today, exportIcs);
+  const importIcs = makeElement("button", "calendar-export", "Importa .ics");
+  importIcs.type = "button";
+  const importInput = document.createElement("input");
+  importInput.type = "file";
+  importInput.accept = ".ics,text/calendar";
+  importInput.hidden = true;
+  importIcs.addEventListener("click", () => importInput.click());
+  importInput.addEventListener("change", async () => {
+    const file = importInput.files?.[0];
+    if (!file) return;
+    try {
+      const content = await file.text();
+      const response = await fetch("/api/planner/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Importazione non riuscita.");
+      await loadPlanner();
+      renderPlannerWindows();
+      window.alert(`Importati ${result.imported} eventi${result.skipped ? `, ${result.skipped} già presenti` : ""}.`);
+    } catch (error) {
+      window.alert(error.message);
+    } finally {
+      importInput.value = "";
+    }
+  });
+  toolbar.append(previous, monthTitle, next, today, exportIcs, importIcs, importInput);
 
   const calendar = makeElement("div", "calendar-grid");
   calendar.setAttribute("role", "grid");
