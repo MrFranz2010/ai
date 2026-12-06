@@ -115,6 +115,10 @@ def dispatch_get(self, runtime):
                 "alerts_memory_percent": runtime.config["alerts_memory_percent"],
                 "auto_compact": runtime.config["auto_compact"],
                 "auto_compact_threshold": runtime.config["auto_compact_threshold"],
+                "briefing_enabled": runtime.config.get("briefing_enabled", False),
+                "briefing_time": runtime.config.get(
+                    "briefing_time", runtime.BRIEFING_DEFAULT_TIME
+                ),
                 "workflows": list(runtime.workflows),
             }
         self._send_json(200, public_config)

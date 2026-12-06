@@ -99,6 +99,7 @@ def _telegram_reminder_loop(stop_event):
             runtime._maybe_send_telegram_reminder()
             runtime._maybe_send_task_reminders()
             runtime._maybe_send_due_soon_reminders()
+            runtime._maybe_send_briefing()
             runtime._check_machine_alerts()
         except Exception as error:
             print(f"Telegram promemoria: {error}")

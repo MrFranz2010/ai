@@ -209,6 +209,8 @@ const ttsTestButton = document.querySelector("#tts-test");
 const ttsTestStatus = document.querySelector("#tts-test-status");
 const notificationsInput = document.querySelector("#notifications-enabled");
 const alertsEnabledInput = document.querySelector("#alerts-enabled");
+const briefingEnabledInput = document.querySelector("#briefing-enabled");
+const briefingTimeInput = document.querySelector("#briefing-time");
 const alertsDiskInput = document.querySelector("#alerts-disk-percent");
 const alertsMemoryInput = document.querySelector("#alerts-memory-percent");
 const weatherEnabledInput = document.querySelector("#weather-enabled");
@@ -1125,6 +1127,19 @@ const appIconNames = {
   functions: "sparkle",
 };
 
+async function showBriefing() {
+  try {
+    const response = await fetch("/api/briefing");
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Briefing non disponibile.");
+    addMessage("assistant", result.text || "Nessun impegno in programma.");
+    welcome.hidden = true;
+  } catch (error) {
+    addMessage("assistant", `Briefing non disponibile: ${error.message}`);
+  }
+  openApplicationWindow("chat");
+}
+
 function launcherCatalog() {
   const entries = [
     { title: "Funzioni", hint: "Esplora applicazioni e strumenti", keywords: "applicazioni apps strumenti", app: "functions" },
@@ -1152,6 +1167,7 @@ function launcherCatalog() {
     { title: "Avvisi macchina", hint: "Soglie di disco e memoria su Telegram", keywords: "avvisi macchina disco memoria soglie telegram notifiche", app: "settings", section: "Dati e notifiche", icon: "machine" },
     { title: "Profilo e memoria", hint: "Le informazioni che NOKK ricorda", keywords: "memoria profilo per nokk ricordi informazioni personali contesto", icon: "memory", run: () => window.nokkOpenMemory?.() },
     { title: "Tema", hint: "Alterna tema chiaro e scuro", keywords: "aspetto colori scuro chiaro", run: () => themeToggle.click() },
+    { title: "Briefing di oggi", hint: "Materie, attività, eventi e meteo in un messaggio", keywords: "briefing riepilogo oggi agenda meteo", icon: "weather", run: () => showBriefing() },
     { title: "Nuova chat", hint: "Azzera la conversazione corrente", keywords: "nuova chat azzera pulisci reset", run: () => newChatButton.click() },
     { title: "Esporta backup", hint: "Scarica tutti i dati in JSON", keywords: "backup esporta dati salva json", run: () => exportData().catch((error) => window.alert(error.message)) },
     { title: "Esporta calendario", hint: "Scarica il file .ics", keywords: "calendario ics esporta agenda", run: () => { window.location.href = "/api/calendar.ics"; } },
@@ -3725,6 +3741,8 @@ async function loadConfig() {
   ttsAutoPlayInput.checked = saved.tts_auto_play === true;
   notificationsInput.checked = saved.notifications_enabled === true;
   alertsEnabledInput.checked = saved.alerts_enabled === true;
+  briefingEnabledInput.checked = saved.briefing_enabled === true;
+  briefingTimeInput.value = saved.briefing_time || "07:00";
   alertsDiskInput.value = String(saved.alerts_disk_percent ?? 90);
   alertsMemoryInput.value = String(saved.alerts_memory_percent ?? 92);
   weatherEnabledInput.checked = saved.weather_enabled === true;
@@ -4780,6 +4798,8 @@ settingsForm.addEventListener("submit", async (event) => {
         tts_auto_play: ttsAutoPlayInput.checked,
         notifications_enabled: notificationsInput.checked,
         alerts_enabled: alertsEnabledInput.checked,
+        briefing_enabled: briefingEnabledInput.checked,
+        briefing_time: briefingTimeInput.value || "07:00",
         alerts_disk_percent: Number.parseInt(alertsDiskInput.value, 10) || 90,
         alerts_memory_percent: Number.parseInt(alertsMemoryInput.value, 10) || 92,
         weather_enabled: weatherEnabledInput.checked,

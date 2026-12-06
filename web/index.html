@@ -504,6 +504,13 @@
                     <span>Avvisami per appuntamenti e attività in scadenza</span>
                   </label>
                   <p class="field-help">Le notifiche usano il browser e richiedono il permesso. Funzionano quando NOKK è aperto; su Telegram i promemoria arrivano anche dalla chat collegata.</p>
+                  <label class="toggle-label" for="briefing-enabled">
+                    <input id="briefing-enabled" name="briefing_enabled" type="checkbox">
+                    <span>Invia il briefing giornaliero su Telegram</span>
+                  </label>
+                  <label for="briefing-time">Ora del briefing</label>
+                  <input id="briefing-time" name="briefing_time" type="time" value="07:00" step="60">
+                  <p class="field-help">Un unico messaggio con materie, attività, prossimi eventi e meteo. Richiedilo quando vuoi anche con <code>/briefing</code>.</p>
                   <label class="toggle-label" for="alerts-enabled">
                     <input id="alerts-enabled" name="alerts_enabled" type="checkbox">
                     <span>Avvisami su Telegram se la macchina è sotto pressione</span>
