@@ -430,6 +430,30 @@ APP_TOOLS = [
         }
     },
     {
+        "name": "generate_image",
+        "description": (
+            "Genera un'immagine dal testo con il modello immagini configurato "
+            "e la allega alla chat. Usalo quando l'utente chiede di disegnare, "
+            "creare o generare un'immagine."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "prompt": {
+                    "type": "string",
+                    "description": "Descrizione dettagliata dell'immagine.",
+                },
+                "size": {
+                    "type": "string",
+                    "enum": ["1024x1024", "1024x1536", "1536x1024", "auto"],
+                    "description": "Dimensione quadrata, verticale o orizzontale.",
+                },
+            },
+            "required": ["prompt"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "export_file",
         "description": (
             "Crea un file di testo con il contenuto indicato, lo allega alla "

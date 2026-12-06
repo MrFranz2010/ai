@@ -272,6 +272,11 @@ def _tool_manage_workflow(runtime, arguments, user_text):
     }
 
 
+@_tool("generate_image")
+def _tool_generate_image(runtime, arguments, user_text):
+    return runtime.generate_image_from_tool(arguments)
+
+
 @_tool("export_file")
 def _tool_export_file(runtime, arguments, user_text):
     return runtime.export_file(arguments)

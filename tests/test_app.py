@@ -2396,6 +2396,9 @@ class AppRouteTests(unittest.TestCase):
             "briefing_time": "07:00",
             "home_assistant_url": "",
             "home_assistant_token": "",
+            "image_base_url": "",
+            "image_model": "",
+            "image_api_key": "",
         })
         if os.name != "nt":
             self.assertEqual(app.CONFIG_FILE.stat().st_mode & 0o777, 0o600)

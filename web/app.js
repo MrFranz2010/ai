@@ -214,6 +214,9 @@ const briefingEnabledInput = document.querySelector("#briefing-enabled");
 const briefingTimeInput = document.querySelector("#briefing-time");
 const homeAssistantUrlInput = document.querySelector("#home-assistant-url");
 const homeAssistantTokenInput = document.querySelector("#home-assistant-token");
+const imageModelInput = document.querySelector("#image-model");
+const imageBaseUrlInput = document.querySelector("#image-base-url");
+const imageApiKeyInput = document.querySelector("#image-api-key");
 const alertsDiskInput = document.querySelector("#alerts-disk-percent");
 const alertsMemoryInput = document.querySelector("#alerts-memory-percent");
 const weatherEnabledInput = document.querySelector("#weather-enabled");
@@ -3969,6 +3972,12 @@ async function loadConfig() {
   homeAssistantTokenInput.placeholder = saved.home_assistant_configured
     ? "Token salvato · lascia vuoto per mantenerlo"
     : "Token di accesso a lunga durata";
+  imageModelInput.value = saved.image_model || "";
+  imageBaseUrlInput.value = saved.image_base_url || "";
+  imageApiKeyInput.value = "";
+  imageApiKeyInput.placeholder = saved.image_configured
+    ? "Chiave salvata · lascia vuoto per mantenerla"
+    : "Incolla la chiave API";
   alertsDiskInput.value = String(saved.alerts_disk_percent ?? 90);
   alertsMemoryInput.value = String(saved.alerts_memory_percent ?? 92);
   weatherEnabledInput.checked = saved.weather_enabled === true;
@@ -5026,6 +5035,9 @@ settingsForm.addEventListener("submit", async (event) => {
         briefing_time: briefingTimeInput.value || "07:00",
         home_assistant_url: homeAssistantUrlInput.value.trim(),
         home_assistant_token: homeAssistantTokenInput.value.trim(),
+        image_model: imageModelInput.value.trim(),
+        image_base_url: imageBaseUrlInput.value.trim(),
+        image_api_key: imageApiKeyInput.value.trim(),
         alerts_disk_percent: Number.parseInt(alertsDiskInput.value, 10) || 90,
         alerts_memory_percent: Number.parseInt(alertsMemoryInput.value, 10) || 92,
         weather_enabled: weatherEnabledInput.checked,
