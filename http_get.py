@@ -119,6 +119,13 @@ def dispatch_get(self, runtime):
                 "briefing_time": runtime.config.get(
                     "briefing_time", runtime.BRIEFING_DEFAULT_TIME
                 ),
+                "home_assistant_url": runtime.config.get(
+                    "home_assistant_url", ""
+                ),
+                "home_assistant_configured": bool(
+                    runtime.config.get("home_assistant_url")
+                    and runtime.config.get("home_assistant_token")
+                ),
                 "workflows": list(runtime.workflows),
             }
         self._send_json(200, public_config)

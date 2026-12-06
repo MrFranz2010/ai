@@ -211,6 +211,8 @@ const notificationsInput = document.querySelector("#notifications-enabled");
 const alertsEnabledInput = document.querySelector("#alerts-enabled");
 const briefingEnabledInput = document.querySelector("#briefing-enabled");
 const briefingTimeInput = document.querySelector("#briefing-time");
+const homeAssistantUrlInput = document.querySelector("#home-assistant-url");
+const homeAssistantTokenInput = document.querySelector("#home-assistant-token");
 const alertsDiskInput = document.querySelector("#alerts-disk-percent");
 const alertsMemoryInput = document.querySelector("#alerts-memory-percent");
 const weatherEnabledInput = document.querySelector("#weather-enabled");
@@ -3921,6 +3923,11 @@ async function loadConfig() {
   alertsEnabledInput.checked = saved.alerts_enabled === true;
   briefingEnabledInput.checked = saved.briefing_enabled === true;
   briefingTimeInput.value = saved.briefing_time || "07:00";
+  homeAssistantUrlInput.value = saved.home_assistant_url || "";
+  homeAssistantTokenInput.value = "";
+  homeAssistantTokenInput.placeholder = saved.home_assistant_configured
+    ? "Token salvato · lascia vuoto per mantenerlo"
+    : "Token di accesso a lunga durata";
   alertsDiskInput.value = String(saved.alerts_disk_percent ?? 90);
   alertsMemoryInput.value = String(saved.alerts_memory_percent ?? 92);
   weatherEnabledInput.checked = saved.weather_enabled === true;
@@ -4976,6 +4983,8 @@ settingsForm.addEventListener("submit", async (event) => {
         alerts_enabled: alertsEnabledInput.checked,
         briefing_enabled: briefingEnabledInput.checked,
         briefing_time: briefingTimeInput.value || "07:00",
+        home_assistant_url: homeAssistantUrlInput.value.trim(),
+        home_assistant_token: homeAssistantTokenInput.value.trim(),
         alerts_disk_percent: Number.parseInt(alertsDiskInput.value, 10) || 90,
         alerts_memory_percent: Number.parseInt(alertsMemoryInput.value, 10) || 92,
         weather_enabled: weatherEnabledInput.checked,

@@ -109,6 +109,8 @@ def validate_config(
     auto_compact_threshold=None,
     briefing_enabled=False,
     briefing_time="07:00",
+    home_assistant_url="",
+    home_assistant_token="",
 ):
     if wake_window_seconds is None:
         wake_window_seconds = runtime.WAKE_WINDOW_DEFAULT
@@ -120,6 +122,24 @@ def validate_config(
         context_token_budget = runtime.CONTEXT_BUDGET_DEFAULT
     if auto_compact is None:
         auto_compact = runtime.AUTO_COMPACT_DEFAULT
+    if home_assistant_url is None:
+        home_assistant_url = ""
+    if home_assistant_token is None:
+        home_assistant_token = ""
+    if not isinstance(home_assistant_url, str) or not isinstance(
+        home_assistant_token, str
+    ):
+        raise ValueError("Collegamento Home Assistant non valido.")
+    home_assistant_url = home_assistant_url.strip().rstrip("/")
+    home_assistant_token = home_assistant_token.strip()
+    if home_assistant_url:
+        normalize_base_url(home_assistant_url)
+    if len(home_assistant_token) > 4096:
+        raise ValueError("Il token di Home Assistant è troppo lungo.")
+    if bool(home_assistant_url) != bool(home_assistant_token):
+        raise ValueError(
+            "Per collegare Home Assistant servono sia l'indirizzo sia il token."
+        )
     if not isinstance(briefing_enabled, bool):
         raise ValueError("Impostazione del briefing non valida.")
     if (
@@ -301,6 +321,8 @@ def validate_config(
         "auto_compact_threshold": auto_compact_threshold,
         "briefing_enabled": briefing_enabled,
         "briefing_time": briefing_time,
+        "home_assistant_url": home_assistant_url,
+        "home_assistant_token": home_assistant_token,
     }
 
 
@@ -337,6 +359,8 @@ def default_config():
         "auto_compact_threshold": runtime.AUTO_COMPACT_THRESHOLD_DEFAULT,
         "briefing_enabled": False,
         "briefing_time": runtime.BRIEFING_DEFAULT_TIME,
+        "home_assistant_url": "",
+        "home_assistant_token": "",
     }
 
 
@@ -395,6 +419,8 @@ def load_config_file():
             ),
             briefing_enabled=saved.get("briefing_enabled", False),
             briefing_time=saved.get("briefing_time", runtime.BRIEFING_DEFAULT_TIME),
+            home_assistant_url=saved.get("home_assistant_url", ""),
+            home_assistant_token=saved.get("home_assistant_token", ""),
         )
     except ValueError as error:
         raise RuntimeError(f"File di configurazione non valido: {error}") from error

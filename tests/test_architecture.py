@@ -72,7 +72,8 @@ class ArchitectureTests(unittest.TestCase):
             "save_timetable", "get_app_data", "manage_planner_item",
             "list_repository_files", "read_repository_file",
             "create_pull_request", "web_search", "google_search",
-            "google_calendar", "fetch_url", "manage_workflow", "export_file",
+            "google_calendar", "home_assistant", "fetch_url",
+            "manage_workflow", "export_file",
             "remember_fact", "forget_fact",
         }
         self.assertEqual(set(tool_registry.TOOL_HANDLERS), expected)

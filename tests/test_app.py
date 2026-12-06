@@ -2393,6 +2393,8 @@ class AppRouteTests(unittest.TestCase):
             "auto_compact_threshold": 70,
             "briefing_enabled": False,
             "briefing_time": "07:00",
+            "home_assistant_url": "",
+            "home_assistant_token": "",
         })
         if os.name != "nt":
             self.assertEqual(app.CONFIG_FILE.stat().st_mode & 0o777, 0o600)
