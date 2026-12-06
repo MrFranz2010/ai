@@ -665,6 +665,7 @@ async function loadOllamaModels() {
 
 const SETTINGS_TAB_PERMISSION = {
   connection: "connection",
+  images: "settings",
   personality: "settings",
   voice: "settings",
   appearance: "settings",
@@ -3486,6 +3487,9 @@ async function refreshServerUsage() {
     const response = await fetch("/api/usage");
     const result = await response.json();
     if (!response.ok) return;
+    // Il riepilogo locale resta se il server non ha ancora registrato nulla:
+    // altrimenti una risposta vuota cancellerebbe le stime della sessione.
+    if (!result.requests && loadUsage().length) return;
     const summary = document.getElementById("usage-summary");
     if (!summary) return;
     const total = new Intl.NumberFormat("it-IT").format(result.total || 0);
