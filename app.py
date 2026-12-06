@@ -133,6 +133,7 @@ from planner_model import (
     MAX_PLANNER_TASKS, MAX_PLANNER_TITLE_LENGTH, MAX_WORKFLOWS,
     MAX_WORKFLOW_NAME_LENGTH, MAX_WORKFLOW_PROMPT_LENGTH,
     MAX_WORKFLOW_RESULT_LENGTH, PLANNER_ID_PATTERN, WORKFLOW_ID_PATTERN,
+    render_workflow_prompt,
     default_planner, normalize_due_date, normalize_event_starts_at,
     normalize_remind_days_before, validate_planner, validate_workflows,
 )
@@ -217,6 +218,7 @@ POST_PATH_PERMISSIONS = {
     "/api/workflows": "chat",
     "/api/planner": "chat",
     "/api/planner/import": "chat",
+    "/api/workflows/run": "chat",
     "/api/push/subscribe": "settings",
     "/api/push/unsubscribe": "settings",
     "/api/reminders": "chat",
@@ -4732,6 +4734,9 @@ def store_workflow(data):
                 "schedule_days": data.get(
                     "schedule_days", existing.get("schedule_days", [])
                 ),
+                "parameters": data.get(
+                    "parameters", existing.get("parameters", [])
+                ),
                 "last_run": existing.get("last_run"),
                 "last_status": existing.get("last_status"),
                 "last_result": existing.get("last_result"),
@@ -4797,7 +4802,26 @@ def record_workflow_run(workflow_id, status, result):
         workflows[:] = updated
 
 
-def run_scheduled_workflow(workflow):
+def start_workflow_run(workflow_id, values=None):
+    with config_lock:
+        workflow = next(
+            (item.copy() for item in workflows if item["id"] == workflow_id),
+            None,
+        )
+    if workflow is None:
+        raise ValueError("Procedura non trovata.")
+    render_workflow_prompt(workflow, values)
+    thread = threading.Thread(
+        target=run_scheduled_workflow,
+        args=(workflow, values),
+        name=f"nokk-workflow-run-{workflow_id[:8]}",
+        daemon=True,
+    )
+    thread.start()
+    return {"ok": True, "status": "running", "id": workflow_id}
+
+
+def run_scheduled_workflow(workflow, values=None):
     with config_lock:
         active_config = config.copy()
     if not active_config["api_key"]:
@@ -4824,7 +4848,7 @@ def run_scheduled_workflow(workflow):
     try:
         run_chat_job(
             job_id,
-            [{"role": "user", "content": workflow["prompt"]}],
+            [{"role": "user", "content": render_workflow_prompt(workflow, values)}],
             active_config,
         )
     except Exception as error:

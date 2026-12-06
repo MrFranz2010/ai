@@ -61,6 +61,59 @@ def _normalize_workflow_run(workflow):
     return last_run, last_status, last_result
 
 
+def normalize_workflow_parameters(parameters):
+    """Validate user-declared prompt parameters."""
+    if parameters is None:
+        return []
+    if not isinstance(parameters, list) or len(parameters) > 10:
+        raise ValueError("Puoi dichiarare al massimo 10 parametri.")
+    clean = []
+    seen = set()
+    for item in parameters:
+        if not isinstance(item, dict):
+            raise ValueError("Parametro della procedura non valido.")
+        name = item.get("name")
+        description = item.get("description", "")
+        default = item.get("default", "")
+        if not isinstance(name, str) or not re.fullmatch(
+            r"[A-Za-z][A-Za-z0-9_]{0,30}", name
+        ):
+            raise ValueError(
+                "Il nome di un parametro deve iniziare con una lettera e "
+                "contenere solo lettere, numeri o underscore."
+            )
+        if name in seen:
+            raise ValueError("I nomi dei parametri devono essere unici.")
+        if not isinstance(description, str) or len(description) > 200:
+            raise ValueError("La descrizione del parametro è troppo lunga.")
+        if not isinstance(default, str) or len(default) > 500:
+            raise ValueError("Il valore predefinito del parametro è troppo lungo.")
+        seen.add(name)
+        clean.append({
+            "name": name,
+            "description": description.strip(),
+            "default": default,
+        })
+    return clean
+
+
+def render_workflow_prompt(workflow, values=None):
+    """Replace {{name}} placeholders with provided or default values."""
+    text = str(workflow.get("prompt") or "")
+    supplied = values if isinstance(values, dict) else {}
+    for parameter in workflow.get("parameters") or []:
+        name = parameter["name"]
+        value = supplied.get(name, parameter.get("default", ""))
+        if not isinstance(value, str):
+            raise ValueError(f"Il parametro {name} deve essere testo.")
+        if len(value) > 2000:
+            raise ValueError(f"Il parametro {name} è troppo lungo.")
+        text = text.replace("{{" + name + "}}", value)
+    if re.search(r"\{\{[A-Za-z][A-Za-z0-9_]{0,30}\}\}", text):
+        raise ValueError("La procedura usa un parametro non dichiarato.")
+    return text
+
+
 def validate_workflows(workflows):
     if not isinstance(workflows, list) or len(workflows) > MAX_WORKFLOWS:
         raise ValueError(f"Puoi salvare al massimo {MAX_WORKFLOWS} procedure.")
@@ -100,6 +153,7 @@ def validate_workflows(workflows):
             _normalize_workflow_schedule(workflow)
         )
         last_run, last_status, last_result = _normalize_workflow_run(workflow)
+        parameters = normalize_workflow_parameters(workflow.get("parameters"))
         seen_ids.add(workflow_id)
         validated.append({
             "id": workflow_id,
@@ -108,6 +162,7 @@ def validate_workflows(workflows):
             "schedule_enabled": schedule_enabled,
             "schedule_time": schedule_time,
             "schedule_days": schedule_days,
+            "parameters": parameters,
             "last_run": last_run,
             "last_status": last_status,
             "last_result": last_result,
