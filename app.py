@@ -176,6 +176,7 @@ def _runtime():
 import bots
 import bot_pipelines
 import camera_service
+import nokk_workspace
 import chat_runtime
 import config_service
 import globe_service
@@ -186,6 +187,7 @@ import telegram_service
 import weather_service
 for _feature_module in (
     bots, bot_pipelines, camera_service, chat_runtime, config_service, globe_service,
+    nokk_workspace,
     google_calendar, provider_service, search_service, telegram_service,
     weather_service,
 ):
@@ -247,6 +249,7 @@ POST_PATH_PERMISSIONS = {
     "/api/chat/compact": "chat",
     "/api/bots": "chat",
     "/api/bot-pipelines": "chat",
+    "/api/workspace": "chat",
 }
 GET_PATH_PERMISSIONS = {
     "/api/users": "users",
@@ -258,6 +261,7 @@ GET_PATH_PERMISSIONS = {
     "/api/telegram": "integrations",
     "/api/env": "settings",
     "/api/bot-pipelines": "chat",
+    "/api/workspace": "chat",
 }
 
 
@@ -406,6 +410,9 @@ TELEGRAM_BOT_COMMANDS = (
     {"command": "nuova", "description": "Azzera la chat e riparte da zero"},
     {"command": "pipeline", "description": "Pipeline tra bot: idee, sviluppo, report"},
     {"command": "scegli", "description": "Scegli l'idea da sviluppare"},
+    {"command": "nota", "description": "Salva una nota rapida"},
+    {"command": "focus", "description": "Avvia o ferma la concentrazione"},
+    {"command": "digest", "description": "Riepilogo di oggi"},
 )
 TELEGRAM_WEEKDAYS = (
     "lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato",
@@ -4382,6 +4389,10 @@ def _handle_telegram_update(update):
     pipeline_reply = bot_pipelines.telegram_reply(text)
     if pipeline_reply is not None:
         _send_telegram_message(bot["token"], chat["id"], pipeline_reply)
+        return
+    workspace_reply = nokk_workspace.telegram_reply(text)
+    if workspace_reply is not None:
+        _send_telegram_message(bot["token"], chat["id"], workspace_reply)
         return
 
     command = text.strip().split(maxsplit=1)[0].split("@", 1)[0].casefold()

@@ -3197,7 +3197,10 @@ class TelegramFormattingTests(unittest.TestCase):
         names = [item["command"] for item in payload["commands"]]
         self.assertEqual(
             names,
-            ["briefing", "oggi", "orario", "data", "compiti", "nuova", "pipeline", "scegli"],
+            [
+                "briefing", "oggi", "orario", "data", "compiti", "nuova",
+                "pipeline", "scegli", "nota", "focus", "digest",
+            ],
         )
         for item in payload["commands"]:
             self.assertRegex(item["command"], r"^[a-z0-9_]{1,32}$")

@@ -17,6 +17,7 @@ LEAF_MODULES = (
     "attachments.py",
     "bot_pipelines.py",
     "bot_routes.py",
+    "nokk_workspace.py",
     "bots.py",
     "env_service.py",
     "home_assistant_service.py",
