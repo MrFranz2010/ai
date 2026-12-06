@@ -5,7 +5,13 @@ import unittest
 from urllib.error import HTTPError
 from unittest.mock import patch
 
-from image_service import DEFAULT_BASE_URL, XKIRO_BASE_URL, generate_image, generations_endpoint
+from image_service import (
+    DEFAULT_BASE_URL,
+    XKIRO_BASE_URL,
+    generate_image,
+    generations_endpoint,
+    models_endpoint,
+)
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"nokk"
 
@@ -105,22 +111,45 @@ class ImageServiceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "contenuto non consentito"):
                 generate_image(XKIRO_BASE_URL, "secret", "sensenova/sensenova-u1.5-lite", "test")
 
-    def test_retired_xkiro_free_model_has_actionable_error(self):
+    def test_xkiro_404_shows_exact_response_and_catalog_warning(self):
+        response_body = json.dumps({
+            "error": {"message": "Model 'sensenova/sensenova-u1.5-lite' not found"},
+        })
         error = HTTPError(
             f"{XKIRO_BASE_URL}/images/generations",
             404,
             "Not Found",
             None,
-            io.BytesIO(json.dumps({
-                "error": {"message": "Model 'sensenova/sensenova-u1.5-lite' not found"},
-            }).encode("utf-8")),
+            io.BytesIO(response_body.encode("utf-8")),
         )
-        with patch("image_service.urlopen", side_effect=error):
-            with self.assertRaisesRegex(ValueError, "non è più disponibile"):
+        catalog = json.dumps({
+            "object": "list",
+            "data": [{"id": "sensenova/sensenova-u1.5-lite"}],
+        }).encode("utf-8")
+        with patch(
+            "image_service.urlopen",
+            side_effect=[error, FakeResponse(catalog)],
+        ) as call:
+            with self.assertRaises(ValueError) as raised:
                 generate_image(
                     XKIRO_BASE_URL, "secret", "sensenova/sensenova-u1.5-lite",
                     "Un gatto",
                 )
+        message = str(raised.exception)
+        self.assertIn(response_body, message)
+        self.assertIn("Xkiro elenca questo modello", message)
+        catalog_request = call.call_args_list[1].args[0]
+        self.assertEqual(
+            catalog_request.full_url,
+            f"{XKIRO_BASE_URL}/models?modality=image",
+        )
+        self.assertEqual(catalog_request.get_header("Authorization"), "Bearer secret")
+
+    def test_models_endpoint_removes_generations_path(self):
+        self.assertEqual(
+            models_endpoint(f"{XKIRO_BASE_URL}/images/generations"),
+            f"{XKIRO_BASE_URL}/models?modality=image",
+        )
 
     def test_invalid_bytes_are_refused(self):
         payload = json.dumps({
