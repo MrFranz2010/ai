@@ -5721,23 +5721,48 @@ async function sendChatMessage(messageText, attachments = [], mode = null) {
   await requestReply(messages, mode);
 }
 
-function applyAskLink() {
-  const params = new URLSearchParams(window.location.search);
-  const ask = params.get("ask");
-  if (!ask) return;
-  params.delete("ask");
-  const query = params.toString();
-  history.replaceState(
-    null,
-    "",
-    `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`,
-  );
-  if (!input) return;
-  input.value = ask.slice(0, 4000);
+function prefillComposer(text) {
+  if (!input || !text) return;
+  input.value = String(text).slice(0, 4000);
   resizeComposer();
   input.focus();
   input.setSelectionRange(input.value.length, input.value.length);
   welcome.hidden = true;
+}
+
+// Un testo può arrivare da ?ask=, dalle scorciatoie dell'app o dalla
+// condivisione di un'altra app del telefono (titolo, testo e URL).
+function applyIncomingLink() {
+  const params = new URLSearchParams(window.location.search);
+  const ask = (params.get("ask") || "").trim();
+  const shared = [params.get("title"), params.get("text"), params.get("url")]
+    .map((value) => (value || "").trim())
+    .filter((value, index, list) => value && list.indexOf(value) === index);
+  const draft = ask || shared.join("\n\n");
+  const view = params.get("view") || "";
+  const fresh = params.get("new") === "1";
+  let changed = false;
+  for (const key of ["ask", "share", "title", "text", "url", "new", "view"]) {
+    if (params.has(key)) {
+      params.delete(key);
+      changed = true;
+    }
+  }
+  if (changed) {
+    const query = params.toString();
+    history.replaceState(
+      null,
+      "",
+      `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`,
+    );
+  }
+  if (draft) prefillComposer(draft);
+  if (fresh) newChatButton.click();
+  if (view === "bots") {
+    const openBots = () => window.NOKKBots?.open?.();
+    if (window.NOKKBots) openBots();
+    else window.addEventListener("DOMContentLoaded", openBots, { once: true });
+  }
 }
 
 function editMessage(message) {
@@ -5870,7 +5895,7 @@ loadGoogleCalendarStatus().catch((error) => {
 handleGoogleCalendarReturn();
 
 /* Last, so a prompt handed over by the globe survives the first render. */
-applyAskLink();
+applyIncomingLink();
 
 /* Store dei plugin di Claude Code */
 const pluginStoreStatus = document.querySelector("#plugin-store-status");

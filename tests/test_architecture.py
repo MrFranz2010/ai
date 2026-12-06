@@ -1,6 +1,7 @@
 """Guardrail strutturali: impediscono al monolite di ricrescere."""
 
 import ast
+import json
 import unittest
 from pathlib import Path
 
@@ -90,3 +91,52 @@ class ArchitectureTests(unittest.TestCase):
             "globe_data", "camera_probe", "fetch_weather", "web_search",
         ):
             self.assertTrue(callable(getattr(app, name)), name)
+
+
+class MobileAppTests(unittest.TestCase):
+    """L'app installabile sul telefono ha ciò che serve a un'app vera."""
+
+    def manifest(self):
+        path = ROOT / "web" / "manifest.webmanifest"
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def test_manifest_installs_standalone_with_shortcuts(self):
+        manifest = self.manifest()
+        self.assertEqual(manifest["display"], "standalone")
+        self.assertEqual(manifest["start_url"], "/")
+        self.assertEqual(manifest["scope"], "/")
+        self.assertIn("standalone", manifest["display_override"])
+        shortcuts = {item["url"] for item in manifest["shortcuts"]}
+        self.assertIn("/?new=1", shortcuts)
+        self.assertIn("/?view=bots", shortcuts)
+        for icon in manifest["icons"]:
+            self.assertTrue((ROOT / "web" / icon["src"].lstrip("/")).is_file())
+
+    def test_manifest_accepts_shares_from_other_phone_apps(self):
+        share = self.manifest()["share_target"]
+        self.assertEqual(share["action"], "/?share=1")
+        self.assertEqual(share["method"], "GET")
+        self.assertEqual(
+            share["params"],
+            {"title": "title", "text": "text", "url": "url"},
+        )
+
+    def test_index_declares_the_phone_app(self):
+        html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("viewport-fit=cover", html)
+        self.assertIn('name="apple-mobile-web-app-capable"', html)
+        self.assertIn('name="apple-mobile-web-app-title"', html)
+        self.assertIn('href="/manifest.webmanifest"', html)
+
+    def test_styles_respect_the_phone_safe_areas(self):
+        css = (ROOT / "web" / "style.css").read_text(encoding="utf-8")
+        self.assertIn("env(safe-area-inset-top)", css)
+        self.assertIn("env(safe-area-inset-bottom)", css)
+
+    def test_shared_text_prefills_the_chat(self):
+        source = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("function applyIncomingLink()", source)
+        self.assertIn('params.get("text")', source)
+        self.assertIn('params.get("url")', source)
+        self.assertIn('params.get("view")', source)
+        self.assertNotIn("applyAskLink", source)
