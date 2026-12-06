@@ -830,6 +830,9 @@ function activateSettingsTab(name = "", { focus = false } = {}) {
     if (panel) panel.hidden = !selected;
   }
   if (settingsPanels) settingsPanels.scrollTop = 0;
+  if (target.dataset.settingsTab === "environment" && !settingsOverlay.hidden) {
+    void loadEnvironment();
+  }
   // The tab strip can be taller than its column: keep the chosen tab in sight.
   target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   if (focus) {
@@ -4700,9 +4703,6 @@ userRoleSelect?.addEventListener("change", () => renderUserPermissions());
 userSaveButton?.addEventListener("click", () => void saveUser());
 userResetButton?.addEventListener("click", resetUserForm);
 
-document.querySelector("#settings-tab-environment")?.addEventListener("click", () => {
-  loadEnvironment();
-});
 environmentSaveButton?.addEventListener("click", () => {
   const name = environmentNameInput.value.trim();
   if (!name) {

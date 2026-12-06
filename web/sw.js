@@ -1,4 +1,4 @@
-const CACHE = "nokk-shell-v1";
+const CACHE = "nokk-shell-v2";
 const SHELL = ["/", "/style.css", "/app.js", "/theme.js", "/theme-boot.js", "/favicon.svg", "/icon-192.png", "/offline.html"];
 
 self.addEventListener("install", (event) => {
@@ -21,11 +21,13 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(fetch(request).catch(() => caches.match("/offline.html")));
     return;
   }
+  // Prima la rete, così un aggiornamento dell'interfaccia arriva subito;
+  // la cache resta solo come riserva per l'uso offline.
   event.respondWith(
-    caches.match(request).then((cached) => cached || fetch(request).then((response) => {
+    fetch(request).then((response) => {
       if (response.ok) caches.open(CACHE).then((cache) => cache.put(request, response.clone()));
       return response;
-    })),
+    }).catch(() => caches.match(request)),
   );
 });
 
