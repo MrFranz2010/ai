@@ -11,6 +11,7 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
 
+from bot_routes import bots_payload
 from web_static import serve_static
 
 
@@ -77,6 +78,9 @@ def dispatch_get(self, runtime):
         return
     if self.path == "/api/env":
         self._send_json(200, runtime.public_environment())
+        return
+    if self.path == "/api/bots":
+        self._send_json(200, bots_payload())
         return
     if self.path == "/api/config":
         with runtime.config_lock:

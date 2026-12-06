@@ -6,6 +6,8 @@ import time
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 
+import bots
+
 
 def _build_chat_context(runtime, messages, active_config, mode):
     """Prepara prompt, strumenti e segnali di routing per un job."""
@@ -19,6 +21,13 @@ def _build_chat_context(runtime, messages, active_config, mode):
         and isinstance(message.get("content"), str)
     ]
     user_text = user_texts[-1] if user_texts else ""
+    bot = active_config.get("bot")
+    if isinstance(bot, dict):
+        bot_tools = bot.get("tools") if isinstance(bot.get("tools"), dict) else {}
+        if not bot_tools.get("terminal"):
+            active_config["terminal_enabled"] = False
+        if not bot_tools.get("app_tools", True):
+            active_config["app_tools_enabled"] = False
     recent_user_text = "\n".join(
         user_texts[-runtime.RECENT_USER_MESSAGES_FOR_ROUTING:]
     )
@@ -61,6 +70,7 @@ def _build_chat_context(runtime, messages, active_config, mode):
         )
     system_prompt = "\n\n".join(
         prompt for prompt in (
+            bots.bot_prompt(bot) if isinstance(bot, dict) else "",
             runtime.DEFAULT_SYSTEM_PROMPT,
             active_config["system_prompt"],
             runtime.CHAT_MODES.get(mode, ""),

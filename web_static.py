@@ -38,6 +38,8 @@ def static_files():
         "/prompt-library.js": (
             WEB_DIR / "prompt-library.js", "text/javascript; charset=utf-8",
         ),
+        "/bots.js": (WEB_DIR / "bots.js", "text/javascript; charset=utf-8"),
+        "/bots.css": (WEB_DIR / "bots.css", "text/css; charset=utf-8"),
         "/style.css": (WEB_DIR / "style.css", "text/css; charset=utf-8"),
         "/maplibre-gl.js": (
             WEB_DIR / "vendor" / "maplibre-gl.js",

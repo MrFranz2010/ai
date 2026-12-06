@@ -141,20 +141,15 @@ from http_get import dispatch_get
 from http_post import dispatch_post
 from tool_registry import execute_app_tool as _execute_app_tool
 from globe_service import (
-    _globe_request, _globe_cached, _globe_stale, _globe_since_hours, _globe_radius, _globe_center, _globe_distance_km, _globe_aircraft, _globe_opensky_aircraft, globe_flights, globe_military, globe_earthquakes, globe_cameras, _globe_point_coordinate, globe_point, globe_radio, globe_satellites, globe_events, globe_radar, globe_nearby, globe_data,
-)
+    _globe_request, _globe_cached, _globe_stale, _globe_since_hours, _globe_radius, _globe_center, _globe_distance_km, _globe_aircraft, _globe_opensky_aircraft, globe_flights, globe_military, globe_earthquakes, globe_cameras, _globe_point_coordinate, globe_point, globe_radio, globe_satellites, globe_events, globe_radar, globe_nearby, globe_data)
 from camera_service import (
     _camera_stream, _camera_box, _camera_link, _camera_public_host, _camera_kind, _camera_size, _camera_frame_wanted, _camera_download, _camera_page_pictures, _camera_picture, camera_picture, _camera_revalidate, camera_probe, camera_is_live_stream, camera_send_image, camera_stream, _camera_live_known, _camera_live_remember, camera_live_links,
 )
 from google_calendar import (
-    google_search, _google_calendar_text, google_calendar_credentials, _google_http_json, google_calendar_status, google_calendar_access_token, _google_calendar_request, google_calendar_list, google_calendar_create, google_calendar_delete, google_oauth_start, google_oauth_complete,
-)
+    google_search, _google_calendar_text, google_calendar_credentials, _google_http_json, google_calendar_status, google_calendar_access_token, _google_calendar_request, google_calendar_list, google_calendar_create, google_calendar_delete, google_oauth_start, google_oauth_complete)
 from telegram_service import (
-    _telegram_api_result, telegram_api_call, _telegram_send_document, _telegram_planner_tasks, _telegram_reminder_now, _telegram_memory_facts, _telegram_reminder_loop, _telegram_poll_loop,
-)
-from weather_service import (
-    _weather_json, _weather_place, fetch_weather,
-)
+    _telegram_api_result, telegram_api_call, _telegram_send_document, _telegram_planner_tasks, _telegram_reminder_now, _telegram_memory_facts, _telegram_reminder_loop, _telegram_poll_loop)
+from weather_service import _weather_json, _weather_place, fetch_weather
 
 from search_service import (
     _search_http_json, _exa_search, _tavily_search, _serper_search, _duckduckgo_search, _bing_fetch_page, _bing_search, _yahoo_search, _wikipedia_search, search_providers, search_configured, _search_cache_key, _search_cache_get, _search_cache_put, web_search, search_images,
@@ -177,6 +172,7 @@ from config_service import (
     collect_api_keys, configured_providers, normalize_base_url, custom_chat_endpoint, validate_config, default_config, load_config_file, save_config_file,
 )
 
+import bots
 import camera_service
 import globe_service
 import google_calendar
@@ -187,7 +183,7 @@ import search_service
 import weather_service
 
 for _feature_module in (
-    camera_service, globe_service, google_calendar,
+    bots, camera_service, globe_service, google_calendar,
     config_service, provider_service, search_service, telegram_service, weather_service,
 ):
     _feature_module.runtime = _runtime()
@@ -242,6 +238,7 @@ POST_PATH_PERMISSIONS = {
     "/api/password": "security",
     "/api/users": "users",
     "/api/chat/compact": "chat",
+    "/api/bots": "chat",
 }
 GET_PATH_PERMISSIONS = {
     "/api/users": "users",
@@ -251,6 +248,7 @@ GET_PATH_PERMISSIONS = {
     "/api/api-keys": "integrations",
     "/api/telegram": "integrations",
     "/api/env": "settings",
+    "/api/bots": "chat",
 }
 
 
@@ -4902,6 +4900,7 @@ def _workflow_scheduler_loop(stop_event):
                 if stop_event.is_set():
                     break
                 run_scheduled_workflow(workflow)
+            bots.run_due_bots()
         except Exception as error:
             print(f"Programmazione procedure: {error}")
         stop_event.wait(20)
@@ -6987,6 +6986,7 @@ class AppHandler(BaseHTTPRequestHandler):
         if "plugins" not in permissions:
             active_config["mcp_servers"] = []
             active_config["claude_plugins"] = []
+        active_config["bot"] = bots.require_bot(data.get("bot_id"))
         # Lo streaming è il comportamento predefinito: il client può
         # disattivarlo solo inviando esplicitamente stream=false.
         active_config["stream"] = data.get("stream", True) is not False

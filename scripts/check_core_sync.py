@@ -9,6 +9,8 @@ from pathlib import Path
 
 CORE_FILES = (
     "attachments.py",
+    "bot_routes.py",
+    "bots.py",
     "camera_service.py",
     "chat_context.py",
     "chat_runtime.py",
