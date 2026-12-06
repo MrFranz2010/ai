@@ -99,20 +99,22 @@ def _configure_supabase_storage():
         return None
 
     def load_json(path):
-        value = storage.load(path.name)
+        value = storage.load(storage_key(path.name))
         if value is not MISSING:
             return value
+        if storage_username():
+            return MISSING
         try:
             with path.open("r", encoding="utf-8") as state_file:
                 value = json.load(state_file)
         except FileNotFoundError:
             return MISSING
-        storage.save(path.name, value)
+        storage.save(storage_key(path.name), value)
         print(f"Imported existing {path.name} into Supabase.")
         return value
 
     def save_json(path, data):
-        storage.save(path.name, data)
+        storage.save(storage_key(path.name), data)
 
     def load_jobs():
         saved = load_json(app.CONFIG_FILE.with_name("jobs.json"))
@@ -292,15 +294,71 @@ def _configure_supabase_storage():
     app.save_hub_file = lambda data: save_json(app.HUB_FILE, data)
     app.load_chat_jobs = load_jobs
     app.save_chat_jobs = save_jobs
+
+    def set_storage_user(username):
+        target = "" if username == getattr(app.AUTH, "username", "") else (username or "")
+        if target == storage_username():
+            return
+        STORAGE_USER.username = target
+        plan = load_json(app.PLANNER_FILE)
+        try:
+            data = app.default_planner() if plan is MISSING else app.validate_planner(plan)
+        except ValueError:
+            data = app.default_planner()
+        app.planner.clear()
+        app.planner.update(data)
+        saved_usage = load_json(app.USAGE_FILE)
+        app.usage.clear()
+        app.usage.update(
+            {"version": 1, "days": {}} if saved_usage is MISSING
+            else app.validate_usage(saved_usage)
+        )
+        saved_push = load_json(app.PUSH_FILE)
+        app.push.clear()
+        if saved_push is MISSING or not isinstance(saved_push, dict):
+            app.push.update({"version": 1, "vapid": {}, "subscriptions": [], "sent": {}})
+        else:
+            app.push.update(saved_push)
+
+    app.set_storage_user = set_storage_user
     return storage
 
 
+STORAGE_USER = threading.local()
+USER_STATE_FILES = frozenset({
+    "planner.json", "chats.json", "memories.json", "jobs.json",
+    "usage.json", "push.json",
+})
+
+
+def storage_username():
+    return getattr(STORAGE_USER, "username", "") or ""
+
+
+def storage_key(name):
+    user = storage_username()
+    if name in USER_STATE_FILES and user:
+        safe = re.sub(r"[^A-Za-z0-9_.-]", "_", user)[:64]
+        return f"user/{safe}/{name}"
+    return name
+
+
 CHAT_STORAGE = _configure_supabase_storage()
+def state_load(name):
+    if CHAT_STORAGE is None:
+        return MISSING
+    return CHAT_STORAGE.load(storage_key(name))
+
+
+def state_save(name, value):
+    if CHAT_STORAGE is None:
+        return
+    CHAT_STORAGE.save(storage_key(name), value)
 
 
 def load_memories():
     if CHAT_STORAGE is not None:
-        saved = CHAT_STORAGE.load("memories.json")
+        saved = state_load("memories.json")
         if saved is MISSING:
             return []
         return user_memory.validate_memories(saved)
@@ -315,7 +373,7 @@ def load_memories():
 def save_memories(memories):
     validated = user_memory.validate_memories(memories)
     if CHAT_STORAGE is not None:
-        CHAT_STORAGE.save("memories.json", validated)
+        state_save("memories.json", validated)
     else:
         app.save_json_file(MEMORY_FILE, validated)
     return validated
@@ -417,14 +475,14 @@ def validate_chats(chats):
 
 def load_chats():
     if CHAT_STORAGE is not None:
-        saved = CHAT_STORAGE.load("chats.json")
+        saved = state_load("chats.json")
         if saved is MISSING:
             try:
                 with CHAT_FILE.open("r", encoding="utf-8") as state_file:
                     saved = json.load(state_file)
             except FileNotFoundError:
                 return []
-            CHAT_STORAGE.save("chats.json", saved)
+            state_save("chats.json", saved)
             print("Imported existing chats.json into Supabase.")
     else:
         try:
@@ -438,7 +496,7 @@ def load_chats():
 def save_chats(chats):
     validated = validate_chats(chats)
     if CHAT_STORAGE is not None:
-        CHAT_STORAGE.save("chats.json", validated)
+        state_save("chats.json", validated)
     else:
         app.save_json_file(CHAT_FILE, validated)
     return validated

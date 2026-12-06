@@ -5252,6 +5252,12 @@ class AppHandler(BaseHTTPRequestHandler):
             return user
         return self._basic_user()
 
+    def _set_storage_user(self):
+        user = self._current_user() or {}
+        setter = getattr(sys.modules[__name__], "set_storage_user", None)
+        if callable(setter):
+            setter(user.get("username") or "")
+
     def _permissions(self):
         user = self._current_user()
         if not user:
@@ -5337,6 +5343,9 @@ class AppHandler(BaseHTTPRequestHandler):
         if not AUTH.enabled or self._is_public_path(path):
             return True
         if self._is_authenticated():
+            setter = getattr(self, "_set_storage_user", None)
+            if callable(setter):
+                setter()
             return True
         if path.startswith("/api/") or path.startswith(API_PREFIX):
             self._send_json(
