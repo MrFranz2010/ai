@@ -38,6 +38,43 @@ def models_endpoint(base_url):
     return f"{base}/models?modality=image"
 
 
+def list_models(base_url, api_key):
+    """Elenca i modelli immagine del provider, con la risposta esatta in errore."""
+    headers = {"Accept": "application/json"}
+    if isinstance(api_key, str) and api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    request = Request(models_endpoint(base_url), headers=headers, method="GET")
+    try:
+        with urlopen(request, timeout=30) as response:
+            result = json.loads(response.read().decode("utf-8"))
+    except HTTPError as error:
+        details = ""
+        try:
+            details = error.read().decode("utf-8", errors="replace")[:4000]
+        except OSError:
+            pass
+        raise ValueError(
+            f"Il provider immagini ha risposto {error.code}."
+            + (f" Risposta esatta: {details}" if details else "")
+        ) from None
+    except (URLError, TimeoutError, OSError) as error:
+        raise ValueError(f"Il provider immagini non è raggiungibile: {error}") from None
+    except json.JSONDecodeError:
+        raise ValueError("Il provider immagini ha restituito una risposta non valida.") from None
+    items = result.get("data") if isinstance(result, dict) else None
+    if not isinstance(items, list):
+        raise ValueError("Il provider immagini non ha restituito un elenco di modelli.")
+    models = []
+    for item in items:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+            continue
+        models.append({
+            "id": item["id"],
+            "name": item.get("display_name") or item["id"],
+        })
+    return {"models": models, "count": len(models)}
+
+
 def _catalog_lists_model(base_url, headers, model):
     """Controlla se Xkiro elenca ancora il modello che ha rifiutato."""
     try:

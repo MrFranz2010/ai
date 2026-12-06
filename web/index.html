@@ -400,6 +400,11 @@
                   <label for="image-api-key">Chiave API immagini</label>
                   <input id="image-api-key" name="image_api_key" type="password" autocomplete="off" maxlength="4096" placeholder="Incolla la chiave API">
                   <p class="field-help">La chiave resta sul backend e viene usata solo per generare immagini. Lascia vuoto per mantenere quella salvata. Per Xkiro puoi crearne una dalla console del servizio.</p>
+                  <div class="telegram-actions">
+                    <button class="telegram-action" id="image-model-check" type="button">Verifica modelli disponibili</button>
+                  </div>
+                  <p class="field-help" id="image-model-check-status" role="status"></p>
+                  <ul class="activity-list" id="image-model-list"></ul>
                 </section>
                 <section class="settings-panel" id="settings-panel-personality" role="tabpanel" aria-labelledby="settings-tab-personality" data-settings-panel="personality" hidden>
                   <label for="system-prompt">Istruzioni per NOKK</label>
