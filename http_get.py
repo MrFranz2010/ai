@@ -11,6 +11,7 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
 
+import bot_pipelines
 from bot_routes import bots_payload
 from web_static import serve_static
 
@@ -81,6 +82,9 @@ def dispatch_get(self, runtime):
         return
     if self.path == "/api/bots":
         self._send_json(200, bots_payload())
+        return
+    if self.path == "/api/bot-pipelines":
+        self._send_json(200, bot_pipelines.payload())
         return
     if self.path == "/api/config":
         with runtime.config_lock:

@@ -1,4 +1,4 @@
-const CACHE = "nokk-shell-v4";
+const CACHE = "nokk-shell-v5";
 const SHELL = ["/", "/style.css", "/app.js", "/prompt-library.js", "/bots.js", "/bots.css", "/theme.js", "/theme-boot.js", "/favicon.svg", "/icon-192.png", "/offline.html"];
 
 self.addEventListener("install", (event) => {

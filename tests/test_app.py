@@ -3241,7 +3241,10 @@ class TelegramFormattingTests(unittest.TestCase):
         payload = api_call.call_args.args[2]
         self.assertEqual(method, "setMyCommands")
         names = [item["command"] for item in payload["commands"]]
-        self.assertEqual(names, ["briefing", "oggi", "orario", "data", "compiti", "nuova"])
+        self.assertEqual(
+            names,
+            ["briefing", "oggi", "orario", "data", "compiti", "nuova", "pipeline", "scegli"],
+        )
         for item in payload["commands"]:
             self.assertRegex(item["command"], r"^[a-z0-9_]{1,32}$")
             self.assertLessEqual(len(item["description"]), 256)

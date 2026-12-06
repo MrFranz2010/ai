@@ -658,6 +658,72 @@ def ask_bot(runtime, arguments):
     return {"bot": bot["name"], "reply": reply.strip()[:8000]}
 
 
+def answer_as_bot(bot_id, prompt, allow_terminal=None):
+    """Esegue un bot su un compito e restituisce la risposta, senza thread.
+
+    Serve alle pipeline: lo stadio deve sapere quando il bot ha finito e
+    ricevere testo e strumenti usati. Con ``allow_terminal`` i comandi del
+    bot vengono auto-approvati: è l'utente ad autorizzarlo per la pipeline.
+    """
+    bot = get_bot(bot_id)
+    if bot is None:
+        raise ValueError("Bot non trovato.")
+    task = (prompt or "").strip()
+    if not task:
+        raise ValueError("Compito del bot vuoto.")
+    with runtime.config_lock:
+        active_config = dict(runtime.config)
+    if not active_config.get("api_key"):
+        return {"ok": False, "error": "Configura un provider AI prima di usare i bot."}
+    active_config["bot"] = bot
+    terminal = bot["tools"].get("terminal") if allow_terminal is None else bool(allow_terminal)
+    active_config["terminal_enabled"] = bool(terminal)
+    active_config["local_terminal"] = False
+    if terminal:
+        active_config["approval_mode"] = "auto"
+    active_config["app_tools_enabled"] = bool(bot["tools"].get("app_tools", True))
+    workspace = active_config.get("workspace") or str(runtime.APP_DIR)
+    job_id = uuid.uuid4().hex
+    now = time.time()
+    with runtime.chat_jobs_lock:
+        runtime.chat_jobs[job_id] = {
+            "status": "running",
+            "created_at": now,
+            "started_at": now,
+            "updated_at": now,
+            "tool_events": [],
+            "workspace": workspace,
+            "approved": None,
+            "ephemeral": True,
+            "provider": active_config.get("provider"),
+            "model": active_config.get("model"),
+        }
+    try:
+        runtime.run_chat_job(
+            job_id, [{"role": "user", "content": task}], active_config
+        )
+    except Exception as error:  # noqa: BLE001 - l'errore torna alla pipeline
+        with runtime.chat_jobs_lock:
+            runtime.chat_jobs.pop(job_id, None)
+        return {"ok": False, "error": str(error)}
+    with runtime.chat_jobs_lock:
+        job = runtime.chat_jobs.pop(job_id, {}).copy()
+    if job.get("status") != "complete":
+        return {
+            "ok": False,
+            "error": job.get("error") or "Il bot non ha completato il lavoro.",
+        }
+    reply = (job.get("reply") or "").strip()
+    if not reply:
+        return {"ok": False, "error": "Il bot non ha risposto."}
+    _record_run(bot_id, "ok", reply, scheduled=False)
+    return {
+        "ok": True,
+        "reply": reply,
+        "tool_events": job.get("tool_events") or [],
+    }
+
+
 def _start_run(bot_id, scheduled=False):
     thread = threading.Thread(
         target=_run_bot,

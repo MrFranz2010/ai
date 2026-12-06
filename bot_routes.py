@@ -1,5 +1,6 @@
 """Rotte dei bot NOKK, condivise dai due rami web."""
 
+import bot_pipelines
 from bots import (
     delete_bot, list_bots, run_bot_now, save_bot, templates,
 )
@@ -26,3 +27,17 @@ def handle_bots(handler, data):
         "bots": saved,
         "templates": templates(),
     })
+
+
+def handle_bot_pipelines(handler, data):
+    """Crea, avanza o elimina una pipeline tra bot."""
+    action = data.get("action") or "create"
+    if action == "create":
+        bot_pipelines.create_pipeline(data)
+    elif action == "choose":
+        bot_pipelines.advance_pipeline(data.get("id"), data.get("choice"))
+    elif action == "delete":
+        bot_pipelines.delete_pipeline(data.get("id"))
+    else:
+        raise ValueError("Azione pipeline non supportata.")
+    handler._send_json(200, {"ok": True, **bot_pipelines.payload()})

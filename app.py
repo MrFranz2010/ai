@@ -173,6 +173,7 @@ from config_service import (
 )
 
 import bots
+import bot_pipelines
 import camera_service
 import globe_service
 import google_calendar
@@ -183,7 +184,7 @@ import search_service
 import weather_service
 
 for _feature_module in (
-    bots, camera_service, globe_service, google_calendar,
+    bots, bot_pipelines, camera_service, globe_service, google_calendar,
     config_service, provider_service, search_service, telegram_service, weather_service,
 ):
     _feature_module.runtime = _runtime()
@@ -239,6 +240,7 @@ POST_PATH_PERMISSIONS = {
     "/api/users": "users",
     "/api/chat/compact": "chat",
     "/api/bots": "chat",
+    "/api/bot-pipelines": "chat",
 }
 GET_PATH_PERMISSIONS = {
     "/api/users": "users",
@@ -249,6 +251,7 @@ GET_PATH_PERMISSIONS = {
     "/api/telegram": "integrations",
     "/api/env": "settings",
     "/api/bots": "chat",
+    "/api/bot-pipelines": "chat",
 }
 
 
@@ -394,6 +397,8 @@ TELEGRAM_BOT_COMMANDS = (
     {"command": "data", "description": "Data e ora correnti"},
     {"command": "compiti", "description": "Compiti e verifiche aperte"},
     {"command": "nuova", "description": "Azzera la chat e riparte da zero"},
+    {"command": "pipeline", "description": "Pipeline tra bot: idee, sviluppo, report"},
+    {"command": "scegli", "description": "Scegli l'idea da sviluppare"},
 )
 TELEGRAM_WEEKDAYS = (
     "lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato",
@@ -1531,18 +1536,6 @@ def create_self_update_pull_request(title, body="", changes=None):
     }
 
 
-
-
-
-
-
-
-
-
-
-
-
-
 def public_environment():
     with environment_lock:
         return env_service.public_snapshot(environment_values)
@@ -1939,26 +1932,6 @@ def save_google_calendar_file(new_config):
     save_json_file(GOOGLE_CALENDAR_FILE, new_config)
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def update_google_calendar_settings(data):
     if not isinstance(data, dict):
         raise ValueError("Impostazioni Google Calendar non valide.")
@@ -2315,18 +2288,6 @@ def _transcription_request(provider, api_key, model, audio, mime_type, base_url)
         },
         method="POST",
     ), endpoint
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def extract_reply(provider, response):
@@ -3909,24 +3870,6 @@ OVERPASS_ENDPOINTS = (
 )
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 # adsb.lol and adsb.fi answer with the same readsb rows. Both cap the calls per
 # day, so one of them running out is the normal case, not an outage.
 GLOBE_PLANE_SOURCES = (
@@ -4056,24 +3999,6 @@ CAMERA_LIVE_SECONDS = 18
 CAMERA_LIVE_GOOD_SECONDS = 1800
 CAMERA_LIVE_BROKEN_SECONDS = 300
 camera_live = {}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 # Watching a camera: the viewer asks again and again, and the answer is only
@@ -4575,6 +4500,11 @@ def _handle_telegram_update(update):
                 chat["id"],
                 "Chat collegata a NOKK. Ora puoi scrivermi qui in privato.",
             )
+        return
+
+    pipeline_reply = bot_pipelines.telegram_reply(text)
+    if pipeline_reply is not None:
+        _send_telegram_message(bot["token"], chat["id"], pipeline_reply)
         return
 
     command = text.strip().split(maxsplit=1)[0].split("@", 1)[0].casefold()

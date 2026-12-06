@@ -9,6 +9,7 @@ from pathlib import Path
 
 CORE_FILES = (
     "attachments.py",
+    "bot_pipelines.py",
     "bot_routes.py",
     "bots.py",
     "camera_service.py",
@@ -27,6 +28,7 @@ CORE_FILES = (
     "tool_registry.py",
     "web_static.py",
     "tests/test_architecture.py",
+    "tests/test_bot_pipelines.py",
 )
 
 
