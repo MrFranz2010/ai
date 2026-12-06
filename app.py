@@ -156,6 +156,7 @@ from briefing import build_briefing
 from calendar_import import parse_ics, merge_events
 from home_assistant_service import request as _home_assistant_request
 from image_service import generate_image
+import env_service
 from user_memory import validate_memories
 from usage_service import normalize_usage, estimate_usage, add_to_day, validate_usage
 from push_service import generate_vapid, public_key_from_private, send_push
@@ -238,6 +239,7 @@ POST_PATH_PERMISSIONS = {
     "/api/api-keys": "integrations",
     "/api/maintenance": "updates",
     "/api/provider-test": "connection",
+    "/api/env": "settings",
     "/api/password": "security",
     "/api/users": "users",
     "/api/chat/compact": "chat",
@@ -249,6 +251,7 @@ GET_PATH_PERMISSIONS = {
     "/api/doctor": "updates",
     "/api/api-keys": "integrations",
     "/api/telegram": "integrations",
+    "/api/env": "settings",
 }
 
 
@@ -804,6 +807,9 @@ PLANNER_FILE = CONFIG_FILE.with_name("planner.json")
 USAGE_FILE = CONFIG_FILE.with_name("usage.json")
 PUSH_FILE = CONFIG_FILE.with_name("push.json")
 TELEGRAM_FILE = CONFIG_FILE.with_name("telegram.json")
+ENVIRONMENT_FILE = CONFIG_FILE.with_name("env.json")
+environment_values = env_service.load_env_file(ENVIRONMENT_FILE)
+environment_lock = threading.Lock()
 GOOGLE_CALENDAR_FILE = CONFIG_FILE.with_name("google_calendar.json")
 API_FILE = CONFIG_FILE.with_name("api.json")
 HUB_FILE = CONFIG_FILE.with_name("hub.json")
@@ -1158,32 +1164,6 @@ def collect_models(provider, model, models=None):
 
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 class _PageTextParser(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
@@ -1352,6 +1332,26 @@ def fetch_url(url, max_chars=DEFAULT_FETCH_CHARS):
 
 
 
+
+
+def public_environment():
+    with environment_lock:
+        return env_service.public_snapshot(environment_values)
+
+
+def save_environment(data):
+    if not isinstance(data, dict):
+        raise ValueError("Dati della variabile non validi.")
+    with environment_lock:
+        previous = set(environment_values)
+        updated = env_service.update_value(
+            environment_values, data.get("name"), data.get("value", "")
+        )
+        save_json_file(ENVIRONMENT_FILE, env_service.document(updated))
+        env_service.apply_environment(updated, remove=previous - set(updated))
+        environment_values.clear()
+        environment_values.update(updated)
+        return env_service.public_snapshot(environment_values)
 
 
 def save_json_file(path, data):

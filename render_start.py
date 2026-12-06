@@ -4,11 +4,35 @@ import re
 import threading
 from http.server import ThreadingHTTPServer
 
+from env_service import (
+    apply_environment, default_env_file, load_env_file, values_from_document,
+)
+from supabase_store import MISSING, SupabaseJSONStore
+
+# Le variabili gestite dalla pagina Ambiente vanno applicate prima di importare
+# app: alcuni moduli leggono os.environ durante l'importazione.
+_BOOTSTRAP_STORAGE = SupabaseJSONStore.from_environment()
+_env_document = (
+    _BOOTSTRAP_STORAGE.load("env.json")
+    if _BOOTSTRAP_STORAGE is not None else MISSING
+)
+if _env_document is MISSING:
+    _env_startup = (
+        {} if _BOOTSTRAP_STORAGE is not None
+        else load_env_file(default_env_file())
+    )
+else:
+    _env_startup = values_from_document(_env_document)
+apply_environment(_env_startup)
+
 import app
 import user_memory
 import web_auth
 from search import make_document
-from supabase_store import MISSING, SupabaseJSONStore
+
+with app.environment_lock:
+    app.environment_values.clear()
+    app.environment_values.update(_env_startup)
 
 
 USERNAME = os.environ.get("APP_USERNAME", "")
@@ -102,7 +126,7 @@ def config_from_state(saved):
 
 
 def _configure_supabase_storage():
-    storage = SupabaseJSONStore.from_environment()
+    storage = _BOOTSTRAP_STORAGE or SupabaseJSONStore.from_environment()
     if storage is None:
         print("Supabase storage is not configured; using local JSON files.")
         return None

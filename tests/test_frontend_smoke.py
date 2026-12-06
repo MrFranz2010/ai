@@ -82,6 +82,9 @@ class StubHandler(SimpleHTTPRequestHandler):
                 "workflows": [],
             })
             return
+        if path == "/api/env":
+            self._json(200, {"variables": [], "count": 0})
+            return
         if path == "/api/telegram":
             self._json(200, {"configured": False, "authorized_chats": 0})
             return

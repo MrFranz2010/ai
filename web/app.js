@@ -217,6 +217,11 @@ const homeAssistantTokenInput = document.querySelector("#home-assistant-token");
 const imageModelInput = document.querySelector("#image-model");
 const imageBaseUrlInput = document.querySelector("#image-base-url");
 const imageApiKeyInput = document.querySelector("#image-api-key");
+const environmentStatus = document.querySelector("#environment-status");
+const environmentList = document.querySelector("#environment-list");
+const environmentNameInput = document.querySelector("#environment-name");
+const environmentValueInput = document.querySelector("#environment-value");
+const environmentSaveButton = document.querySelector("#environment-save");
 const alertsDiskInput = document.querySelector("#alerts-disk-percent");
 const alertsMemoryInput = document.querySelector("#alerts-memory-percent");
 const weatherEnabledInput = document.querySelector("#weather-enabled");
@@ -666,6 +671,7 @@ async function loadOllamaModels() {
 const SETTINGS_TAB_PERMISSION = {
   connection: "connection",
   images: "settings",
+  environment: "settings",
   personality: "settings",
   voice: "settings",
   appearance: "settings",
@@ -3956,6 +3962,62 @@ window.setInterval(() => {
   if (!document.hidden) refreshWeather();
 }, 15 * 60 * 1000);
 
+function renderEnvironment(snapshot) {
+  const variables = Array.isArray(snapshot?.variables) ? snapshot.variables : [];
+  environmentList.replaceChildren();
+  if (!variables.length) {
+    const empty = document.createElement("li");
+    empty.className = "activity-empty";
+    empty.textContent = "Nessuna variabile gestita dall'interfaccia.";
+    environmentList.append(empty);
+  }
+  for (const variable of variables) {
+    const item = document.createElement("li");
+    const label = document.createElement("span");
+    label.textContent = variable.name;
+    const state = document.createElement("small");
+    state.textContent = variable.configured ? "impostata" : "vuota";
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "telegram-action";
+    remove.textContent = "Rimuovi";
+    remove.addEventListener("click", () => {
+      saveEnvironmentVariable(variable.name, "").catch((error) => {
+        environmentStatus.textContent = error.message;
+      });
+    });
+    item.append(label, state, remove);
+    environmentList.append(item);
+  }
+  environmentStatus.textContent = variables.length
+    ? `${variables.length} variabili gestite · i valori restano sul server`
+    : "Nessuna variabile gestita dall'interfaccia.";
+}
+
+async function loadEnvironment() {
+  environmentStatus.textContent = "Caricamento delle variabili…";
+  try {
+    const response = await fetch("/api/env");
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Lettura non riuscita.");
+    renderEnvironment(result);
+  } catch (error) {
+    environmentStatus.textContent = error.message;
+  }
+}
+
+async function saveEnvironmentVariable(name, value) {
+  const response = await fetch("/api/env", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name, value }),
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || "Salvataggio non riuscito.");
+  environmentValueInput.value = "";
+  renderEnvironment(result);
+}
+
 async function loadConfig() {
   const response = await fetch("/api/config");
   if (!response.ok) throw new Error("Non riesco a leggere la configurazione.");
@@ -4602,6 +4664,19 @@ userRoleSelect?.addEventListener("change", () => renderUserPermissions());
 userSaveButton?.addEventListener("click", () => void saveUser());
 userResetButton?.addEventListener("click", resetUserForm);
 
+document.querySelector("#settings-tab-environment")?.addEventListener("click", () => {
+  loadEnvironment();
+});
+environmentSaveButton?.addEventListener("click", () => {
+  const name = environmentNameInput.value.trim();
+  if (!name) {
+    environmentStatus.textContent = "Scrivi il nome della variabile.";
+    return;
+  }
+  saveEnvironmentVariable(name, environmentValueInput.value).catch((error) => {
+    environmentStatus.textContent = error.message;
+  });
+});
 document.querySelector("#settings-tab-users")?.addEventListener("click", () => {
   void loadUsers();
 });

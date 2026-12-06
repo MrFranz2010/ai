@@ -301,15 +301,18 @@
                 <button class="settings-tab" id="settings-tab-updates" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-updates" data-settings-tab="updates" tabindex="-1">
                   <span class="section-index">13</span><span>Aggiornamenti<small>Riavvia e aggiorna NOKK</small></span>
                 </button>
+                <button class="settings-tab" id="settings-tab-environment" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-environment" data-settings-tab="environment" tabindex="-1">
+                  <span class="section-index">14</span><span>Ambiente<small>Variabili di processo</small></span>
+                </button>
                 <button class="settings-tab" id="settings-tab-activity" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-activity" data-settings-tab="activity" tabindex="-1">
-                  <span class="section-index">14</span><span>Attività<small>Job e procedure in background</small></span>
+                  <span class="section-index">15</span><span>Attività<small>Job e procedure in background</small></span>
                 </button>
                 <p class="settings-group" role="presentation">Accesso</p>
                 <button class="settings-tab" id="settings-tab-security" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-security" data-settings-tab="security" tabindex="-1">
-                  <span class="section-index">15</span><span>Sicurezza<small>Password e accessi</small></span>
+                  <span class="section-index">16</span><span>Sicurezza<small>Password e accessi</small></span>
                 </button>
                 <button class="settings-tab" id="settings-tab-users" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-users" data-settings-tab="users" tabindex="-1">
-                  <span class="section-index">16</span><span>Utenti<small>Ruoli e permessi</small></span>
+                  <span class="section-index">17</span><span>Utenti<small>Ruoli e permessi</small></span>
                 </button>
               </div>
               <div class="settings-panels">
@@ -665,6 +668,21 @@
                       <button class="telegram-action" id="doctor-run" type="button">Esegui diagnostica</button>
                     </div>
                     <ul class="activity-list" id="doctor-checks"></ul>
+                  </div>
+                </section>
+                <section class="settings-panel" id="settings-panel-environment" role="tabpanel" aria-labelledby="settings-tab-environment" data-settings-panel="environment" hidden>
+                  <div class="voice-settings">
+                    <p class="voice-settings-title">Variabili d'ambiente</p>
+                    <p class="telegram-status" id="environment-status" role="status">Caricamento delle variabili…</p>
+                    <ul class="activity-list" id="environment-list"></ul>
+                    <label for="environment-name">Nome</label>
+                    <input id="environment-name" type="text" maxlength="64" autocomplete="off" placeholder="SERPER_API_KEY">
+                    <label for="environment-value">Valore</label>
+                    <input id="environment-value" type="password" maxlength="8192" autocomplete="off" placeholder="Nuovo valore">
+                    <div class="telegram-actions">
+                      <button class="telegram-action" id="environment-save" type="button">Salva variabile</button>
+                    </div>
+                    <p class="field-help">Scrivi il nome di una variabile per aggiungerla o sostituirne il valore. Lascia il valore vuoto per rimuoverla. I valori restano sul server e non vengono mai restituiti al browser; alcune variabili vengono lette all'avvio e richiedono un riavvio di NOKK.</p>
                   </div>
                 </section>
                 <section class="settings-panel" id="settings-panel-security" role="tabpanel" aria-labelledby="settings-tab-security" data-settings-panel="security" hidden>

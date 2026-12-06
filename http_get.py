@@ -75,6 +75,9 @@ def dispatch_get(self, runtime):
             }
         self._send_json(200, status)
         return
+    if self.path == "/api/env":
+        self._send_json(200, runtime.public_environment())
+        return
     if self.path == "/api/config":
         with runtime.config_lock:
             public_config = {
