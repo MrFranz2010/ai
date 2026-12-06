@@ -217,6 +217,37 @@
       listView.append(chips);
     }
 
+    const browserButton = make(
+      "button", "bots-create", "🌐 Abilita browser ai bot (Playwright MCP)",
+    );
+    browserButton.type = "button";
+    browserButton.title =
+      "Aggiunge il server MCP Playwright, così i bot possono aprire e "
+      + "controllare pagine web. Serve Node e il permesso Plugin.";
+    browserButton.addEventListener("click", async () => {
+      if (!window.confirm(
+        "Aggiungere il server MCP Playwright? I bot potranno aprire e "
+        + "controllare pagine web con un browser. Serve Node e il permesso Plugin.",
+      )) return;
+      try {
+        await request("/api/mcp", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "add",
+            name: "playwright",
+            command: "npx",
+            args: ["-y", "@playwright/mcp@latest"],
+            enabled: true,
+          }),
+        });
+        say("Browser aggiunto: i bot lo useranno dalla prossima richiesta.");
+      } catch (error) {
+        say(`Browser non aggiunto: ${error.message}`);
+      }
+    });
+    listView.append(browserButton);
+
     if (activeBot()) {
       const runs = activeBot().runs || [];
       listView.append(make("p", "bots-label", "Ultimi controlli"));
