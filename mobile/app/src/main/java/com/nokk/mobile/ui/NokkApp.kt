@@ -19,6 +19,7 @@ import android.content.Intent
 import com.nokk.mobile.data.Bot
 import com.nokk.mobile.data.BotTemplate
 import com.nokk.mobile.data.Pipeline
+import com.nokk.mobile.data.Providers
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -1613,6 +1614,8 @@ private fun SettingsScreen(state: UiState, viewModel: ChatViewModel) {
             )
         }
 
+        ProviderCard(state, viewModel)
+
         SettingsCard {
             SettingsRow(
                 icon = { Icon(Icons.Filled.Face, contentDescription = null) },
@@ -1742,6 +1745,213 @@ private fun SettingsScreen(state: UiState, viewModel: ChatViewModel) {
             Text("Esci da questo telefono")
         }
         Spacer(Modifier.height(8.dp))
+    }
+}
+
+@Composable
+private fun ProviderCard(state: UiState, viewModel: ChatViewModel) {
+    val loaded = state.provider.isNotBlank()
+    val startProvider = state.provider.ifBlank { "openai" }
+    var provider by remember(loaded) { mutableStateOf(startProvider) }
+    var model by remember(loaded) {
+        mutableStateOf(state.providerModel.ifBlank { Providers.modelFor(startProvider) })
+    }
+    var apiUrl by remember(loaded) { mutableStateOf(state.providerBaseUrl) }
+    var apiKey by remember { mutableStateOf("") }
+    var showProviders by remember { mutableStateOf(false) }
+    var showModels by remember { mutableStateOf(false) }
+    val option = Providers.byId(provider)
+    val keyOptional = option?.keyOptional == true
+    val hasSavedKey = provider in state.providerConfiguredProviders
+
+    LaunchedEffect(state.providerNotice) {
+        if (state.providerNotice != null) apiKey = ""
+    }
+
+    SettingsCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "Connessione AI",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    "Provider, modello e chiave: le stesse impostazioni del pannello web.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (state.providerLoading) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            }
+        }
+        if (state.provider.isNotBlank()) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "In uso: ${Providers.label(state.provider)} · ${state.providerModel}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        Spacer(Modifier.height(10.dp))
+        Box {
+            OutlinedButton(
+                onClick = { showProviders = true },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    "Provider: ${Providers.label(provider)}",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            DropdownMenu(expanded = showProviders, onDismissRequest = { showProviders = false }) {
+                Providers.all.forEach { item ->
+                    DropdownMenuItem(
+                        text = { Text(item.label) },
+                        onClick = {
+                            showProviders = false
+                            provider = item.id
+                            model = Providers.modelFor(item.id, state.providerModels)
+                            apiKey = ""
+                        },
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+        Box {
+            OutlinedTextField(
+                value = model,
+                onValueChange = { model = it.take(120) },
+                label = { Text("Modello") },
+                placeholder = { Text(option?.defaultModel.orEmpty().ifBlank { "es. gpt-4o-mini" }) },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+                trailingIcon = if (state.providerCheckedModels.isEmpty()) {
+                    null
+                } else {
+                    {
+                        IconButton(onClick = { showModels = true }) {
+                            Icon(Icons.Filled.Search, contentDescription = "Scegli tra i modelli disponibili")
+                        }
+                    }
+                },
+            )
+            DropdownMenu(expanded = showModels, onDismissRequest = { showModels = false }) {
+                state.providerCheckedModels.take(60).forEach { name ->
+                    DropdownMenuItem(
+                        text = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        onClick = {
+                            showModels = false
+                            model = name
+                        },
+                    )
+                }
+            }
+        }
+
+        if (Providers.needsBaseUrl(provider)) {
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = apiUrl,
+                onValueChange = { apiUrl = it.take(300) },
+                label = { Text("Indirizzo API") },
+                placeholder = {
+                    Text(
+                        if (provider == "ollama") {
+                            "http://localhost:11434/v1"
+                        } else {
+                            "https://api.example.com/v1"
+                        },
+                    )
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = apiKey,
+            onValueChange = { apiKey = it },
+            label = { Text("Chiave API") },
+            placeholder = {
+                Text(
+                    when {
+                        keyOptional -> "Non richiesta: Ollama gira in locale"
+                        hasSavedKey -> "Chiave salvata · lascia vuoto per mantenerla"
+                        else -> "Incolla la chiave API"
+                    },
+                )
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            "La chiave resta sul server e non viene mai rimandata al telefono.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = { viewModel.saveProvider(provider, model, apiUrl, apiKey) },
+                enabled = !state.providerSaving,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.weight(1f).height(48.dp),
+            ) {
+                if (state.providerSaving) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                } else {
+                    Text("Salva connessione", fontWeight = FontWeight.SemiBold)
+                }
+            }
+            OutlinedButton(
+                onClick = { viewModel.checkProvider(provider, model, apiUrl) },
+                enabled = !state.providerChecking,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.height(48.dp),
+            ) {
+                Text(if (state.providerChecking) "Verifico…" else "Verifica")
+            }
+        }
+
+        state.providerNotice?.let { message ->
+            Spacer(Modifier.height(6.dp))
+            Text(
+                message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.secondary,
+            )
+        }
+        state.providerCheck?.let { message ->
+            Spacer(Modifier.height(6.dp))
+            Text(
+                message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        state.providerError?.let { message ->
+            Spacer(Modifier.height(6.dp))
+            Text(
+                message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
     }
 }
 

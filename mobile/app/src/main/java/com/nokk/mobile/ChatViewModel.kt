@@ -10,8 +10,10 @@ import com.nokk.mobile.data.BotTemplate
 import com.nokk.mobile.data.isNewerVersion
 import com.nokk.mobile.data.ChatMessage
 import com.nokk.mobile.data.Pipeline
+import com.nokk.mobile.data.Providers
 import com.nokk.mobile.data.SessionExpired
 import com.nokk.mobile.data.normaliseBaseUrl
+import com.nokk.mobile.data.providerFormProblem
 import com.nokk.mobile.ui.ThemeChoice
 import com.nokk.mobile.widget.BotsWidget
 import com.nokk.mobile.widget.PipelineWidget
@@ -55,6 +57,19 @@ data class UiState(
     val updateDismissed: Boolean = false,
     val updateReady: java.io.File? = null,
     val theme: ThemeChoice = ThemeChoice.SYSTEM,
+    val provider: String = "",
+    val providerModel: String = "",
+    val providerBaseUrl: String = "",
+    val providerConfigured: Boolean = false,
+    val providerConfiguredProviders: Set<String> = emptySet(),
+    val providerModels: Map<String, String> = emptyMap(),
+    val providerLoading: Boolean = false,
+    val providerSaving: Boolean = false,
+    val providerChecking: Boolean = false,
+    val providerError: String? = null,
+    val providerNotice: String? = null,
+    val providerCheck: String? = null,
+    val providerCheckedModels: List<String> = emptyList(),
 )
 
 class ChatViewModel(app: Application) : AndroidViewModel(app) {
@@ -78,7 +93,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         _state.update { it.copy(updateChannel = prefs.updateChannel) }
-        if (prefs.loggedIn) refreshBots()
+        if (prefs.loggedIn) {
+            refreshBots()
+            loadProviderSettings()
+        }
         checkForUpdates(manual = false)
     }
 
@@ -160,6 +178,134 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setTab(tab: Int) {
         _state.update { it.copy(tab = tab) }
+        if (tab == 2) loadProviderSettings()
+    }
+
+    /** Legge provider, modello e provider configurati dal server. */
+    fun loadProviderSettings() {
+        val base = prefs.baseUrl.ifBlank { _state.value.baseUrl }
+        val current = _state.value
+        if (!current.loggedIn || base.isBlank() || current.providerLoading) return
+        _state.update { it.copy(providerLoading = true, providerError = null) }
+        viewModelScope.launch {
+            try {
+                val settings = client.providerSettings(base)
+                _state.update {
+                    it.copy(
+                        provider = settings.provider,
+                        providerModel = settings.model,
+                        providerBaseUrl = settings.baseUrl,
+                        providerConfigured = settings.configured,
+                        providerConfiguredProviders = settings.configuredProviders,
+                        providerModels = settings.models,
+                        providerLoading = false,
+                        providerError = null,
+                    )
+                }
+            } catch (expired: SessionExpired) {
+                expireSession()
+            } catch (error: Exception) {
+                _state.update {
+                    it.copy(
+                        providerLoading = false,
+                        providerError = error.message ?: "Configurazione non disponibile.",
+                    )
+                }
+            }
+        }
+    }
+
+    /** Salva la connessione AI: provider, modello, indirizzo e chiave (se scritta). */
+    fun saveProvider(provider: String, model: String, apiUrl: String, apiKey: String) {
+        val current = _state.value
+        if (current.providerSaving) return
+        val problem = providerFormProblem(provider, model, apiKey, current.providerConfiguredProviders)
+        if (problem != null) {
+            _state.update { it.copy(providerError = problem, providerNotice = null) }
+            return
+        }
+        val base = prefs.baseUrl.ifBlank { current.baseUrl }
+        if (base.isBlank()) {
+            _state.update { it.copy(providerError = "Accedi al server prima di salvare.") }
+            return
+        }
+        _state.update {
+            it.copy(
+                providerSaving = true,
+                providerError = null,
+                providerNotice = null,
+                providerCheck = null,
+                providerCheckedModels = emptyList(),
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val saved = client.saveProvider(base, provider, model, apiUrl, apiKey)
+                _state.update {
+                    it.copy(
+                        providerSaving = false,
+                        provider = saved.provider,
+                        providerModel = saved.model,
+                        providerBaseUrl = saved.baseUrl,
+                        providerConfigured = saved.configured,
+                        providerConfiguredProviders = saved.configuredProviders,
+                        providerModels = saved.models,
+                        providerNotice = "Connessione salvata: NOKK usa ${Providers.label(saved.provider)} · ${saved.model}.",
+                        providerError = null,
+                    )
+                }
+            } catch (expired: SessionExpired) {
+                expireSession()
+            } catch (error: Exception) {
+                _state.update {
+                    it.copy(
+                        providerSaving = false,
+                        providerError = error.message ?: "Configurazione non salvata.",
+                    )
+                }
+            }
+        }
+    }
+
+    /** Verifica la connessione e scarica l'elenco modelli del provider. */
+    fun checkProvider(provider: String, model: String, apiUrl: String) {
+        val current = _state.value
+        if (current.providerChecking) return
+        val base = prefs.baseUrl.ifBlank { current.baseUrl }
+        if (base.isBlank()) {
+            _state.update { it.copy(providerError = "Accedi al server prima di verificare.") }
+            return
+        }
+        _state.update {
+            it.copy(
+                providerChecking = true,
+                providerError = null,
+                providerNotice = null,
+                providerCheck = null,
+                providerCheckedModels = emptyList(),
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val result = client.testProvider(base, provider, model, apiUrl)
+                _state.update {
+                    it.copy(
+                        providerChecking = false,
+                        providerCheck = result.message,
+                        providerCheckedModels = result.models,
+                    )
+                }
+            } catch (expired: SessionExpired) {
+                expireSession()
+            } catch (error: Exception) {
+                _state.update {
+                    it.copy(
+                        providerChecking = false,
+                        providerError = error.message ?: "Verifica non riuscita.",
+                    )
+                }
+            }
+        }
     }
 
     fun setBotSection(section: Int) {

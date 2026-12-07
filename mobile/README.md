@@ -25,12 +25,17 @@ App Android nativa per NOKK e i suoi bot. Vive solo su questo ramo
   risposta con i pulsanti Apri chat / Bot; `NOKK · bot` elenca i primi bot
   con le scorciatoie Apri bot e Nuovo bot; `NOKK · pipeline` mostra topic e
   stato della pipeline più recente. Si aggiornano quando l'app cambia i dati.
+- **Connessione AI**: da *Impostazioni → Connessione AI* cambi provider e
+  modello, l'indirizzo API (endpoint compatibili OpenAI e Ollama) e la chiave,
+  come dal pannello web. Il pulsante *Verifica* controlla chiave e indirizzo e
+  propone l'elenco modelli del provider. Le chiavi restano sul server: il
+  telefono non le riceve mai indietro.
 - **Tema**: *Segui sfondo* prende i colori dello sfondo del telefono
   (Material You, Android 12+), gli altri sono palette fisse: Nokk (viola e
   turchese, scuro), Ametista, Oceano, Foresta e Sabbia (chiaro). Si sceglie da
   Impostazioni, resta salvato e cambia anche le icone di sistema.
-- **Impostazioni** a schede: account e server, tema, bot, widget, condivisione,
-  approvazioni e uscita.
+- **Impostazioni** a schede: account e server, tema, connessione AI, bot,
+  widget, condivisione, approvazioni e uscita.
 - **Condivisione dal telefono**: *Condividi → NOKK* da qualsiasi app (testo e
   link) e *NOKK* nel menu del testo selezionato (`ACTION_PROCESS_TEXT`).
   Il testo arriva già scritto nella chat, non viene inviato da solo.

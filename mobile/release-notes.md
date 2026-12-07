@@ -1,7 +1,7 @@
-NOKK Mobile 1.4
+NOKK Mobile 1.5
 
-- La casella di scrittura resta sempre visibile sopra la tastiera: niente più vista bloccata quando scrivi a NOKK (vale anche per login e modulo bot).
-- Nuovi temi: Segui sfondo (colori dello sfondo del telefono, Android 12+), Nokk, Ametista, Oceano, Foresta e Sabbia chiaro. Il tema si sceglie da Impostazioni e resta salvato.
-- Icone di sistema chiare o scure in base al tema.
+- Nuova sezione Impostazioni → Connessione AI: scegli provider e modello, cambia l'indirizzo API (per endpoint compatibili OpenAI e Ollama) e aggiorna la chiave, come dal pannello web. Le chiavi restano sul server.
+- Pulsante Verifica: controlla chiave e indirizzo e propone l'elenco modelli del provider.
+- Tastiera che non copre più la casella di scrittura e temi (Segui sfondo, Nokk, Ametista, Oceano, Foresta, Sabbia) restano dalla 1.4.
 
-Importante: questa versione usa una chiave di firma stabile. Le versioni precedenti erano firmate con una chiave diversa, quindi se hai già NOKK 1.3 installata devi disinstallarla una volta sola e installare questa. Dalla 1.4 in poi gli aggiornamenti si installano sopra senza perdere chat, bot e sessione.
+Installa sopra la versione precedente: chat, bot e sessione restano.

@@ -343,6 +343,107 @@ class NokkClient(private val prefs: NokkPrefs) {
         }
     }
 
+    /** Provider, modello e provider già configurati; le chiavi restano sul server. */
+    suspend fun providerSettings(baseUrl: String): ProviderSettings {
+        val request = Request.Builder()
+            .url("${normaliseBaseUrl(baseUrl)}/api/config")
+            .header("Accept", "application/json")
+            .build()
+        val (code, payload) = call(request)
+        if (code == 401) throw SessionExpired()
+        if (code !in 200..299) {
+            throw IllegalStateException(
+                payload.optString("error").ifBlank { "Configurazione non disponibile (codice $code)." },
+            )
+        }
+        val providers = mutableSetOf<String>()
+        payload.optJSONArray("configured_providers")?.let { array ->
+            for (index in 0 until array.length()) {
+                val id = array.optString(index)
+                if (id.isNotEmpty()) providers.add(id)
+            }
+        }
+        val models = mutableMapOf<String, String>()
+        payload.optJSONObject("models")?.let { objectJson ->
+            for (key in objectJson.keys()) models[key] = objectJson.optString(key)
+        }
+        return ProviderSettings(
+            provider = payload.optString("provider"),
+            model = payload.optString("model"),
+            baseUrl = payload.optString("base_url"),
+            configured = payload.optBoolean("configured", false),
+            configuredProviders = providers,
+            models = models,
+        )
+    }
+
+    /**
+     * Salva provider, modello, indirizzo e (se scritta) la chiave API. Il server
+     * conserva il resto della configurazione: si inviano solo questi campi.
+     */
+    suspend fun saveProvider(
+        baseUrl: String,
+        provider: String,
+        model: String,
+        apiUrl: String,
+        apiKey: String,
+    ): ProviderSettings {
+        val body = JSONObject()
+            .put("provider", provider)
+            .put("model", model.trim())
+            .put("base_url", apiUrl.trim())
+        if (apiKey.isNotBlank()) body.put("api_key", apiKey.trim())
+        val request = Request.Builder()
+            .url("${normaliseBaseUrl(baseUrl)}/api/config")
+            .header("Accept", "application/json")
+            .post(body.toString().toRequestBody(jsonType))
+            .build()
+        val (code, payload) = call(request)
+        if (code == 401) throw SessionExpired()
+        if (code !in 200..299) {
+            throw IllegalStateException(
+                payload.optString("error").ifBlank { "Configurazione non salvata (codice $code)." },
+            )
+        }
+        return providerSettings(baseUrl)
+    }
+
+    /** Verifica chiave e indirizzo leggendo l'elenco modelli, senza usare token. */
+    suspend fun testProvider(
+        baseUrl: String,
+        provider: String,
+        model: String,
+        apiUrl: String,
+    ): ProviderCheck {
+        val body = JSONObject()
+            .put("provider", provider)
+            .put("model", model.trim())
+            .put("base_url", apiUrl.trim())
+        val request = Request.Builder()
+            .url("${normaliseBaseUrl(baseUrl)}/api/provider-test")
+            .header("Accept", "application/json")
+            .post(body.toString().toRequestBody(jsonType))
+            .build()
+        val (code, payload) = call(request)
+        if (code == 401) throw SessionExpired()
+        if (code !in 200..299) {
+            throw IllegalStateException(
+                payload.optString("error").ifBlank { "Verifica non riuscita (codice $code)." },
+            )
+        }
+        val models = mutableListOf<String>()
+        payload.optJSONArray("models")?.let { array ->
+            for (index in 0 until array.length()) {
+                val name = array.optString(index)
+                if (name.isNotEmpty()) models.add(name)
+            }
+        }
+        return ProviderCheck(
+            message = payload.optString("message").ifBlank { "Connessione riuscita." },
+            models = models,
+        )
+    }
+
     suspend fun pipelines(baseUrl: String): List<Pipeline> {
         val request = Request.Builder()
             .url("${normaliseBaseUrl(baseUrl)}/api/bot-pipelines")
