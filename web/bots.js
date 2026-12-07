@@ -22,6 +22,8 @@
   let pipelineView = null;
   let pipelines = [];
   let pipelineTimer = null;
+  let searchTerm = "";
+  let toolbarCount = null;
 
   function readSelected() {
     try {
@@ -106,6 +108,99 @@
     return `${when} alle ${schedule.time}`;
   }
 
+  function relativeTime(value) {
+    const moment = value ? new Date(value) : null;
+    if (!moment || Number.isNaN(moment.getTime())) return "mai";
+    const seconds = Math.round((Date.now() - moment.getTime()) / 1000);
+    if (seconds < 60) return "adesso";
+    if (seconds < 3600) return `${Math.round(seconds / 60)} min fa`;
+    if (seconds < 86400) return `${Math.round(seconds / 3600)} h fa`;
+    return `${Math.round(seconds / 86400)} g fa`;
+  }
+
+  function botSearch(bot) {
+    return [bot.name, bot.emoji, bot.role, scheduleLabel(bot)]
+      .join(" ")
+      .toLowerCase();
+  }
+
+  function copyText(text, done) {
+    const finish = () => say(done);
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(finish).catch(() => say("Copia non riuscita."));
+      return;
+    }
+    say("Copia non supportata da questo browser.");
+  }
+
+  function botCard(bot) {
+    const card = make("div", "bots-card");
+    card.classList.toggle("bots-card-active", bot.id === selectedId);
+    const main = make("button", "bots-card-main");
+    main.type = "button";
+    main.title = `Usa ${bot.name} in questa conversazione`;
+    main.addEventListener("click", () => selectBot(bot.id));
+
+    const avatar = make("span", "bots-avatar", bot.emoji || "🤖");
+    const body = make("span", "bots-card-body");
+    const nameRow = make("span", "bots-card-name");
+    nameRow.append(make("strong", "", bot.name));
+    if (bot.id === selectedId) {
+      nameRow.append(make("span", "bots-badge bots-badge-active", "Attivo"));
+    }
+    if ((bot.schedule || {}).enabled) {
+      nameRow.append(make("span", "bots-badge", "Auto"));
+    }
+    if ((bot.tools || {}).terminal) {
+      nameRow.append(make("span", "bots-badge bots-badge-warn", "Comandi"));
+    }
+    body.append(nameRow);
+    body.append(make("span", "bots-card-meta", scheduleLabel(bot)));
+    const runs = bot.runs || [];
+    if (runs.length) {
+      const last = runs[runs.length - 1];
+      body.append(make(
+        "span",
+        `bots-card-run ${last.status === "ok" ? "" : "bots-run-error"}`,
+        `Ultimo controllo ${relativeTime(last.at)}`,
+      ));
+    }
+    main.append(avatar, body);
+
+    const actions = make("div", "bots-card-actions");
+    const edit = make("button", "bots-card-action", "✎ Modifica");
+    edit.type = "button";
+    edit.addEventListener("click", () => openEditor(bot));
+    const run = make("button", "bots-card-action", "▶ Esegui");
+    run.type = "button";
+    run.title = "Avvia il bot adesso";
+    run.addEventListener("click", () => runBot(bot));
+    const duplicate = make("button", "bots-card-action", "⧉ Duplica");
+    duplicate.type = "button";
+    duplicate.title = "Crea una copia di questo bot";
+    duplicate.addEventListener("click", () => duplicateBot(bot));
+    actions.append(edit, run, duplicate);
+    card.append(main, actions);
+    return card;
+  }
+
+  async function duplicateBot(bot) {
+    if (!bot) return;
+    const copy = { ...bot, runs: [], name: `${String(bot.name).slice(0, 52)} (copia)` };
+    delete copy.id;
+    try {
+      applyPayload(await request("/api/bots", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "save", bot: copy }),
+      }));
+      renderList();
+      say(`Bot duplicato come «${copy.name}».`);
+    } catch (error) {
+      say(error.message);
+    }
+  }
+
   function selectBot(id) {
     writeSelected(id);
     updateChip();
@@ -159,6 +254,18 @@
     editorView.hidden = true;
     pipelineView = make("div", "bots-pipelines");
     pipelineView.hidden = true;
+    const toolbar = make("div", "bots-toolbar");
+    const search = document.createElement("input");
+    search.type = "search";
+    search.className = "bots-search";
+    search.placeholder = "Cerca un bot per nome o compito";
+    search.setAttribute("aria-label", "Cerca un bot");
+    search.addEventListener("input", () => {
+      searchTerm = search.value;
+      renderList();
+    });
+    toolbarCount = make("span", "bots-count", "0 bot");
+    toolbar.append(search, toolbarCount);
     panel.append(
       heading,
       make(
@@ -167,6 +274,7 @@
         "Un bot ha un compito stabile, una memoria propria e può controllare le cose da solo a un orario fisso.",
       ),
       statusLine,
+      toolbar,
       listView,
       editorView,
       pipelineView,
@@ -179,33 +287,27 @@
     listView.replaceChildren();
     editorView.hidden = true;
 
-    const none = make("button", "bots-row", "💬  Nessun bot · chat normale");
+    const term = searchTerm.trim().toLowerCase();
+    const visible = term
+      ? bots.filter((bot) => botSearch(bot).includes(term))
+      : bots;
+    if (toolbarCount) {
+      toolbarCount.textContent = bots.length === 1 ? "1 bot" : `${bots.length} bot`;
+    }
+
+    const none = make("button", "bots-row bots-row-normal", "💬  Nessun bot · chat normale");
     none.type = "button";
     none.classList.toggle("bots-row-active", !activeBot());
     none.addEventListener("click", () => selectBot(""));
     listView.append(none);
 
-    for (const bot of bots) {
-      const row = make("button", "bots-row");
-      row.type = "button";
-      row.classList.toggle("bots-row-active", bot.id === selectedId);
-      const title = make("span", "bots-row-title");
-      title.append(make("span", "bots-row-emoji", bot.emoji || "🤖"));
-      title.append(make("strong", "", bot.name));
-      row.append(title, make("span", "bots-row-meta", scheduleLabel(bot)));
-      const actionsCell = make("span", "bots-row-actions");
-      const edit = make("span", "bots-row-edit", "Modifica");
-      actionsCell.append(edit);
-      row.append(actionsCell);
-      row.addEventListener("click", (event) => {
-        if (event.target === edit) {
-          event.stopPropagation();
-          openEditor(bot);
-        } else {
-          selectBot(bot.id);
-        }
-      });
-      listView.append(row);
+    for (const bot of visible) {
+      listView.append(botCard(bot));
+    }
+    if (bots.length && !visible.length) {
+      listView.append(make(
+        "p", "bots-empty", `Nessun bot per «${searchTerm.trim()}».`,
+      ));
     }
 
     const create = make("button", "bots-create", "+ Nuovo bot");
@@ -260,14 +362,17 @@
 
     if (activeBot()) {
       const runs = activeBot().runs || [];
-      listView.append(make("p", "bots-label", "Ultimi controlli"));
+      listView.append(make("p", "bots-label", "Attività del bot attivo"));
       if (!runs.length) {
         listView.append(make("p", "bots-empty", "Il bot non è ancora partito."));
       } else {
         const runList = make("ul", "bots-runs");
         for (const run of runs.slice(-3).reverse()) {
           const item = make("li", `bots-run ${run.status === "ok" ? "" : "bots-run-error"}`);
-          item.append(make("span", "bots-run-time", String(run.at || "").replace("T", " ").slice(0, 16)));
+          item.append(make(
+            "span", "bots-run-time",
+            `${relativeTime(run.at)} · ${String(run.at || "").replace("T", " ").slice(0, 16)}`,
+          ));
           item.append(make("span", "bots-run-text", run.text || ""));
           runList.append(item);
         }
@@ -453,9 +558,11 @@
       pipelineStatus(pipeline),
     ));
     card.append(head);
+    card.append(pipelineSteps(pipeline));
     card.append(make(
       "p", "bots-hint",
-      `${names.idea || "Bot"} → ${names.build || "Bot"} → ${names.review || "Bot"}`,
+      `${names.idea || "Bot"} → ${names.build || "Bot"} → ${names.review || "Bot"}`
+      + ` · aggiornata ${relativeTime(pipeline.updated_at || pipeline.created_at)}`,
     ));
     if (pipeline.error) card.append(make("p", "bots-run-error", pipeline.error));
     if (pipeline.choice) {
@@ -499,8 +606,17 @@
       details.append(make("pre", "bots-pipeline-text", pipeline.report));
       card.append(details);
     }
+    const reportActions = make("div", "bots-card-actions");
+    if (pipeline.report) {
+      const copyReport = make("button", "bots-card-action", "⧉ Copia report");
+      copyReport.type = "button";
+      copyReport.addEventListener("click", () => copyText(pipeline.report, "Report copiato."));
+      reportActions.append(copyReport);
+    }
     const remove = make("button", "bots-delete", "Elimina");
     remove.type = "button";
+    reportActions.append(remove);
+    card.append(reportActions);
     remove.addEventListener("click", async () => {
       if (!window.confirm(`Eliminare la pipeline «${pipeline.topic}»?`)) return;
       try {
@@ -514,8 +630,29 @@
         say(error.message);
       }
     });
-    card.append(remove);
     return card;
+  }
+
+  function pipelineSteps(pipeline) {
+    const positions = {
+      ideas_running: 0,
+      choosing: 0,
+      build_running: 1,
+      review_running: 2,
+      done: 3,
+    };
+    const labels = ["Idee", "Sviluppo", "Revisione", "Report"];
+    const current = positions[pipeline.status];
+    const row = make("div", "bots-steps");
+    labels.forEach((label, position) => {
+      const step = make("span", "bots-step");
+      if (current !== undefined && position < current) step.classList.add("bots-step-done");
+      if (current === position) step.classList.add("bots-step-current");
+      step.append(make("span", "bots-step-dot", current !== undefined && position < current ? "✓" : String(position + 1)));
+      step.append(make("span", "bots-step-label", label));
+      row.append(step);
+    });
+    return row;
   }
 
   async function chooseIdea(pipeline, number) {
