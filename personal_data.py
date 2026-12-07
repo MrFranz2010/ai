@@ -1,0 +1,165 @@
+"""Dati personali per utente.
+
+La configurazione AI (provider, modello, chiave, prompt) è di chi la imposta:
+ogni utente può usare il proprio modello senza toccare quello degli altri.
+L'amministratore continua a usare la configurazione del server, che resta il
+valore predefinito per chi non ha ancora una configurazione personale.
+
+Tutto vive in un unico file `user_data.json` accanto alla configurazione, così
+anche l'hosting lo salva nello stesso posto dello stato dell'app.
+"""
+
+import contextvars
+import json
+import re
+import threading
+
+runtime = None
+
+_lock = threading.RLock()
+_cache = None
+_current_user = contextvars.ContextVar("nokk_user", default="")
+
+
+def set_current_user(username):
+    """Utente della richiesta in corso, letto da bot e pipeline."""
+    _current_user.set(username or "")
+
+
+def current_user():
+    return _current_user.get() or ""
+
+
+# Campi della configurazione che appartengono alla persona, non al server.
+PERSONAL_FIELDS = (
+    "provider", "model", "base_url", "api_key", "models",
+    "system_prompt", "wake_phrase", "transcribe_model", "wake_window_seconds",
+    "tts_auto_play", "notifications_enabled", "weather_enabled", "weather_city",
+    "alerts_enabled", "alerts_disk_percent", "alerts_memory_percent",
+    "auto_compact", "auto_compact_threshold", "briefing_enabled", "briefing_time",
+    "fallback_provider", "fallback_model",
+    "daily_token_budget", "context_token_budget",
+)
+
+
+def _path():
+    return runtime.CONFIG_FILE.with_name("user_data.json")
+
+
+def _safe(username):
+    return re.sub(r"[^A-Za-z0-9_.-]", "_", username or "")[:64]
+
+
+def _load_locked():
+    global _cache
+    if _cache is not None:
+        return _cache
+    try:
+        raw = json.loads(_path().read_text(encoding="utf-8"))
+    except (FileNotFoundError, OSError, ValueError, UnicodeDecodeError):
+        raw = {}
+    _cache = raw if isinstance(raw, dict) else {}
+    return _cache
+
+
+def reset_cache():
+    global _cache
+    with _lock:
+        _cache = None
+
+
+def _save_locked():
+    runtime.save_json_file(_path(), _cache or {})
+
+
+def personal(username):
+    """Configurazione personale salvata per l'utente (vuota se non c'è)."""
+    if not username:
+        return {}
+    with _lock:
+        entry = _load_locked().get(_safe(username))
+    if not isinstance(entry, dict):
+        return {}
+    config = entry.get("config")
+    return dict(config) if isinstance(config, dict) else {}
+
+
+def overlay(username):
+    """Solo i campi personali validi, pronti da sovrapporre alla configurazione."""
+    values = personal(username)
+    return {key: values[key] for key in PERSONAL_FIELDS if key in values}
+
+
+def save_personal(username, values):
+    """Salva i campi personali dell'utente, lasciando intatto il resto."""
+    if not username:
+        return
+    clean = {key: values[key] for key in PERSONAL_FIELDS if key in values}
+    with _lock:
+        data = _load_locked()
+        key = _safe(username)
+        entry = data.get(key)
+        if not isinstance(entry, dict):
+            entry = {}
+        config = entry.get("config")
+        config = dict(config) if isinstance(config, dict) else {}
+        config.update(clean)
+        entry["config"] = config
+        data[key] = entry
+        _save_locked()
+
+
+def planner(username):
+    """Piano personale salvato per l'utente (None se non esiste)."""
+    if not username:
+        return None
+    with _lock:
+        entry = _load_locked().get(_safe(username))
+    if not isinstance(entry, dict):
+        return None
+    saved = entry.get("planner")
+    return saved if isinstance(saved, dict) else None
+
+
+def save_planner(username, data):
+    """Salva il piano dell'utente accanto alla sua configurazione."""
+    if not username or not isinstance(data, dict):
+        return
+    with _lock:
+        entries = _load_locked()
+        key = _safe(username)
+        entry = entries.get(key)
+        if not isinstance(entry, dict):
+            entry = {}
+        entry["planner"] = data
+        entries[key] = entry
+        _save_locked()
+
+
+def data_username(user):
+    """Utente i cui dati personali usare; vuoto per amministratore o ospite."""
+    user = user or {}
+    username = user.get("username") or ""
+    if not username:
+        return ""
+    if user.get("role") == "admin":
+        return ""
+    if username == (getattr(runtime.AUTH, "username", "") or ""):
+        return ""
+    return username
+
+
+def effective_for(user):
+    """Configurazione effettiva per l'utente della richiesta in corso."""
+    username = data_username(user)
+    with runtime.config_lock:
+        base = runtime.config.copy()
+    return effective_config(username, base)
+
+
+def effective_config(username, base):
+    """Configurazione personale sopra quella del server (che resta il default)."""
+    merged = dict(base)
+    if username:
+        merged.update(overlay(username))
+    return merged

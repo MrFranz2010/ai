@@ -13,6 +13,8 @@ Lo stato vive sul server (``bot_pipelines.json``, la stessa astrazione di
 
 import json
 import re
+
+import personal_data
 import threading
 import uuid
 from datetime import datetime
@@ -97,6 +99,7 @@ def _normalise(item):
         clean[stage] = value[:MAX_STAGE_TEXT] if isinstance(value, str) else ""
     return {
         "id": item.get("id"),
+        "owner": str(item.get("owner") or "")[:64],
         "topic": str(item.get("topic") or "")[:MAX_TOPIC_LENGTH],
         "bots": {
             "idea": str((item.get("bots") or {}).get("idea") or ""),
@@ -119,9 +122,21 @@ def _normalise(item):
     }
 
 
+def _visible(pipeline):
+    """Un utente vede le proprie pipeline e quelle condivise del server."""
+    user = personal_data.current_user()
+    if not user:
+        return True
+    return (pipeline.get("owner") or "") in ("", user)
+
+
 def list_pipelines():
     with _lock:
-        return [dict(item) for item in _ensure_loaded_locked()]
+        return [
+            dict(item)
+            for item in _ensure_loaded_locked()
+            if _visible(item)
+        ]
 
 
 def get_pipeline(pipeline_id):
@@ -161,7 +176,10 @@ def create_pipeline(data):
         raise ValueError("Scrivi su cosa deve lavorare la pipeline.")
     if len(topic) > MAX_TOPIC_LENGTH:
         raise ValueError("L'argomento della pipeline è troppo lungo.")
+    user = personal_data.current_user()
     idea = _bot_or_error(data.get("idea_bot"), "Bot delle idee")
+    if user and (idea.get("owner") or "") not in ("", user):
+        raise ValueError("Bot delle idee: scegli un bot esistente.")
     build = _bot_or_error(data.get("build_bot"), "Bot dello sviluppo")
     review = _bot_or_error(data.get("review_bot"), "Bot della revisione")
     if len({idea["id"], build["id"], review["id"]}) != 3:
@@ -191,6 +209,7 @@ def create_pipeline(data):
             "stages": {"ideas": "", "build": "", "review": ""},
             "report": "",
             "error": "",
+            "owner": personal_data.current_user()[:64],
             "created_at": _now_iso(),
             "updated_at": _now_iso(),
         }
@@ -234,6 +253,9 @@ def delete_pipeline(pipeline_id):
         raise ValueError("Identificativo della pipeline non valido.")
     with _lock:
         saved = _ensure_loaded_locked()
+        target = next((item for item in saved if item["id"] == pipeline_id), None)
+        if target is not None and not _visible(target):
+            raise ValueError("Pipeline non trovata.")
         remaining = [item for item in saved if item["id"] != pipeline_id]
         if len(remaining) == len(saved):
             raise ValueError("Pipeline non trovata.")

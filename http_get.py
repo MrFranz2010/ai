@@ -12,6 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import bot_pipelines
 import nokk_workspace
+import personal_data
 from bot_routes import bots_payload
 from web_static import serve_static
 
@@ -145,6 +146,16 @@ def dispatch_get(self, runtime):
                 "image_configured": bool(runtime.config.get("image_model")),
                 "workflows": list(runtime.workflows),
             }
+        effective = self._effective_config()
+        public_config.update(
+            {
+                key: effective[key]
+                for key in personal_data.PERSONAL_FIELDS
+                if key in effective and key != "api_key"
+            }
+        )
+        public_config["configured"] = bool(effective.get("api_key"))
+        public_config["configured_providers"] = runtime.configured_providers(effective)
         self._send_json(200, public_config)
         return
     if self.path.split("?", 1)[0] == "/api/camera":
