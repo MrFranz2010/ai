@@ -363,6 +363,37 @@ def _configure_supabase_storage():
         app.hub_settings.update(load_hub())
 
     app.set_storage_user = set_storage_user
+
+    domain_files = {
+        "planner": "planner.json", "workflows": "workflows.json",
+        "usage": "usage.json", "push": "push.json",
+        "telegram": "telegram.json", "api": "api.json",
+        "calendar": "google_calendar.json", "hub": "hub.json",
+    }
+    domain_loaders = {
+        "planner": load_planner, "workflows": load_workflows,
+        "usage": load_usage, "push": load_push,
+        "telegram": load_telegram, "api": load_api,
+        "calendar": load_google_calendar, "hub": load_hub,
+    }
+
+    def request_load(username, domain):
+        previous = storage_username()
+        STORAGE_USER.username = username
+        try:
+            return domain_loaders[domain]()
+        finally:
+            STORAGE_USER.username = previous
+
+    def request_save(username, domain, value):
+        previous = storage_username()
+        STORAGE_USER.username = username
+        try:
+            state_save(domain_files[domain], value)
+        finally:
+            STORAGE_USER.username = previous
+
+    app.request_state.configure(request_load, request_save)
     return storage
 
 

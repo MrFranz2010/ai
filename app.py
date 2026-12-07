@@ -183,6 +183,7 @@ import config_service
 import globe_service
 import google_calendar
 import personal_data
+import request_state
 import planner_scope
 import provider_service
 import search_service
@@ -190,7 +191,8 @@ import telegram_service
 import weather_service
 for _feature_module in (
     bots, bot_pipelines, camera_service, chat_runtime, config_service, globe_service,
-    background_jobs, nokk_workspace, personal_data, planner_scope, google_calendar,
+    background_jobs, nokk_workspace, personal_data, planner_scope, request_state,
+    google_calendar,
     provider_service, search_service, telegram_service, weather_service,
 ):
     _feature_module.runtime = _runtime()
@@ -1925,17 +1927,19 @@ def save_hub_file(data):
 
 
 config = load_config_file()
-hub_settings = load_hub_file()
+hub_settings = request_state.dict_state("hub", load_hub_file())
 hub_lock = threading.Lock()
-workflows = load_workflows_file()
-planner = load_planner_file()
-usage = load_usage_file()
-push = load_push_file()
-telegram_config = load_telegram_file()
-api_config = load_api_file()
+workflows = request_state.list_state("workflows", load_workflows_file())
+planner = request_state.dict_state("planner", load_planner_file())
+usage = request_state.dict_state("usage", load_usage_file())
+push = request_state.dict_state("push", load_push_file())
+telegram_config = request_state.dict_state("telegram", load_telegram_file())
+api_config = request_state.dict_state("api", load_api_file())
 api_lock = threading.Lock()
 api_rate_limiter = RateLimiter()
-google_calendar_config = load_google_calendar_file()
+google_calendar_config = request_state.dict_state(
+    "calendar", load_google_calendar_file()
+)
 google_calendar_lock = threading.Lock()
 google_oauth_states = {}
 google_access_token_cache = {"token": None, "expires_at": 0.0}
@@ -2713,6 +2717,7 @@ CHAT_JOB_HEARTBEAT_SECONDS = 30
 def _run_chat_job_safely(job_id, messages, active_config, mode=None):
     """Never leave a job running when the worker dies unexpectedly."""
     personal_data.set_job_user(active_config)
+    state_token = request_state.bind(active_config.get("__user") or "")
     heartbeat = _start_job_heartbeat(job_id)
     try:
         run_chat_job(job_id, messages, active_config, mode)
@@ -2724,6 +2729,7 @@ def _run_chat_job_safely(job_id, messages, active_config, mode=None):
         )
         raise
     finally:
+        request_state.unbind(state_token)
         heartbeat.set()
         with chat_jobs_lock:
             job = chat_jobs.get(job_id)
@@ -5697,9 +5703,11 @@ class AppHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self._require_web_auth():
             return
-        personal_data.set_current_user(self._data_username())
-        self._scope_planner()
-        dispatch_get(self, _runtime())
+        token = request_state.bind(self._data_username())
+        try:
+            dispatch_get(self, _runtime())
+        finally:
+            request_state.unbind(token)
 
     def do_HEAD(self):
         """Risponde alle sonde HEAD senza scaricare la pagina."""
@@ -5723,9 +5731,11 @@ class AppHandler(BaseHTTPRequestHandler):
             self._head_only = False
 
     def do_POST(self):
-        personal_data.set_current_user(self._data_username())
-        self._scope_planner()
-        dispatch_post(self, _runtime())
+        token = request_state.bind(self._data_username())
+        try:
+            dispatch_post(self, _runtime())
+        finally:
+            request_state.unbind(token)
 
     def _maintenance(self, data):
         action = data.get("action")
@@ -6663,7 +6673,6 @@ class AppHandler(BaseHTTPRequestHandler):
             self._send_json(500, {"error": "Errore interno del server. Riprova."})
 
     def _save_api_keys(self, data):
-        global api_config
         action = data.get("action")
         with api_lock:
             current = {
@@ -6678,7 +6687,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 record, secret = _make_api_key_record(data.get("name"))
                 current["keys"].append(record)
                 save_api_file(current)
-                api_config = current
+                api_config.clear(); api_config.update(current)
                 self._send_json(200, {
                     "ok": True,
                     "key": secret,
@@ -6707,7 +6716,7 @@ class AppHandler(BaseHTTPRequestHandler):
             else:
                 raise ValueError("Azione non riconosciuta.")
             save_api_file(current)
-            api_config = current
+            api_config.clear(); api_config.update(current)
         self._send_json(200, {"ok": True, **_public_api_keys(current)})
 
     def _start_chat(self, data):

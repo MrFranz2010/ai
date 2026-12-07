@@ -1,25 +1,12 @@
+import contextlib
 import threading
 import unittest
-from contextlib import contextmanager
 from unittest import mock
 
 import app
 import background_jobs
 import personal_data
 import telegram_service
-
-
-@contextmanager
-def fake_user_context(username):
-    previous = personal_data.current_user()
-    personal_data.set_current_user(username)
-    app.telegram_config["token"] = (
-        f"{username}-token" if username else "server-token"
-    )
-    try:
-        yield
-    finally:
-        personal_data.set_current_user(previous)
 
 
 class BackgroundUsersTests(unittest.TestCase):
@@ -42,8 +29,6 @@ class BackgroundUsersTests(unittest.TestCase):
         with mock.patch.object(
             personal_data, "background_users", return_value=["anna", "bruno"]
         ), mock.patch.object(
-            personal_data, "user_context", fake_user_context
-        ), mock.patch.object(
             background_jobs, "run_scheduled_pass", side_effect=fake_pass
         ):
             background_jobs.scheduler_loop(stop)
@@ -55,6 +40,21 @@ class BackgroundUsersTests(unittest.TestCase):
         tokens = []
         stop = threading.Event()
 
+        original_token = app.telegram_config.get("token")
+        self.addCleanup(
+            lambda: app.telegram_config.update({"token": original_token})
+        )
+
+        @contextlib.contextmanager
+        def fake_context(user):
+            previous = personal_data.current_user()
+            personal_data.set_current_user(user)
+            app.telegram_config["token"] = f"{user}-token" if user else "server-token"
+            try:
+                yield self
+            finally:
+                personal_data.set_current_user(previous)
+
         def fake_api(token, method, parameters, timeout=15):
             tokens.append(token)
             if len(tokens) == 2:
@@ -63,11 +63,10 @@ class BackgroundUsersTests(unittest.TestCase):
 
         with mock.patch.object(
             personal_data, "background_users", return_value=["anna", "bruno"]
-        ), mock.patch.object(
-            personal_data, "user_context", fake_user_context
-        ), mock.patch.object(
-            app, "telegram_api_call", side_effect=fake_api
-        ), mock.patch.object(app, "publish_telegram_commands"):
+                ), mock.patch.object(
+            personal_data, "user_context", fake_context
+        ), mock.patch.object(app, "telegram_api_call", side_effect=fake_api), \
+                mock.patch.object(app, "publish_telegram_commands"):
             telegram_service._telegram_poll_loop(stop)
 
         self.assertEqual(tokens, ["anna-token", "bruno-token"])
