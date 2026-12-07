@@ -145,6 +145,49 @@ def set_job_user(active_config):
         setter(user)
 
 
+def background_users():
+    """Server e utenti noti: i processi automatici girano per ciascuno."""
+    users = [""]
+    auth = getattr(runtime, "AUTH", None)
+    lister = getattr(auth, "list_users", None)
+    admin_name = getattr(auth, "username", "") or ""
+    if callable(lister):
+        for user in lister():
+            name = user.get("username") if isinstance(user, dict) else ""
+            if name and name != admin_name and name not in users:
+                users.append(name)
+    return users
+
+
+class user_context:
+    """Esegue un blocco con lo stato di un utente e poi ripristina."""
+
+    def __init__(self, username):
+        self.username = username or ""
+        self.previous = ""
+
+    def _apply(self, username):
+        set_current_user(username)
+        setter = getattr(runtime, "set_storage_user", None)
+        if callable(setter):
+            setter(username)
+        scope = getattr(getattr(runtime, "user_state", None), "scope", None)
+        if callable(scope):
+            scope()
+        planner = getattr(getattr(runtime, "planner_scope", None), "scope", None)
+        if callable(planner):
+            planner(username)
+
+    def __enter__(self):
+        self.previous = current_user()
+        self._apply(self.username)
+        return self
+
+    def __exit__(self, *error):
+        self._apply(self.previous)
+        return False
+
+
 def use_api_owner(owner):
     """Applica i dati dell'utente a cui appartiene la chiave API."""
     if not owner:

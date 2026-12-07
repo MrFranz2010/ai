@@ -7,7 +7,7 @@ import uuid
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-
+import personal_data
 
 runtime = None
 
@@ -95,65 +95,79 @@ def _telegram_memory_facts():
 
 def _telegram_reminder_loop(stop_event):
     while not stop_event.is_set():
-        try:
-            runtime._maybe_send_telegram_reminder()
-            runtime._maybe_send_task_reminders()
-            runtime._maybe_send_due_soon_reminders()
-            runtime._maybe_send_briefing()
-            runtime._maybe_send_push_reminders()
-            runtime._check_machine_alerts()
-        except Exception as error:
-            print(f"Telegram promemoria: {error}")
+        for username in personal_data.background_users():
+            if stop_event.is_set():
+                break
+            with personal_data.user_context(username):
+                try:
+                    runtime._maybe_send_telegram_reminder()
+                    runtime._maybe_send_task_reminders()
+                    runtime._maybe_send_due_soon_reminders()
+                    runtime._maybe_send_briefing()
+                    runtime._maybe_send_push_reminders()
+                    runtime._check_machine_alerts()
+                except Exception as error:
+                    print(f"Telegram promemoria ({username or 'server'}): {error}")
         stop_event.wait(20)
 
 
 def _telegram_poll_loop(stop_event):
-    published_token = None
+    published = {}
     while not stop_event.is_set():
-        with runtime.telegram_lock:
-            active_config = runtime.telegram_config.copy()
-        token = active_config["token"]
-        if not token:
-            return
-        if token != published_token:
-            runtime.publish_telegram_commands(token)
-            published_token = token
-        try:
-            updates = runtime.telegram_api_call(
-                token,
-                "getUpdates",
-                {
-                    "offset": active_config["offset"],
-                    "timeout": 25,
-                    "allowed_updates": ["message"],
-                },
-                timeout=35,
-            )
-            if not isinstance(updates, list):
-                raise RuntimeError("Telegram ha restituito aggiornamenti non validi.")
-            for update in updates:
-                if stop_event.is_set():
-                    return
-                if not isinstance(update, dict):
-                    continue
-                update_id = update.get("update_id")
-                if not isinstance(update_id, int) or isinstance(update_id, bool):
-                    continue
+        for username in personal_data.background_users():
+            if stop_event.is_set():
+                return
+            with personal_data.user_context(username):
                 with runtime.telegram_lock:
-                    if token != runtime.telegram_config["token"]:
-                        break
-                    if update_id >= runtime.telegram_config["offset"]:
-                        advanced = runtime.telegram_config.copy()
-                        advanced["offset"] = update_id + 1
-                        try:
-                            runtime.save_telegram_file(advanced)
-                        except OSError:
-                            print("Telegram: impossibile salvare la posizione degli aggiornamenti.")
-                            stop_event.wait(5)
-                            break
-                        runtime.telegram_config.update(advanced)
-                runtime._handle_telegram_update(update)
-        except RuntimeError as error:
-            if not stop_event.is_set():
-                print(f"Telegram: {error}")
-                stop_event.wait(5)
+                    active_config = runtime.telegram_config.copy()
+                token = active_config["token"]
+                if not token:
+                    continue
+                if published.get(username) != token:
+                    runtime.publish_telegram_commands(token)
+                    published[username] = token
+                try:
+                    updates = runtime.telegram_api_call(
+                        token,
+                        "getUpdates",
+                        {
+                            "offset": active_config["offset"],
+                            "timeout": 1,
+                            "allowed_updates": ["message"],
+                        },
+                        timeout=10,
+                    )
+                    if not isinstance(updates, list):
+                        raise RuntimeError(
+                            "Telegram ha restituito aggiornamenti non validi."
+                        )
+                    for update in updates:
+                        if stop_event.is_set():
+                            return
+                        if not isinstance(update, dict):
+                            continue
+                        update_id = update.get("update_id")
+                        if not isinstance(update_id, int) or isinstance(
+                            update_id, bool
+                        ):
+                            continue
+                        with runtime.telegram_lock:
+                            if token != runtime.telegram_config["token"]:
+                                break
+                            if update_id >= runtime.telegram_config["offset"]:
+                                advanced = runtime.telegram_config.copy()
+                                advanced["offset"] = update_id + 1
+                                try:
+                                    runtime.save_telegram_file(advanced)
+                                except OSError:
+                                    print(
+                                        "Telegram: impossibile salvare la "
+                                        "posizione degli aggiornamenti."
+                                    )
+                                    break
+                                runtime.telegram_config.update(advanced)
+                        runtime._handle_telegram_update(update)
+                except RuntimeError as error:
+                    if not stop_event.is_set():
+                        print(f"Telegram ({username or 'server'}): {error}")
+        stop_event.wait(1)
