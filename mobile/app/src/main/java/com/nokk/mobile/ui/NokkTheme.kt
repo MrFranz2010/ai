@@ -81,8 +81,8 @@ private val NokkShapes = Shapes(
     extraSmall = RoundedCornerShape(8),
     small = RoundedCornerShape(12),
     medium = RoundedCornerShape(18),
-    large = RoundedCornerShape(24),
-    extraLarge = RoundedCornerShape(32),
+    large = RoundedCornerShape(16),
+    extraLarge = RoundedCornerShape(20),
 )
 
 /** Colori base di una palette: le altre superfici vengono derivate. */

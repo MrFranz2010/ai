@@ -500,16 +500,17 @@ private fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
             OutlinedTextField(
                 value = state.draft,
                 onValueChange = viewModel::setDraft,
-                modifier = Modifier.weight(1f).focusRequester(composer),
+                modifier = Modifier.weight(1f).height(46.dp).focusRequester(composer),
                 placeholder = { Text("Scrivi a NOKK") },
-                maxLines = 5,
-                shape = RoundedCornerShape(24.dp),
+                textStyle = MaterialTheme.typography.bodyMedium,
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
             )
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(8.dp))
             FilledIconButton(
                 onClick = { viewModel.send() },
                 enabled = !state.sending && state.draft.isNotBlank(),
-                modifier = Modifier.size(52.dp),
+                modifier = Modifier.size(44.dp),
                 shape = CircleShape,
             ) {
                 if (state.sending) {
