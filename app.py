@@ -92,9 +92,9 @@ from api_access import (
     MAX_API_KEYS,
     RateLimiter,
     default_api_config as _default_api_config,
-    find_api_key as _find_api_key,
     make_api_key_record as _make_api_key_record,
     public_api_keys as _public_api_keys,
+    resolve_api_key as _resolve_api_key,
     validate_api_config as _validate_api_config,
 )
 import web_auth
@@ -6546,15 +6546,14 @@ class AppHandler(BaseHTTPRequestHandler):
                 "enabled": api_config["enabled"],
                 "keys": [dict(key) for key in api_config["keys"]],
             }
-        if not snapshot["enabled"]:
-            self._send_json(403, {
-                "error": "API disattivata. Attivala dalle impostazioni di NOKK.",
-            })
-            return None
-        record = _find_api_key(snapshot, presented)
+        owner, record = _resolve_api_key(snapshot, presented, CONFIG_FILE.parent)
         if record is None:
+            if not snapshot["enabled"]:
+                self._send_json(403, {"error": "API disattivata. Attivala dalle impostazioni di NOKK."})
+                return None
             self._send_json(401, {"error": "Chiave API mancante o non valida."})
             return None
+        personal_data.use_api_owner(owner)
         if not api_rate_limiter.allow(record["id"]):
             self._send_json(429, {
                 "error": "Troppe richieste: riprova tra un minuto.",

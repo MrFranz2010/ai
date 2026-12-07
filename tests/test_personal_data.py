@@ -7,6 +7,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from api_access import make_api_key_record, resolve_api_key
+
 import bot_pipelines
 import bots
 import personal_data
@@ -127,6 +129,22 @@ class HostedUserIsolationTests(unittest.TestCase):
             self.assertEqual(bruno[name], f"user/bruno/{name}")
             self.assertEqual(server[name], name)
             self.assertNotEqual(anna[name], bruno[name])
+
+    def test_api_keys_resolve_to_their_owner(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        record, secret = make_api_key_record("Anna")
+        folder = root / "users" / "anna"
+        folder.mkdir(parents=True)
+        (folder / "api.json").write_text(
+            json.dumps({"enabled": True, "keys": [record]}), encoding="utf-8"
+        )
+        server_record, server_secret = make_api_key_record("Server")
+        server = {"enabled": True, "keys": [server_record]}
+        self.assertEqual(resolve_api_key(server, secret, root)[0], "anna")
+        self.assertEqual(resolve_api_key(server, server_secret, root)[0], "")
+        self.assertIsNone(resolve_api_key(server, "nokk_" + "x" * 32, root)[1])
 
     def test_a_background_thread_gets_the_user_of_the_job(self):
         seen = {}
