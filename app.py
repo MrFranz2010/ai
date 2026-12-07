@@ -180,7 +180,7 @@ import camera_service
 import nokk_workspace
 import globe_service
 import google_calendar
-import personal_data, planner_scope, user_state
+import personal_data, planner_scope, request_state, user_state
 import telegram_service
 import config_service
 import provider_service
@@ -189,7 +189,8 @@ import weather_service
 
 for _feature_module in (
     bots, bot_pipelines, camera_service, globe_service, google_calendar,
-    background_jobs, nokk_workspace, personal_data, planner_scope, user_state,
+    background_jobs, nokk_workspace, personal_data, planner_scope, request_state,
+    user_state,
     config_service, provider_service, search_service, telegram_service, weather_service,
 ):
     _feature_module.runtime = _runtime()
@@ -833,7 +834,7 @@ def usage_today(now=None):
 
 
 def record_token_usage(provider, model, usage_data):
-    global usage
+
     day_key = datetime.datetime.now().strftime("%Y-%m-%d")
     with usage_lock:
         days = add_to_day(usage.get("days", {}), day_key, usage_data)
@@ -846,7 +847,8 @@ def record_token_usage(provider, model, usage_data):
         except OSError as error:
             print(f"Consumi non salvati: {error}")
             return
-        usage = updated
+        usage.clear()
+        usage.update(updated)
 
 
 def estimate_token_usage(messages, reply=""):
@@ -879,13 +881,14 @@ def load_push_file():
 
 
 def _save_push_state(updated):
-    global push
+
     try:
         save_json_file(user_state.path("push.json", PUSH_FILE), updated)
     except OSError as error:
         print(f"Notifiche push non salvate: {error}")
         return
-    push = updated
+    push.clear()
+    push.update(updated)
 
 
 def push_public_info():
@@ -2107,17 +2110,19 @@ def save_hub_file(data):
 
 
 config = load_config_file()
-hub_settings = load_hub_file()
+hub_settings = request_state.dict_state("hub", load_hub_file())
 hub_lock = threading.Lock()
-workflows = load_workflows_file()
-planner = load_planner_file()
-usage = load_usage_file()
-push = load_push_file()
-telegram_config = load_telegram_file()
-api_config = load_api_file()
+workflows = request_state.list_state("workflows", load_workflows_file())
+planner = request_state.dict_state("planner", load_planner_file())
+usage = request_state.dict_state("usage", load_usage_file())
+push = request_state.dict_state("push", load_push_file())
+telegram_config = request_state.dict_state("telegram", load_telegram_file())
+api_config = request_state.dict_state("api", load_api_file())
 api_lock = threading.Lock()
 api_rate_limiter = RateLimiter()
-google_calendar_config = load_google_calendar_file()
+google_calendar_config = request_state.dict_state(
+    "calendar", load_google_calendar_file()
+)
 google_calendar_lock = threading.Lock()
 google_oauth_states = {}
 google_access_token_cache = {"token": None, "expires_at": 0.0}
@@ -2885,6 +2890,7 @@ CHAT_JOB_HEARTBEAT_SECONDS = 30
 def _run_chat_job_safely(job_id, messages, active_config, mode=None):
     """Never leave a job running when the worker dies unexpectedly."""
     personal_data.set_job_user(active_config)
+    state_token = request_state.bind(active_config.get("__user") or "")
     heartbeat = _start_job_heartbeat(job_id)
     try:
         run_chat_job(job_id, messages, active_config, mode)
@@ -2896,6 +2902,7 @@ def _run_chat_job_safely(job_id, messages, active_config, mode=None):
         )
         raise
     finally:
+        request_state.unbind(state_token)
         heartbeat.set()
         with chat_jobs_lock:
             job = chat_jobs.get(job_id)
@@ -5896,9 +5903,11 @@ class AppHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self._require_web_auth():
             return
-        user = personal_data.data_username(self._current_user())
-        personal_data.set_current_user(user); user_state.scope(); planner_scope.scope(user)
-        dispatch_get(self, _runtime())
+        token = request_state.bind(personal_data.data_username(self._current_user()))
+        try:
+            dispatch_get(self, _runtime())
+        finally:
+            request_state.unbind(token)
 
     def do_HEAD(self):
         """Risponde alle sonde HEAD senza scaricare la pagina."""
@@ -5922,9 +5931,11 @@ class AppHandler(BaseHTTPRequestHandler):
             self._head_only = False
 
     def do_POST(self):
-        user = personal_data.data_username(self._current_user())
-        personal_data.set_current_user(user); user_state.scope(); planner_scope.scope(user)
-        dispatch_post(self, _runtime())
+        token = request_state.bind(personal_data.data_username(self._current_user()))
+        try:
+            dispatch_post(self, _runtime())
+        finally:
+            request_state.unbind(token)
 
     def _maintenance(self, data):
         action = data.get("action")
@@ -6884,7 +6895,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 record, secret = _make_api_key_record(data.get("name"))
                 current["keys"].append(record)
                 save_api_file(current)
-                api_config = current
+                api_config.clear(); api_config.update(current)
                 self._send_json(200, {
                     "ok": True,
                     "key": secret,
@@ -6913,7 +6924,7 @@ class AppHandler(BaseHTTPRequestHandler):
             else:
                 raise ValueError("Azione non riconosciuta.")
             save_api_file(current)
-            api_config = current
+            api_config.clear(); api_config.update(current)
         self._send_json(200, {"ok": True, **_public_api_keys(current)})
 
     def _start_chat(self, data):

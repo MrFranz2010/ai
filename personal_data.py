@@ -166,25 +166,21 @@ class user_context:
         self.username = username or ""
         self.previous = ""
 
-    def _apply(self, username):
-        set_current_user(username)
+    def __enter__(self):
+        binder = getattr(runtime, "request_state", None)
+        if binder is not None:
+            self.token = binder.bind(self.username)
+        else:
+            set_current_user(self.username)
         setter = getattr(runtime, "set_storage_user", None)
         if callable(setter):
-            setter(username)
-        scope = getattr(getattr(runtime, "user_state", None), "scope", None)
-        if callable(scope):
-            scope()
-        planner = getattr(getattr(runtime, "planner_scope", None), "scope", None)
-        if callable(planner):
-            planner(username)
-
-    def __enter__(self):
-        self.previous = current_user()
-        self._apply(self.username)
+            setter(self.username)
         return self
 
     def __exit__(self, *error):
-        self._apply(self.previous)
+        binder = getattr(runtime, "request_state", None)
+        if binder is not None and getattr(self, "token", None) is not None:
+            binder.unbind(self.token)
         return False
 
 
@@ -193,12 +189,12 @@ def use_api_owner(owner):
     if not owner:
         return
     set_current_user(owner)
-    scope = getattr(getattr(runtime, "user_state", None), "scope", None)
-    if callable(scope):
-        scope()
-    planner = getattr(getattr(runtime, "planner_scope", None), "scope", None)
-    if callable(planner):
-        planner(owner)
+    binder = getattr(runtime, "request_state", None)
+    if binder is not None:
+        binder.bind(owner)
+    setter = getattr(runtime, "set_storage_user", None)
+    if callable(setter):
+        setter(owner)
 
 
 def data_username(user):

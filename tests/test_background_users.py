@@ -1,3 +1,4 @@
+import contextlib
 import threading
 import unittest
 from unittest import mock
@@ -41,9 +42,20 @@ class BackgroundUsersTests(unittest.TestCase):
         tokens = []
         stop = threading.Event()
 
-        def fake_scope():
-            user = personal_data.current_user()
+        original_token = app.telegram_config.get("token")
+        self.addCleanup(
+            lambda: app.telegram_config.update({"token": original_token})
+        )
+
+        @contextlib.contextmanager
+        def fake_context(user):
+            previous = personal_data.current_user()
+            personal_data.set_current_user(user)
             app.telegram_config["token"] = f"{user}-token" if user else "server-token"
+            try:
+                yield self
+            finally:
+                personal_data.set_current_user(previous)
 
         def fake_api(token, method, parameters, timeout=15):
             tokens.append(token)
@@ -53,9 +65,9 @@ class BackgroundUsersTests(unittest.TestCase):
 
         with mock.patch.object(
             personal_data, "background_users", return_value=["anna", "bruno"]
-        ), mock.patch.object(app.user_state, "scope", side_effect=fake_scope), \
-                mock.patch.object(app.planner_scope, "scope"), \
-                mock.patch.object(app, "telegram_api_call", side_effect=fake_api), \
+                ), mock.patch.object(
+            personal_data, "user_context", fake_context
+        ), mock.patch.object(app, "telegram_api_call", side_effect=fake_api), \
                 mock.patch.object(app, "publish_telegram_commands"):
             telegram_service._telegram_poll_loop(stop)
 
