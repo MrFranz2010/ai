@@ -9,6 +9,8 @@ e, se le notifiche sono attive, sul dispositivo.
 import json
 import re
 import threading
+
+import personal_data
 import time
 import uuid
 from datetime import datetime
@@ -172,9 +174,17 @@ def _ensure_loaded_locked():
     return _bots
 
 
+def _visible(bot):
+    """Un utente vede i propri bot e quelli condivisi del server."""
+    user = personal_data.current_user()
+    if not user:
+        return True
+    return (bot.get("owner") or "") in ("", user)
+
+
 def list_bots():
     with _lock:
-        return [dict(bot) for bot in _ensure_loaded_locked()]
+        return [dict(bot) for bot in _ensure_loaded_locked() if _visible(bot)]
 
 
 def get_bot(bot_id):
@@ -281,6 +291,7 @@ def validate_bot(data, existing=None):
         "memory": clean_memory,
         "notify_webhook": webhook,
         "runs": runs[-MAX_STORED_RUNS:],
+        "owner": str(existing.get("owner") or data.get("owner") or personal_data.current_user())[:64],
         "created_at": existing.get("created_at") or _now_iso(),
         "updated_at": _now_iso(),
     }
@@ -300,6 +311,8 @@ def save_bot(data):
             existing = next((bot for bot in saved if bot["id"] == bot_id), None)
             if existing is None:
                 raise ValueError("Bot non trovato.")
+        if existing is not None and not _visible(existing):
+            raise ValueError("Bot non trovato.")
         if existing is None and len(saved) >= MAX_BOTS:
             raise ValueError(f"Hai raggiunto il limite di {MAX_BOTS} bot.")
         bot = validate_bot(data, existing)
@@ -317,6 +330,9 @@ def delete_bot(bot_id):
         raise ValueError("Identificativo del bot non valido.")
     with _lock:
         saved = _ensure_loaded_locked()
+        target = next((bot for bot in saved if bot["id"] == bot_id), None)
+        if target is not None and not _visible(target):
+            raise ValueError("Bot non trovato.")
         remaining = [bot for bot in saved if bot["id"] != bot_id]
         if len(remaining) == len(saved):
             raise ValueError("Bot non trovato.")
@@ -410,7 +426,9 @@ def _run_bot(bot_id, scheduled):
     if bot is None:
         return
     with runtime.config_lock:
-        active_config = dict(runtime.config)
+        active_config = personal_data.effective_config(
+            str(bot.get("owner") or ""), dict(runtime.config)
+        )
     prompt = (bot["schedule"].get("prompt") or "").strip()
     if not prompt:
         prompt = (
@@ -735,6 +753,9 @@ def _start_run(bot_id, scheduled=False):
 
 
 def run_bot_now(bot_id):
+    bot = get_bot(bot_id)
+    if bot is not None and not _visible(bot):
+        raise ValueError("Bot non trovato.")
     bot = get_bot(bot_id)
     if bot is None:
         raise ValueError("Bot non trovato.")

@@ -288,9 +288,23 @@ class PermissionRouteTests(unittest.TestCase):
         self.assertIn("provider", payload["locked"])
         with app.config_lock:
             saved = app.config.copy()
-        self.assertEqual(saved["system_prompt"], "Rispondi breve.")
+        # Il prompt è personale: cambia per Marta, non per il server.
+        self.assertEqual(saved["system_prompt"], before["system_prompt"])
+        self.assertEqual(
+            app.personal_data.overlay("marta")["system_prompt"],
+            "Rispondi breve.",
+        )
         self.assertFalse(saved["terminal_enabled"])
         self.assertEqual(saved["approval_mode"], before["approval_mode"])
+        # Un altro utente non vede il prompt di Marta.
+        other = self.login("ospite", "password-ospite")
+        response, raw = self.request("GET", "/api/config", cookie=other)
+        self.assertEqual(response.status, 200, raw)
+        self.assertNotEqual(
+            json.loads(raw)["system_prompt"], "Rispondi breve."
+        )
+        response, raw = self.request("GET", "/api/config", cookie=cookie)
+        self.assertEqual(json.loads(raw)["system_prompt"], "Rispondi breve.")
 
     def test_compaction_endpoint_shortens_a_long_chat(self):
         cookie = self.login("ospite", "password-ospite")

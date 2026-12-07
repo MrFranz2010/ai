@@ -181,18 +181,22 @@ import chat_runtime
 import config_service
 import globe_service
 import google_calendar
+import personal_data
+import planner_scope
 import provider_service
 import search_service
 import telegram_service
 import weather_service
 for _feature_module in (
     bots, bot_pipelines, camera_service, chat_runtime, config_service, globe_service,
-    nokk_workspace,
-    google_calendar, provider_service, search_service, telegram_service,
-    weather_service,
+    nokk_workspace, personal_data, planner_scope, google_calendar,
+    provider_service, search_service, telegram_service, weather_service,
 ):
     _feature_module.runtime = _runtime()
 del _feature_module
+
+# L'hosting carica già il piano con i suoi file per utente.
+planner_scope.PLANNER_PER_USER = False
 
 
 def run_chat_job(job_id, messages, active_config, mode=None):
@@ -4834,7 +4838,7 @@ def store_planner_item(data):
             raise ValueError("Azione calendario non valida.")
 
         updated = validate_planner(updated)
-        save_json_file(PLANNER_FILE, updated)
+        planner_scope.save(updated)
         planner.clear()
         planner.update(updated)
         return {
@@ -5083,7 +5087,7 @@ def import_calendar_events(data):
             "tasks": [item.copy() for item in planner["tasks"]],
         }
         updated = validate_planner(updated)
-        save_json_file(PLANNER_FILE, updated)
+        planner_scope.save(updated)
         planner.clear()
         planner.update(updated)
         return {
@@ -5692,9 +5696,20 @@ class AppHandler(BaseHTTPRequestHandler):
             return
         self._send_json(404, {"error": "Endpoint non trovato."})
 
+    def _data_username(self):
+        return personal_data.data_username(self._current_user())
+
+    def _effective_config(self):
+        return personal_data.effective_for(self._current_user())
+
+    def _scope_planner(self):
+        planner_scope.scope(self._data_username())
+
     def do_GET(self):
         if not self._require_web_auth():
             return
+        personal_data.set_current_user(self._data_username())
+        self._scope_planner()
         dispatch_get(self, _runtime())
 
     def do_HEAD(self):
@@ -5719,6 +5734,8 @@ class AppHandler(BaseHTTPRequestHandler):
             self._head_only = False
 
     def do_POST(self):
+        personal_data.set_current_user(self._data_username())
+        self._scope_planner()
         dispatch_post(self, _runtime())
 
     def _maintenance(self, data):
@@ -6045,9 +6062,15 @@ class AppHandler(BaseHTTPRequestHandler):
         self._send_json(200, result)
 
     def _save_config(self, data):
-        with config_lock:
-            current_config = config.copy()
+        username = self._data_username()
+        current_config = self._effective_config()
         data, locked_fields = filter_config_submission(data, self._permissions())
+        if username:
+            # Un utente normale non cambia la configurazione del server.
+            locked_fields = sorted(
+                set(locked_fields)
+                | {key for key in data if key not in personal_data.PERSONAL_FIELDS}
+            )
         provider = data.get("provider", current_config["provider"])
         model = data.get("model", current_config["model"])
         if provider not in PROVIDERS:
@@ -6187,19 +6210,29 @@ class AppHandler(BaseHTTPRequestHandler):
                 )
             ),
         )
-        with config_lock:
-            try:
-                save_config_file(new_config)
-            except OSError as error:
-                self.log_error("Configurazione non salvata: %s", error)
-                self._send_json(500, {
-                    "error": (
-                        "Impossibile salvare la configurazione su disco. "
-                        "Controlla il percorso e i permessi."
-                    ),
-                })
-                return
-            config.update(new_config)
+        if username:
+            personal_data.save_personal(
+                username,
+                {
+                    key: new_config[key]
+                    for key in personal_data.PERSONAL_FIELDS
+                    if key in new_config
+                },
+            )
+        else:
+            with config_lock:
+                try:
+                    save_config_file(new_config)
+                except OSError as error:
+                    self.log_error("Configurazione non salvata: %s", error)
+                    self._send_json(500, {
+                        "error": (
+                            "Impossibile salvare la configurazione su disco. "
+                            "Controlla il percorso e i permessi."
+                        ),
+                    })
+                    return
+                config.update(new_config)
         self._send_json(
             200,
             {
@@ -6224,8 +6257,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 or not isinstance(message.get("content"), str)
             ):
                 raise ValueError("Messaggio non valido nella conversazione.")
-        with config_lock:
-            active_config = config.copy()
+        active_config = self._effective_config()
         budget = data.get(
             "budget", active_config.get("context_token_budget", CONTEXT_BUDGET_DEFAULT)
         )
@@ -6696,8 +6728,7 @@ class AppHandler(BaseHTTPRequestHandler):
         if mode is not None and mode not in CHAT_MODES:
             raise ValueError("Modalità di risposta non supportata.")
         permissions = self._permissions()
-        with config_lock:
-            active_config = config.copy()
+        active_config = self._effective_config()
         requested_provider = data.get("provider")
         requested_model = data.get("model")
         if requested_provider is not None or requested_model is not None:
