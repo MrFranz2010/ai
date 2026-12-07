@@ -37,7 +37,10 @@ class UserAccountTests(unittest.TestCase):
         visitor = self.gate.create_user("ospite", "password-lunga", "visitor")
         user = self.gate.create_user("marta", "password-lunga", "user")
         self.assertEqual(visitor["permissions"], ["chat"])
-        self.assertEqual(set(user["permissions"]), {"chat", "settings", "memory"})
+        self.assertEqual(
+            set(user["permissions"]),
+            {"chat", "planner", "bots", "settings", "memory"},
+        )
         self.assertEqual(
             self.gate.permissions_for("ospite"), frozenset({"chat"})
         )
@@ -235,6 +238,34 @@ class PermissionRouteTests(unittest.TestCase):
             cookie=cookie,
         )
         self.assertEqual(response.status, 200, raw)
+
+    def test_planner_and_bots_follow_their_own_permissions(self):
+        admin = self.login("nokk", self.ADMIN_PASSWORD)
+        response, raw = self.request(
+            "POST", "/api/users",
+            {"action": "update", "username": "marta",
+             "permissions": ["chat", "settings", "memory"]},
+            cookie=admin,
+        )
+        self.assertEqual(response.status, 200, raw)
+        cookie = self.login("marta", "password-marta")
+        response, raw = self.request("GET", "/api/planner", cookie=cookie)
+        self.assertEqual(response.status, 403, raw)
+        response, raw = self.request("GET", "/api/bots", cookie=cookie)
+        self.assertEqual(response.status, 403, raw)
+
+        response, raw = self.request(
+            "POST", "/api/users",
+            {"action": "update", "username": "marta",
+             "permissions": ["chat", "planner", "settings", "memory"]},
+            cookie=admin,
+        )
+        self.assertEqual(response.status, 200, raw)
+        response, raw = self.request("GET", "/api/planner", cookie=cookie)
+        self.assertEqual(response.status, 200, raw)
+        self.assertIn("tasks", json.loads(raw))
+        response, raw = self.request("GET", "/api/bots", cookie=cookie)
+        self.assertEqual(response.status, 403, raw)
 
     def test_a_restricted_user_saves_only_the_allowed_fields(self):
         cookie = self.login("marta", "password-marta")

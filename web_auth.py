@@ -57,6 +57,16 @@ PERMISSION_CATALOG = (
         "description": "Inviare messaggi e usare gli strumenti di lettura dell'app.",
     },
     {
+        "key": "planner",
+        "label": "Piano e calendario",
+        "description": "Attività, eventi del calendario e promemoria personali.",
+    },
+    {
+        "key": "bots",
+        "label": "Bot e pipeline",
+        "description": "Creare, eseguire e gestire bot e pipeline.",
+    },
+    {
         "key": "memory",
         "label": "Memoria personale",
         "description": "Leggere e modificare i fatti che l'assistente ricorda.",
@@ -106,7 +116,7 @@ PERMISSIONS = tuple(item["key"] for item in PERMISSION_CATALOG)
 PERMISSION_LABELS = {item["key"]: item["label"] for item in PERMISSION_CATALOG}
 ROLE_PERMISSIONS = {
     ROLE_ADMIN: frozenset(PERMISSIONS),
-    ROLE_USER: frozenset({"chat", "settings", "memory"}),
+    ROLE_USER: frozenset({"chat", "planner", "bots", "settings", "memory"}),
     ROLE_VISITOR: frozenset({"chat"}),
 }
 
