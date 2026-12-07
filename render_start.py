@@ -352,6 +352,15 @@ def _configure_supabase_storage():
             app.push.update({"version": 1, "vapid": {}, "subscriptions": [], "sent": {}})
         else:
             app.push.update(saved_push)
+        app.workflows[:] = load_workflows()
+        app.telegram_config.clear()
+        app.telegram_config.update(load_telegram())
+        app.api_config.clear()
+        app.api_config.update(load_api())
+        app.google_calendar_config.clear()
+        app.google_calendar_config.update(load_google_calendar())
+        app.hub_settings.clear()
+        app.hub_settings.update(load_hub())
 
     app.set_storage_user = set_storage_user
     return storage
@@ -360,7 +369,8 @@ def _configure_supabase_storage():
 STORAGE_USER = threading.local()
 USER_STATE_FILES = frozenset({
     "planner.json", "chats.json", "memories.json", "jobs.json",
-    "usage.json", "push.json",
+    "usage.json", "push.json", "workflows.json", "telegram.json",
+    "google_calendar.json", "api.json", "hub.json",
 })
 
 

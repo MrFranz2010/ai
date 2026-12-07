@@ -1,0 +1,16 @@
+R_DEF: Internal format may change without notice
+local
+drawable widget_background
+drawable widget_pill
+mipmap ic_launcher
+string app_name
+string shortcut_bots_long
+string shortcut_bots_short
+string shortcut_new_chat_long
+string shortcut_new_chat_short
+string widget_description
+string widget_name
+style Theme.Nokk
+xml network_security_config
+xml quick_chat_widget_info
+xml shortcuts

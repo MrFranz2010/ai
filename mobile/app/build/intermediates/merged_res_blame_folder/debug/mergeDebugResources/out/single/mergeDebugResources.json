@@ -1,0 +1,26 @@
+[
+    {
+        "merged": "/workspace/homes/78af65e8effa43cc611ed4b8/.gradle/daemon/8.9/com.nokk.mobile.app-debug-4:/mipmap-xxxhdpi_ic_launcher.png.flat",
+        "source": "/workspace/homes/78af65e8effa43cc611ed4b8/.gradle/daemon/8.9/com.nokk.mobile.app-main-6:/mipmap-xxxhdpi/ic_launcher.png"
+    },
+    {
+        "merged": "com.nokk.mobile.app-debug-4:/drawable_widget_background.xml.flat",
+        "source": "com.nokk.mobile.app-main-6:/drawable/widget_background.xml"
+    },
+    {
+        "merged": "com.nokk.mobile.app-debug-4:/drawable_widget_pill.xml.flat",
+        "source": "com.nokk.mobile.app-main-6:/drawable/widget_pill.xml"
+    },
+    {
+        "merged": "/workspace/homes/78af65e8effa43cc611ed4b8/.gradle/daemon/8.9/com.nokk.mobile.app-debug-4:/xml_shortcuts.xml.flat",
+        "source": "/workspace/homes/78af65e8effa43cc611ed4b8/.gradle/daemon/8.9/com.nokk.mobile.app-main-6:/xml/shortcuts.xml"
+    },
+    {
+        "merged": "/workspace/homes/78af65e8effa43cc611ed4b8/.gradle/daemon/8.9/com.nokk.mobile.app-debug-4:/xml_quick_chat_widget_info.xml.flat",
+        "source": "/workspace/homes/78af65e8effa43cc611ed4b8/.gradle/daemon/8.9/com.nokk.mobile.app-main-6:/xml/quick_chat_widget_info.xml"
+    },
+    {
+        "merged": "/workspace/homes/78af65e8effa43cc611ed4b8/.gradle/daemon/8.9/com.nokk.mobile.app-debug-4:/xml_network_security_config.xml.flat",
+        "source": "/workspace/homes/78af65e8effa43cc611ed4b8/.gradle/daemon/8.9/com.nokk.mobile.app-main-6:/xml/network_security_config.xml"
+    }
+]

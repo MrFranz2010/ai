@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">NOKK</string>
+    <string name="shortcut_bots_long">Scegli il bot della conversazione</string>
+    <string name="shortcut_bots_short">Bot</string>
+    <string name="shortcut_new_chat_long">Apri una conversazione nuova</string>
+    <string name="shortcut_new_chat_short">Nuova chat</string>
+    <string name="widget_description">L’ultima risposta di NOKK con i pulsanti per aprire la chat o i bot.</string>
+    <string name="widget_name">NOKK · chat rapida</string>
+    <style name="Theme.Nokk" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#191817</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>
