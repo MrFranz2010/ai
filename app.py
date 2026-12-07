@@ -4465,7 +4465,11 @@ def _handle_telegram_update(update):
     if not text.strip():
         return
     with config_lock:
-        active_config = config.copy()
+        server_config = config.copy()
+    # Il bot risponde con il provider, il modello e il prompt del proprietario.
+    active_config = personal_data.effective_config(
+        personal_data.current_user(), server_config
+    )
     if not active_config["api_key"]:
         _send_telegram_message(
             bot["token"],
