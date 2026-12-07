@@ -1,13 +1,17 @@
+import importlib
 import json
 import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
+import app as app_module
 import bot_pipelines
 import bots
 import personal_data
 import planner_scope
+import updater
 import user_state
 
 
@@ -103,6 +107,96 @@ class PersonalDataTests(unittest.TestCase):
         self.assertEqual(user_state.path("telegram.json", server), server)
         self.assertNotEqual(anna, bruno)
         self.assertIn("anna", str(anna))
+
+
+class TwoUserIsolationTests(unittest.TestCase):
+    """Due utenti non si vedono Telegram, calendario, procedure e memorie."""
+
+    NAMES = (
+        "CONFIG_FILE", "TELEGRAM_FILE", "GOOGLE_CALENDAR_FILE",
+        "WORKFLOWS_FILE", "HUB_FILE", "API_FILE", "USAGE_FILE",
+        "PUSH_FILE",
+    )
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        root = Path(self.temp.name)
+        self.original = {name: getattr(app_module, name) for name in self.NAMES}
+        for name in self.NAMES:
+            setattr(app_module, name, root / Path(self.original[name]).name)
+        personal_data.runtime = app_module
+        personal_data.reset_cache()
+        personal_data.set_current_user("")
+        user_state.runtime = app_module
+        user_state.last_user = ""
+        user_state._admin_snapshot = None
+        with mock.patch.object(updater, "auto_update"):
+            self.local = importlib.import_module("linux_start")
+        self.memory_file = self.local.MEMORY_FILE
+        self.local.MEMORY_FILE = root / "memories.json"
+
+    def tearDown(self):
+        for name, value in self.original.items():
+            setattr(app_module, name, value)
+        self.local.MEMORY_FILE = self.memory_file
+        personal_data.set_current_user("")
+        personal_data.reset_cache()
+        user_state.last_user = ""
+        user_state._admin_snapshot = None
+
+    def _as(self, username):
+        personal_data.set_current_user(username)
+
+    def test_two_users_keep_state_apart(self):
+        self._as("anna")
+        telegram = app_module.load_telegram_file()
+        telegram["token"] = "123456789:AAFakeTokenForTests123"
+        telegram["bot_username"] = "anna_bot"
+        app_module.save_telegram_file(telegram)
+        calendar = app_module.default_google_calendar()
+        calendar["client_id"] = "anna-client"
+        app_module.save_google_calendar_file(calendar)
+        workflows_path = app_module.user_state.path(
+            "workflows.json", app_module.WORKFLOWS_FILE
+        )
+        app_module.save_json_file(workflows_path, [])
+        self.local.save_memories(["Anna studia medicina"])
+
+        self._as("bruno")
+        self.assertIsNone(app_module.load_telegram_file()["token"])
+        self.assertIsNone(app_module.load_google_calendar_file()["client_id"])
+        self.assertEqual(app_module.load_workflows_file(), [])
+        self.assertEqual(self.local.load_memories(), [])
+        self.assertNotEqual(
+            workflows_path,
+            app_module.user_state.path(
+                "workflows.json", app_module.WORKFLOWS_FILE
+            ),
+        )
+
+        self._as("anna")
+        self.assertEqual(
+            app_module.load_telegram_file()["token"],
+            "123456789:AAFakeTokenForTests123",
+        )
+        self.assertEqual(
+            app_module.load_google_calendar_file()["client_id"], "anna-client"
+        )
+        self.assertEqual(self.local.load_memories(), ["Anna studia medicina"])
+
+    def test_a_background_thread_gets_the_user_of_the_job(self):
+        seen = {}
+
+        def worker():
+            personal_data.set_job_user({"__user": "anna"})
+            seen["user"] = personal_data.current_user()
+
+        thread = threading.Thread(target=worker)
+        thread.start()
+        thread.join()
+        self.assertEqual(seen["user"], "anna")
+        self.assertEqual(personal_data.current_user(), "")
 
 
 if __name__ == "__main__":

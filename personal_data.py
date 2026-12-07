@@ -136,6 +136,15 @@ def save_planner(username, data):
         _save_locked()
 
 
+def set_job_user(active_config):
+    """Porta l'utente della richiesta nel thread di lavoro della chat."""
+    user = (active_config or {}).get("__user") or ""
+    set_current_user(user)
+    setter = getattr(runtime, "set_storage_user", None)
+    if callable(setter):
+        setter(user)
+
+
 def data_username(user):
     """Utente i cui dati personali usare; vuoto per amministratore o ospite."""
     user = user or {}

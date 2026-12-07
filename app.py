@@ -2883,6 +2883,7 @@ CHAT_JOB_HEARTBEAT_SECONDS = 30
 
 def _run_chat_job_safely(job_id, messages, active_config, mode=None):
     """Never leave a job running when the worker dies unexpectedly."""
+    personal_data.set_job_user(active_config)
     heartbeat = _start_job_heartbeat(job_id)
     try:
         run_chat_job(job_id, messages, active_config, mode)
@@ -5898,18 +5899,17 @@ class AppHandler(BaseHTTPRequestHandler):
             return
         self._send_json(404, {"error": "Endpoint non trovato."})
 
-    def _data_username(self):
-        return personal_data.data_username(self._current_user())
-
     def _effective_config(self):
-        return personal_data.effective_for(self._current_user())
+        effective = personal_data.effective_for(self._current_user())
+        effective["__user"] = personal_data.data_username(self._current_user())
+        return effective
 
 
     def do_GET(self):
         if not self._require_web_auth():
             return
-        personal_data.set_current_user(self._data_username())
-        planner_scope.scope(self._data_username()); user_state.scope()
+        user = personal_data.data_username(self._current_user())
+        personal_data.set_current_user(user); user_state.scope(); planner_scope.scope(user)
         dispatch_get(self, _runtime())
 
     def do_HEAD(self):
@@ -5934,8 +5934,8 @@ class AppHandler(BaseHTTPRequestHandler):
             self._head_only = False
 
     def do_POST(self):
-        personal_data.set_current_user(self._data_username())
-        planner_scope.scope(self._data_username()); user_state.scope()
+        user = personal_data.data_username(self._current_user())
+        personal_data.set_current_user(user); user_state.scope(); planner_scope.scope(user)
         dispatch_post(self, _runtime())
 
     def _maintenance(self, data):
@@ -6269,7 +6269,7 @@ class AppHandler(BaseHTTPRequestHandler):
         self._send_json(200, result)
 
     def _save_config(self, data):
-        username = self._data_username()
+        username = personal_data.data_username(self._current_user())
         current_config = self._effective_config()
         data, locked_fields = filter_config_submission(data, self._permissions())
         if username:
