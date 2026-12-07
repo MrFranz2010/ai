@@ -186,6 +186,19 @@ class TwoUserIsolationTests(unittest.TestCase):
         )
         self.assertEqual(self.local.load_memories(), ["Anna studia medicina"])
 
+    def test_memories_from_a_file_stay_with_their_user(self):
+        from user_memory import merge_memory_file
+        self._as("anna")
+        self.local.save_memories(
+            merge_memory_file([], "storia.txt", "Esame il 20 novembre")
+        )
+        self._as("bruno")
+        self.assertEqual(self.local.load_memories(), [])
+        self._as("anna")
+        self.assertIn(
+            "[storia.txt] Esame il 20 novembre", self.local.load_memories()
+        )
+
     def test_api_keys_resolve_to_their_owner(self):
         root = Path(self.temp.name)
         record, secret = make_api_key_record("Anna")
