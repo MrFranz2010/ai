@@ -24,6 +24,7 @@ CORE_FILES = (
     "nokk_workspace.py",
     "planner_model.py",
     "provider_service.py",
+    "repository_reader.py",
     "search_service.py",
     "telegram_service.py",
     "tool_registry.py",

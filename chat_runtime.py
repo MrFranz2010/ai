@@ -171,7 +171,9 @@ def _build_chat_context(runtime, messages, active_config, mode):
         if getattr(runtime, "GITHUB_TOKEN", ""):
             app_prompt += (
                 " You can inspect NOKK's own source code with "
-                "list_repository_files and read_repository_file, and open a pull "
+                "list_repository_files and read_repository_file; large files "
+                "come back in blocks, so follow next_start_line with start_line "
+                "to keep reading. You can open a pull "
                 "request with create_pull_request when the user asks you to change "
                 "NOKK's code. Never push directly to the base branch. A pull "
                 "request does not deploy the change: say that it takes effect "
@@ -180,7 +182,9 @@ def _build_chat_context(runtime, messages, active_config, mode):
         else:
             app_prompt += (
                 " You can inspect NOKK's own source code with "
-                "list_repository_files and read_repository_file. Opening pull "
+                "list_repository_files and read_repository_file; large files "
+                "come back in blocks, so follow next_start_line with start_line "
+                "to keep reading. Opening pull "
                 "requests is unavailable until the server owner configures "
                 "GITHUB_TOKEN."
             )
