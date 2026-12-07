@@ -69,6 +69,13 @@ class NokkPrefs(context: Context) {
             prefs.edit().putString(KEY_UPDATE_CHANNEL, value.trim()).apply()
         }
 
+    /** Tema scelto: id di [com.nokk.mobile.ui.ThemeChoice], "system" se assente. */
+    var theme: String
+        get() = prefs.getString(KEY_THEME, "system").orEmpty()
+        set(value) {
+            prefs.edit().putString(KEY_THEME, value).apply()
+        }
+
     /** Ultimo controllo automatico, in millisecondi. */
     var lastUpdateCheck: Long
         get() = prefs.getLong(KEY_UPDATE_CHECK, 0L)
@@ -102,6 +109,7 @@ class NokkPrefs(context: Context) {
         const val KEY_UPDATE_CHANNEL = "update_channel"
         const val KEY_UPDATE_CHECK = "update_check_at"
         const val KEY_UPDATE_SKIPPED = "update_skipped"
+        const val KEY_THEME = "theme"
 
         /** Release del repository del progetto: l'APK è allegato alla release. */
         const val DEFAULT_UPDATE_CHANNEL =

@@ -12,6 +12,7 @@ import com.nokk.mobile.data.ChatMessage
 import com.nokk.mobile.data.Pipeline
 import com.nokk.mobile.data.SessionExpired
 import com.nokk.mobile.data.normaliseBaseUrl
+import com.nokk.mobile.ui.ThemeChoice
 import com.nokk.mobile.widget.BotsWidget
 import com.nokk.mobile.widget.PipelineWidget
 import com.nokk.mobile.widget.QuickChatWidget
@@ -53,6 +54,7 @@ data class UiState(
     val updateError: String? = null,
     val updateDismissed: Boolean = false,
     val updateReady: java.io.File? = null,
+    val theme: ThemeChoice = ThemeChoice.SYSTEM,
 )
 
 class ChatViewModel(app: Application) : AndroidViewModel(app) {
@@ -66,6 +68,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             baseUrl = prefs.baseUrl,
             username = prefs.username,
             loggedIn = prefs.loggedIn,
+            theme = ThemeChoice.fromId(prefs.theme),
             selectedBot = prefs.selectedBotId
                 .takeIf { it.isNotBlank() }
                 ?.let { Bot(id = it, name = prefs.selectedBotName.ifBlank { "Bot" }, emoji = "🤖", role = "") },
@@ -147,6 +150,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
+    }
+
+    /** Cambia tema e lo ricorda: vale anche al prossimo avvio e al login. */
+    fun setTheme(theme: ThemeChoice) {
+        prefs.theme = theme.id
+        _state.update { it.copy(theme = theme) }
     }
 
     fun setTab(tab: Int) {

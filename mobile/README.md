@@ -25,7 +25,11 @@ App Android nativa per NOKK e i suoi bot. Vive solo su questo ramo
   risposta con i pulsanti Apri chat / Bot; `NOKK · bot` elenca i primi bot
   con le scorciatoie Apri bot e Nuovo bot; `NOKK · pipeline` mostra topic e
   stato della pipeline più recente. Si aggiornano quando l'app cambia i dati.
-- **Impostazioni** a schede: account e server, bot, widget, condivisione,
+- **Tema**: *Segui sfondo* prende i colori dello sfondo del telefono
+  (Material You, Android 12+), gli altri sono palette fisse: Nokk (viola e
+  turchese, scuro), Ametista, Oceano, Foresta e Sabbia (chiaro). Si sceglie da
+  Impostazioni, resta salvato e cambia anche le icone di sistema.
+- **Impostazioni** a schede: account e server, tema, bot, widget, condivisione,
   approvazioni e uscita.
 - **Condivisione dal telefono**: *Condividi → NOKK* da qualsiasi app (testo e
   link) e *NOKK* nel menu del testo selezionato (`ACTION_PROCESS_TEXT`).
@@ -51,8 +55,9 @@ l'installer di sistema; i dati e la sessione restano.
   con la stessa forma (`tag_name`, `assets[].browser_download_url`).
 - **Pubblicare una versione**: alza `versionCode` e `versionName` in
   `app/build.gradle.kts`, poi crea un tag `mobile-vX.Y` e pushalo. Il workflow
-  `android` compila e allega l'APK alla release; le note vengono da
-  `mobile/release-notes.md` se presente.
+  `android` compila e pubblica la release con l'APK allegato; le note vengono da
+  `mobile/release-notes.md` se presente. Ogni versione passa sempre da GitHub
+  Releases, mai da un file nel repository.
 - Su Android 8+ la prima installazione manuale richiede di consentire a NOKK
   l'installazione di app: l'app apre da sola la schermata giusta.
 
@@ -91,9 +96,11 @@ di debug: va bene per uso personale, non per il Play Store.
 
 ## Interfaccia
 
-Tema scuro con superfici a schede e angoli arrotondati; chat con fumetti
-distinti per NOKK e l'utente; schermata Bot con ricerca, schede con azioni,
-modelli e pannello Pipeline; impostazioni raggruppate per argomento.
+Temi chiari e scuri con superfici a schede e angoli arrotondati (il tema
+predefinito segue lo sfondo del telefono); chat con fumetti distinti per NOKK
+e l'utente e casella di scrittura sempre sopra la tastiera; schermata Bot con
+ricerca, schede con azioni, modelli e pannello Pipeline; impostazioni
+raggruppate per argomento.
 
 L'app mobile copre le stesse operazioni del pannello web dei bot: creare,
 modificare, eliminare, duplicare ed eseguire un bot, usarlo in chat e gestire

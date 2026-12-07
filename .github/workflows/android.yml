@@ -60,4 +60,4 @@ jobs:
           fi
           gh release view "$tag" >/dev/null 2>&1 \
             && gh release upload "$tag" "$apk" --clobber \
-            || gh release create "$tag" "$apk" --title "NOKK Mobile ${ver}" --notes "$notes"
+            || gh release create "$tag" "$apk" --title "NOKK Mobile ${ver}" --notes "$notes" --latest

@@ -1,4 +1,7 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@file:OptIn(
+    androidx.compose.material3.ExperimentalMaterial3Api::class,
+    androidx.compose.foundation.layout.ExperimentalLayoutApi::class,
+)
 
 package com.nokk.mobile.ui
 
@@ -24,6 +27,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -106,6 +112,7 @@ fun NokkApp(viewModel: ChatViewModel) {
         return
     }
     Scaffold(
+        modifier = Modifier.imePadding(),
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
             NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
@@ -186,6 +193,7 @@ private fun LoginScreen(state: UiState, onLogin: (String, String, String) -> Uni
         Box(
             Modifier
                 .fillMaxSize()
+                .imePadding()
                 .background(
                     Brush.verticalGradient(
                         listOf(
@@ -321,7 +329,9 @@ private fun ScreenHeader(
 private fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
     val listState = rememberLazyListState()
     val bubbles = state.messages.size + if (state.sending) 1 else 0
-    LaunchedEffect(bubbles) {
+    val imeVisible = WindowInsets.isImeVisible
+    // Con la tastiera aperta l'ultimo messaggio resterebbe coperto: lo riportiamo in vista.
+    LaunchedEffect(bubbles, imeVisible) {
         if (bubbles > 0) listState.animateScrollToItem(bubbles - 1)
     }
     Column(Modifier.fillMaxSize()) {
@@ -930,6 +940,7 @@ private fun BotForm(state: UiState, viewModel: ChatViewModel) {
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .imePadding()
             .verticalScroll(rememberScrollState())
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1567,6 +1578,39 @@ private fun SettingsScreen(state: UiState, viewModel: ChatViewModel) {
                     )
                 }
             }
+        }
+
+        SettingsCard {
+            Text("Tema", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Text(
+                "Segui sfondo prende i colori dello sfondo del telefono (Android 12+). Gli altri temi sono fissi, chiari o scuri.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(10.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(ThemeChoice.values().toList()) { theme ->
+                    FilterChip(
+                        selected = state.theme == theme,
+                        onClick = { viewModel.setTheme(theme) },
+                        label = { Text(theme.label) },
+                        leadingIcon = {
+                            Box(
+                                Modifier
+                                    .size(16.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(theme.preview)),
+                            )
+                        },
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                state.theme.detail,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
 
         SettingsCard {
