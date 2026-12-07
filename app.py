@@ -219,12 +219,12 @@ CONFIG_FIELD_PERMISSIONS = {
 POST_PATH_PERMISSIONS = {
     "/api/chat": "chat",
     "/api/workflows": "chat",
-    "/api/planner": "chat",
-    "/api/planner/import": "chat",
+    "/api/planner": "planner",
+    "/api/planner/import": "planner",
     "/api/workflows/run": "chat",
     "/api/push/subscribe": "settings",
     "/api/push/unsubscribe": "settings",
-    "/api/reminders": "chat",
+    "/api/reminders": "planner",
     "/api/extract": "chat",
     "/api/transcribe": "chat",
     "/api/world": "chat",
@@ -242,8 +242,8 @@ POST_PATH_PERMISSIONS = {
     "/api/password": "security",
     "/api/users": "users",
     "/api/chat/compact": "chat",
-    "/api/bots": "chat",
-    "/api/bot-pipelines": "chat",
+    "/api/bots": "bots",
+    "/api/bot-pipelines": "bots",
     "/api/workspace": "chat",
 }
 GET_PATH_PERMISSIONS = {
@@ -254,8 +254,9 @@ GET_PATH_PERMISSIONS = {
     "/api/api-keys": "integrations",
     "/api/telegram": "integrations",
     "/api/env": "settings",
-    "/api/bots": "chat",
-    "/api/bot-pipelines": "chat",
+    "/api/planner": "planner",
+    "/api/bots": "bots",
+    "/api/bot-pipelines": "bots",
     "/api/workspace": "chat",
 }
 
