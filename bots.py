@@ -433,6 +433,7 @@ def _run_bot(bot_id, scheduled):
     bot = get_bot(bot_id)
     if bot is None:
         return
+    personal_data.use_api_owner(str(bot.get("owner") or ""))
     with runtime.config_lock:
         active_config = personal_data.effective_config(
             str(bot.get("owner") or ""), dict(runtime.config)

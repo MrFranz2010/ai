@@ -173,6 +173,7 @@ from config_service import (
     collect_api_keys, configured_providers, normalize_base_url, custom_chat_endpoint, validate_config, default_config, load_config_file, save_config_file,
 )
 
+import background_jobs
 import bots
 import bot_pipelines
 import camera_service
@@ -188,7 +189,7 @@ import weather_service
 
 for _feature_module in (
     bots, bot_pipelines, camera_service, globe_service, google_calendar,
-    nokk_workspace, personal_data, planner_scope, user_state,
+    background_jobs, nokk_workspace, personal_data, planner_scope, user_state,
     config_service, provider_service, search_service, telegram_service, weather_service,
 ):
     _feature_module.runtime = _runtime()
@@ -4672,8 +4673,6 @@ def publish_telegram_commands(token):
 def start_telegram_polling():
     global telegram_polling_thread, telegram_reminder_thread, telegram_stop_event
     with telegram_lock:
-        if not telegram_config["token"]:
-            return
         if telegram_polling_thread and telegram_polling_thread.is_alive():
             telegram_stop_event.set()
         telegram_stop_event = threading.Event()
@@ -4875,22 +4874,7 @@ def run_scheduled_workflow(workflow, values=None):
 
 
 def _workflow_scheduler_loop(stop_event):
-    while not stop_event.is_set():
-        try:
-            now = _workflow_now()
-            with config_lock:
-                due = [
-                    item.copy() for item in workflows
-                    if _workflow_is_due(item, now)
-                ]
-            for workflow in due:
-                if stop_event.is_set():
-                    break
-                run_scheduled_workflow(workflow)
-            bots.run_due_bots()
-        except Exception as error:
-            print(f"Programmazione procedure: {error}")
-        stop_event.wait(20)
+    background_jobs.scheduler_loop(stop_event)
 
 
 def start_workflow_scheduler():
