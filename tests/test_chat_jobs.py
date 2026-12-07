@@ -212,6 +212,14 @@ class StaleJobEndpointTests(unittest.TestCase):
             payload = json.loads(response.read())
         self.assertEqual(payload["status"], "running")
 
+    def test_a_long_running_job_with_a_recent_heartbeat_stays_running(self):
+        job_id = self.make_job(app.CHAT_JOB_STALE_SECONDS * 4)
+        with app.chat_jobs_lock:
+            app._touch_chat_job_locked(job_id)
+        with urlopen(f"{self.base_url}/api/jobs/{job_id}") as response:
+            payload = json.loads(response.read())
+        self.assertEqual(payload["status"], "running")
+
 
 class ChatJobAccountingTests(unittest.TestCase):
     def setUp(self):
@@ -349,6 +357,56 @@ class ChatJobAccountingTests(unittest.TestCase):
         self.assertEqual(restored["status"], "failed")
         self.assertIn("riavviato", restored["error"])
         self.assertIn("finished_at", restored)
+
+    def test_a_heartbeat_keeps_a_long_running_job_alive(self):
+        job_id = uuid.uuid4().hex
+        old = time.time() - app.CHAT_JOB_STALE_SECONDS * 3
+        with app.chat_jobs_lock:
+            app.chat_jobs[job_id] = {
+                "status": "running",
+                "created_at": old,
+                "updated_at": old,
+            }
+        with app.chat_jobs_lock:
+            self.assertTrue(app._touch_chat_job_locked(job_id))
+            app._prune_chat_jobs_locked()
+            self.assertEqual(app.chat_jobs[job_id]["status"], "running")
+
+    def test_the_heartbeat_thread_renews_a_long_running_job(self):
+        job_id = uuid.uuid4().hex
+        old = time.time() - app.CHAT_JOB_STALE_SECONDS * 3
+        with app.chat_jobs_lock:
+            app.chat_jobs[job_id] = {
+                "status": "running",
+                "created_at": old,
+                "updated_at": old,
+            }
+        with patch.object(app, "CHAT_JOB_HEARTBEAT_SECONDS", 0.01):
+            stop = app._start_job_heartbeat(job_id)
+            try:
+                deadline = time.time() + 2
+                while time.time() < deadline:
+                    with app.chat_jobs_lock:
+                        if app.chat_jobs[job_id]["updated_at"] > old + 1:
+                            break
+                    time.sleep(0.01)
+                with app.chat_jobs_lock:
+                    app._prune_chat_jobs_locked()
+                    self.assertEqual(app.chat_jobs[job_id]["status"], "running")
+            finally:
+                stop.set()
+
+    def test_a_finished_job_ignores_the_heartbeat(self):
+        job_id = uuid.uuid4().hex
+        old = time.time() - app.CHAT_JOB_STALE_SECONDS * 3
+        with app.chat_jobs_lock:
+            app.chat_jobs[job_id] = {
+                "status": "complete",
+                "updated_at": old,
+            }
+        with app.chat_jobs_lock:
+            self.assertFalse(app._touch_chat_job_locked(job_id))
+            self.assertEqual(app.chat_jobs[job_id]["updated_at"], old)
 
     def test_finished_jobs_are_capped(self):
         for _ in range(app.MAX_STORED_CHAT_JOBS + 10):
