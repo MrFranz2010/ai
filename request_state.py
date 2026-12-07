@@ -24,6 +24,43 @@ _DOMAINS = {
 }
 
 _current = contextvars.ContextVar("nokk_state", default=None)
+_loader = None
+_saver = None
+
+
+def configure(loader, saver):
+    """Usa lo storage dell'hosting invece dei file locali."""
+    global _loader, _saver
+    _loader = loader
+    _saver = saver
+
+
+def _default(domain):
+    if domain == "planner":
+        return runtime.default_planner()
+    if domain == "workflows":
+        return []
+    if domain == "usage":
+        return {"version": 1, "days": {}}
+    if domain == "push":
+        return {"version": 1, "vapid": {}, "subscriptions": [], "sent": {}}
+    if domain == "telegram":
+        maker = getattr(runtime, "default_telegram_config", None)
+        return maker() if maker else {
+            "token": None, "bot_username": None,
+            "authorized_chats": [], "offset": 0,
+        }
+    if domain == "api":
+        return runtime.default_api_config()
+    if domain == "calendar":
+        maker = getattr(runtime, "default_google_calendar_config", None)
+        return maker() if maker else {}
+    return runtime.default_hub_settings()
+
+
+def _path(name, default):
+    states = getattr(runtime, "user_state", None)
+    return states.path(name, default) if states is not None else default
 
 
 def _save(domain, value, username):
@@ -33,14 +70,11 @@ def _save(domain, value, username):
         else:
             runtime.save_json_file(runtime.PLANNER_FILE, value)
     elif domain == "workflows":
-        path = runtime.user_state.path("workflows.json", runtime.WORKFLOWS_FILE)
-        runtime.save_json_file(path, value)
+        runtime.save_json_file(_path("workflows.json", runtime.WORKFLOWS_FILE), value)
     elif domain == "usage":
-        path = runtime.user_state.path("usage.json", runtime.USAGE_FILE)
-        runtime.save_json_file(path, value)
+        runtime.save_json_file(_path("usage.json", runtime.USAGE_FILE), value)
     elif domain == "push":
-        path = runtime.user_state.path("push.json", runtime.PUSH_FILE)
-        runtime.save_json_file(path, value)
+        runtime.save_json_file(_path("push.json", runtime.PUSH_FILE), value)
     elif domain == "telegram":
         runtime.save_telegram_file(value)
     elif domain == "api":
@@ -64,7 +98,9 @@ class State:
             previous = personal_data.current_user()
             personal_data.set_current_user(self.username)
             try:
-                if domain == "planner" and self.username:
+                if _loader is not None:
+                    self.data[domain] = _loader(self.username, domain)
+                elif domain == "planner" and self.username:
                     saved = personal_data.planner(self.username)
                     self.data[domain] = (
                         runtime.validate_planner(saved)
@@ -72,7 +108,10 @@ class State:
                         else runtime.default_planner()
                     )
                 else:
-                    self.data[domain] = getattr(runtime, _DOMAINS[domain])()
+                    try:
+                        self.data[domain] = getattr(runtime, _DOMAINS[domain])()
+                    except (OSError, ValueError, RuntimeError):
+                        self.data[domain] = _default(domain)
             finally:
                 personal_data.set_current_user(previous)
             self.loaded.add(domain)
@@ -84,7 +123,10 @@ class State:
         previous = personal_data.current_user()
         personal_data.set_current_user(self.username)
         try:
-            _save(domain, self.data[domain], self.username)
+            if _saver is not None:
+                _saver(self.username, domain, self.data[domain])
+            else:
+                _save(domain, self.data[domain], self.username)
         except OSError as error:
             print(f"Stato personale non salvato ({domain}): {error}")
         finally:

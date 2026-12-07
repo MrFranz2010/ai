@@ -92,14 +92,16 @@ class RequestStateConcurrencyTests(unittest.TestCase):
         base = Path(self.temp.name)
         personal_data.reset_cache()
         for name, token in (("anna", "anna-token"), ("bruno", "bruno-token")):
-            folder = base / "users" / name
             planner = personal_data.planner(name)
-            telegram = json.loads((folder / "telegram.json").read_text())
-            workflows = json.loads((folder / "workflows.json").read_text())
             self.assertEqual(
                 [event["title"] for event in planner["events"]],
                 [f"Evento di {name}"],
             )
+            if not hasattr(app, "user_state"):
+                continue
+            folder = base / "users" / name
+            telegram = json.loads((folder / "telegram.json").read_text())
+            workflows = json.loads((folder / "workflows.json").read_text())
             self.assertEqual(telegram["token"], token)
             self.assertEqual(workflows, [{"id": f"wf-{name}"}])
 

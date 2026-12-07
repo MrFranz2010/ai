@@ -28,8 +28,6 @@ class BackgroundUsersTests(unittest.TestCase):
 
         with mock.patch.object(
             personal_data, "background_users", return_value=["anna", "bruno"]
-        ), mock.patch.object(app.user_state, "scope"), mock.patch.object(
-            app.planner_scope, "scope"
         ), mock.patch.object(
             background_jobs, "run_scheduled_pass", side_effect=fake_pass
         ):
