@@ -1,18 +1,9 @@
-config.json
-plugins/
-workflows.json
-__pycache__/
-*.py[cod]
-.venv/
-api.json
-telegram.json
-google_calendar.json
-planner.json
-nokk-auth.json
-
-# App Android in mobile/
+# Solo l'app Android: build, cache e file locali.
 mobile/.gradle/
 mobile/build/
 mobile/app/build/
 mobile/local.properties
 *.apk
+*.keystore
+*.jks
+artifacts/
