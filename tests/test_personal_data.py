@@ -1,8 +1,11 @@
+import importlib
 import json
+import os
 import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import bot_pipelines
 import bots
@@ -91,6 +94,52 @@ class PersonalDataTests(unittest.TestCase):
         personal_data.set_current_user("")
         self.assertTrue(bots._visible({"owner": "bruno"}))
         self.assertTrue(bot_pipelines._visible({"owner": "bruno"}))
+
+
+class HostedUserIsolationTests(unittest.TestCase):
+    """Sull'hosting i file di stato hanno chiavi Supabase separate per utente."""
+
+    FILES = (
+        "telegram.json", "google_calendar.json", "workflows.json",
+        "memories.json",
+    )
+
+    def test_state_keys_are_namespaced_per_user(self):
+        env = {
+            "APP_USERNAME": "nokk",
+            "APP_PASSWORD": "x" * 16,
+            "SUPABASE_URL": "",
+            "SUPABASE_SERVICE_ROLE_KEY": "",
+        }
+        with mock.patch.dict(os.environ, env):
+            render_start = importlib.import_module("render_start")
+        try:
+            render_start.STORAGE_USER.username = "anna"
+            anna = {name: render_start.storage_key(name) for name in self.FILES}
+            render_start.STORAGE_USER.username = "bruno"
+            bruno = {name: render_start.storage_key(name) for name in self.FILES}
+            render_start.STORAGE_USER.username = ""
+            server = {name: render_start.storage_key(name) for name in self.FILES}
+        finally:
+            render_start.STORAGE_USER.username = ""
+        for name in self.FILES:
+            self.assertEqual(anna[name], f"user/anna/{name}")
+            self.assertEqual(bruno[name], f"user/bruno/{name}")
+            self.assertEqual(server[name], name)
+            self.assertNotEqual(anna[name], bruno[name])
+
+    def test_a_background_thread_gets_the_user_of_the_job(self):
+        seen = {}
+
+        def worker():
+            personal_data.set_job_user({"__user": "anna"})
+            seen["user"] = personal_data.current_user()
+
+        thread = threading.Thread(target=worker)
+        thread.start()
+        thread.join()
+        self.assertEqual(seen["user"], "anna")
+        self.assertEqual(personal_data.current_user(), "")
 
 
 if __name__ == "__main__":

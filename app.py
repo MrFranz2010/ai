@@ -2711,6 +2711,7 @@ CHAT_JOB_HEARTBEAT_SECONDS = 30
 
 def _run_chat_job_safely(job_id, messages, active_config, mode=None):
     """Never leave a job running when the worker dies unexpectedly."""
+    personal_data.set_job_user(active_config)
     heartbeat = _start_job_heartbeat(job_id)
     try:
         run_chat_job(job_id, messages, active_config, mode)
@@ -6768,6 +6769,7 @@ class AppHandler(BaseHTTPRequestHandler):
             active_config["model"] = requested_model
             active_config["api_key"] = requested_key
         active_config = dict(active_config)
+        active_config["__user"] = self._data_username()
         # I permessi riducono ciò che l'assistente può fare per questo utente,
         # anche se la configurazione globale abilita terminale o plugin.
         if "tools" not in permissions:
