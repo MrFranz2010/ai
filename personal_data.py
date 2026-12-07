@@ -145,6 +145,19 @@ def set_job_user(active_config):
         setter(user)
 
 
+def use_api_owner(owner):
+    """Applica i dati dell'utente a cui appartiene la chiave API."""
+    if not owner:
+        return
+    set_current_user(owner)
+    scope = getattr(getattr(runtime, "user_state", None), "scope", None)
+    if callable(scope):
+        scope()
+    planner = getattr(getattr(runtime, "planner_scope", None), "scope", None)
+    if callable(planner):
+        planner(owner)
+
+
 def data_username(user):
     """Utente i cui dati personali usare; vuoto per amministratore o ospite."""
     user = user or {}

@@ -7,6 +7,7 @@ backup della configurazione non contiene chiavi utilizzabili.
 
 import hashlib
 import hmac
+import json
 import re
 import secrets
 import threading
@@ -109,6 +110,26 @@ def find_api_key(api_config, presented):
         if hmac.compare_digest(digest, record["hash"]):
             return record
     return None
+
+
+def resolve_api_key(snapshot, presented, directory):
+    """Chiave del server o di un utente: restituisce (utente, record)."""
+    from pathlib import Path
+    if isinstance(snapshot, dict) and snapshot.get("enabled"):
+        record = find_api_key(snapshot, presented)
+        if record is not None:
+            return "", record
+    for path in sorted((Path(directory) / "users").glob("*/api.json")):
+        try:
+            saved = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(saved, dict) or not saved.get("enabled"):
+            continue
+        record = find_api_key(saved, presented)
+        if record is not None:
+            return path.parent.name, record
+    return "", None
 
 
 def public_api_keys(api_config):
