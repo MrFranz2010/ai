@@ -67,17 +67,19 @@ class MainActivity : ComponentActivity() {
                 val uri: Uri = intent.data ?: return
                 when (uri.host) {
                     "bots" -> {
-                        viewModel.setTab(1)
+                        viewModel.setTab(ChatViewModel.TAB_BOTS)
                         if (uri.getQueryParameter("new") == "1") viewModel.openBotForm()
                     }
                     "pipeline", "pipelines" -> {
-                        viewModel.setTab(1)
+                        viewModel.setTab(ChatViewModel.TAB_BOTS)
                         viewModel.setBotSection(1)
                     }
+                    "planner", "plan" -> viewModel.setTab(ChatViewModel.TAB_PLAN)
                     "chat" -> {
-                        viewModel.setTab(0)
+                        viewModel.setTab(ChatViewModel.TAB_CHAT)
                         val text = uri.getQueryParameter("text").orEmpty()
                         if (text.isNotBlank()) viewModel.prefill(text)
+                        if (uri.getQueryParameter("focus") == "1") viewModel.openQuickAsk()
                     }
                 }
             }

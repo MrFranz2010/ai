@@ -14,11 +14,13 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.style.TextOverflow
 import android.content.Intent
 import com.nokk.mobile.data.Bot
 import com.nokk.mobile.data.BotTemplate
 import com.nokk.mobile.data.Pipeline
+import com.nokk.mobile.data.PlannerItem
 import com.nokk.mobile.data.Providers
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.background
@@ -36,6 +38,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -54,7 +57,9 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Face
+import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
@@ -64,6 +69,7 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
@@ -93,6 +99,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -117,26 +125,36 @@ fun NokkApp(viewModel: ChatViewModel) {
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
             NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+                if (state.can("chat")) {
+                    NavigationBarItem(
+                        selected = state.tab == ChatViewModel.TAB_CHAT,
+                        onClick = { viewModel.setTab(ChatViewModel.TAB_CHAT) },
+                        icon = { Icon(Icons.Filled.Home, contentDescription = null) },
+                        label = { Text("Chat") },
+                        colors = navColors(),
+                    )
+                }
+                if (state.can("planner")) {
+                    NavigationBarItem(
+                        selected = state.tab == ChatViewModel.TAB_PLAN,
+                        onClick = { viewModel.setTab(ChatViewModel.TAB_PLAN) },
+                        icon = { Icon(Icons.Filled.DateRange, contentDescription = null) },
+                        label = { Text("Piano") },
+                        colors = navColors(),
+                    )
+                }
+                if (state.can("bots")) {
+                    NavigationBarItem(
+                        selected = state.tab == ChatViewModel.TAB_BOTS,
+                        onClick = { viewModel.setTab(ChatViewModel.TAB_BOTS) },
+                        icon = { Icon(Icons.Filled.Face, contentDescription = null) },
+                        label = { Text("Bot") },
+                        colors = navColors(),
+                    )
+                }
                 NavigationBarItem(
-                    selected = state.tab == 0,
-                    onClick = { viewModel.setTab(0) },
-                    icon = { Icon(Icons.Filled.Home, contentDescription = null) },
-                    label = { Text("Chat") },
-                    colors = navColors(),
-                )
-                NavigationBarItem(
-                    selected = state.tab == 1,
-                    onClick = {
-                        viewModel.setTab(1)
-                        viewModel.refreshBots()
-                    },
-                    icon = { Icon(Icons.Filled.Face, contentDescription = null) },
-                    label = { Text("Bot") },
-                    colors = navColors(),
-                )
-                NavigationBarItem(
-                    selected = state.tab == 2,
-                    onClick = { viewModel.setTab(2) },
+                    selected = state.tab == ChatViewModel.TAB_SETTINGS,
+                    onClick = { viewModel.setTab(ChatViewModel.TAB_SETTINGS) },
                     icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
                     label = { Text("Impostazioni") },
                     colors = navColors(),
@@ -148,8 +166,9 @@ fun NokkApp(viewModel: ChatViewModel) {
             UpdateBanner(state, viewModel)
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 when (state.tab) {
-                    0 -> ChatScreen(state, viewModel)
-                    1 -> BotsScreen(state, viewModel)
+                    ChatViewModel.TAB_CHAT -> ChatScreen(state, viewModel)
+                    ChatViewModel.TAB_PLAN -> PlanScreen(state, viewModel)
+                    ChatViewModel.TAB_BOTS -> BotsScreen(state, viewModel)
                     else -> SettingsScreen(state, viewModel)
                 }
             }
@@ -335,13 +354,88 @@ private fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
     LaunchedEffect(bubbles, imeVisible) {
         if (bubbles > 0) listState.animateScrollToItem(bubbles - 1)
     }
+    var showChats by remember { mutableStateOf(false) }
+    val composer = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(state.focusComposer) {
+        if (state.focusComposer) {
+            composer.requestFocus()
+            keyboard?.show()
+            viewModel.consumeComposerFocus()
+        }
+    }
+    if (showChats) {
+        AlertDialog(
+            onDismissRequest = { showChats = false },
+            title = { Text("Le tue chat") },
+            text = {
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = 340.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    items(state.conversations) { chat ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    showChats = false
+                                    viewModel.selectChat(chat.id)
+                                }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    chat.title,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                                Text(
+                                    if (chat.messages.isEmpty()) "Vuota" else "${chat.messages.size} messaggi",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (chat.id == state.activeChatId) {
+                                Icon(
+                                    Icons.Filled.Check,
+                                    contentDescription = "Aperta",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            IconButton(onClick = { viewModel.deleteChat(chat.id) }) {
+                                Icon(
+                                    Icons.Filled.Close,
+                                    contentDescription = "Elimina ${chat.title}",
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showChats = false
+                    viewModel.newChat()
+                }) { Text("Nuova chat") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showChats = false }) { Text("Chiudi") }
+            },
+        )
+    }
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(
-            title = "Chat",
+            title = state.activeConversation?.title ?: "Chat",
             subtitle = state.selectedBot?.let { "Stai parlando con ${it.name}" } ?: "Nessun bot selezionato",
         ) {
+            IconButton(onClick = { showChats = true }) {
+                Icon(Icons.Filled.List, contentDescription = "Le tue chat")
+            }
             IconButton(onClick = viewModel::newChat) {
-                Icon(Icons.Filled.Refresh, contentDescription = "Nuova chat")
+                Icon(Icons.Filled.Add, contentDescription = "Nuova chat")
             }
         }
         Row(
@@ -349,7 +443,7 @@ private fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Surface(
-                onClick = { viewModel.setTab(1) },
+                onClick = { if (state.can("bots")) viewModel.setTab(ChatViewModel.TAB_BOTS) },
                 shape = RoundedCornerShape(50),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
             ) {
@@ -406,7 +500,7 @@ private fun ChatScreen(state: UiState, viewModel: ChatViewModel) {
             OutlinedTextField(
                 value = state.draft,
                 onValueChange = viewModel::setDraft,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).focusRequester(composer),
                 placeholder = { Text("Scrivi a NOKK") },
                 maxLines = 5,
                 shape = RoundedCornerShape(24.dp),
@@ -512,6 +606,205 @@ private fun MessageBubble(message: ChatMessage) {
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                 style = MaterialTheme.typography.bodyMedium,
             )
+        }
+    }
+}
+
+private fun plannerDate(text: String): String = text.replace("T", " ").take(16)
+
+@Composable
+private fun PlanScreen(state: UiState, viewModel: ChatViewModel) {
+    var section by rememberSaveable { mutableStateOf(0) }
+    var title by rememberSaveable { mutableStateOf("") }
+    var whenText by rememberSaveable { mutableStateOf("") }
+    var details by rememberSaveable { mutableStateOf("") }
+    val visible = if (section == 0) {
+        state.plannerTasks.sortedBy { it.dueDate }
+    } else {
+        state.plannerEvents.sortedBy { it.startsAt }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        ScreenHeader(
+            title = "Piano",
+            subtitle = "Attività e calendario personale",
+        ) {
+            IconButton(onClick = viewModel::refreshPlanner) {
+                Icon(Icons.Filled.Refresh, contentDescription = "Aggiorna il piano")
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FilterChip(
+                selected = section == 0,
+                onClick = { section = 0 },
+                label = { Text("Attività ${state.plannerTasks.size}") },
+            )
+            FilterChip(
+                selected = section == 1,
+                onClick = { section = 1 },
+                label = { Text("Calendario ${state.plannerEvents.size}") },
+            )
+        }
+        state.plannerNotice?.let { message ->
+            Text(
+                message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.secondary,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
+            )
+        }
+        state.plannerError?.let { message ->
+            Text(
+                message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
+            )
+        }
+
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            item(key = "plan-form") {
+                SettingsCard {
+                    Text(
+                        if (section == 0) "Nuova attività" else "Nuovo evento",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        label = { Text("Titolo") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = whenText,
+                        onValueChange = { whenText = it },
+                        label = {
+                            Text(if (section == 0) "Scadenza" else "Data e ora")
+                        },
+                        placeholder = {
+                            Text(if (section == 0) "12/03/2026" else "12/03/2026 18:00")
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = details,
+                        onValueChange = { details = it },
+                        label = { Text("Note (facoltative)") },
+                        minLines = 2,
+                        maxLines = 4,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = {
+                            viewModel.addPlannerItem(
+                                if (section == 0) "task" else "event",
+                                title,
+                                whenText,
+                                details,
+                            )
+                            if (title.isNotBlank() && whenText.isNotBlank()) {
+                                title = ""
+                                whenText = ""
+                                details = ""
+                            }
+                        },
+                        enabled = !state.plannerSaving,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                    ) {
+                        Text(
+                            when {
+                                state.plannerSaving -> "Salvo…"
+                                section == 0 -> "Aggiungi attività"
+                                else -> "Aggiungi evento"
+                            },
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+            if (visible.isEmpty()) {
+                item(key = "plan-empty") {
+                    Text(
+                        if (section == 0) {
+                            "Nessuna attività: aggiungine una qui sopra. La vedi anche sul computer."
+                        } else {
+                            "Nessun evento nel calendario: aggiungine uno qui sopra."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            items(visible, key = { it.id }) { entry ->
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    ),
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (!entry.isEvent) {
+                            Checkbox(
+                                checked = entry.completed,
+                                onCheckedChange = { viewModel.togglePlannerTask(entry) },
+                            )
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                entry.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            val whenLabel = if (entry.isEvent) entry.startsAt else entry.dueDate
+                            if (whenLabel.isNotBlank()) {
+                                Text(
+                                    plannerDate(whenLabel),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (entry.description.isNotBlank()) {
+                                Text(
+                                    entry.description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        IconButton(onClick = { viewModel.deletePlannerItem(entry) }) {
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = "Elimina ${entry.title}",
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -1614,9 +1907,12 @@ private fun SettingsScreen(state: UiState, viewModel: ChatViewModel) {
             )
         }
 
-        ProviderCard(state, viewModel)
+        if (state.can("connection")) {
+            ProviderCard(state, viewModel)
+        }
 
-        SettingsCard {
+        if (state.can("bots")) {
+            SettingsCard {
             SettingsRow(
                 icon = { Icon(Icons.Filled.Face, contentDescription = null) },
                 title = "Bot",
@@ -1624,7 +1920,7 @@ private fun SettingsScreen(state: UiState, viewModel: ChatViewModel) {
             ) {
                 FilledTonalButton(
                     onClick = {
-                        viewModel.setTab(1)
+                        viewModel.setTab(ChatViewModel.TAB_BOTS)
                         viewModel.openBotForm()
                     },
                     shape = RoundedCornerShape(14.dp),
@@ -1657,6 +1953,7 @@ private fun SettingsScreen(state: UiState, viewModel: ChatViewModel) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            }
         }
 
         SettingsCard {
@@ -1714,7 +2011,7 @@ private fun SettingsScreen(state: UiState, viewModel: ChatViewModel) {
             SettingsRow(
                 icon = { Icon(Icons.Filled.Home, contentDescription = null) },
                 title = "Widget sulla home",
-                detail = "Tre widget: “chat rapida” con l'ultima risposta, “bot” con i tuoi bot e “pipeline” con lo stato più recente. Tieni premuto sulla home → Widget → NOKK.",
+                detail = "Quattro widget: “chiedi” come una barra di ricerca che apre subito la chat, “chat rapida” con l'ultima risposta, “bot” con i tuoi bot e “pipeline” con lo stato più recente. Tieni premuto sulla home → Widget → NOKK.",
             )
         }
 

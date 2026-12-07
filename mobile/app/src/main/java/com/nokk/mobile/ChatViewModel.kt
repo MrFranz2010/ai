@@ -9,7 +9,9 @@ import com.nokk.mobile.data.Bot
 import com.nokk.mobile.data.BotTemplate
 import com.nokk.mobile.data.isNewerVersion
 import com.nokk.mobile.data.ChatMessage
+import com.nokk.mobile.data.Conversation
 import com.nokk.mobile.data.Pipeline
+import com.nokk.mobile.data.PlannerItem
 import com.nokk.mobile.data.Providers
 import com.nokk.mobile.data.SessionExpired
 import com.nokk.mobile.data.normaliseBaseUrl
@@ -23,13 +25,16 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
 
 data class UiState(
     val baseUrl: String = "",
     val username: String = "",
     val loggedIn: Boolean = false,
     val tab: Int = 0,
-    val messages: List<ChatMessage> = emptyList(),
+    val conversations: List<Conversation> = emptyList(),
+    val activeChatId: String = "",
     val draft: String = "",
     val streaming: String = "",
     val sending: Boolean = false,
@@ -70,7 +75,28 @@ data class UiState(
     val providerNotice: String? = null,
     val providerCheck: String? = null,
     val providerCheckedModels: List<String> = emptyList(),
-)
+    val permissions: Set<String> = emptySet(),
+    val knownPermissions: Set<String> = emptySet(),
+    val focusComposer: Boolean = false,
+    val plannerEvents: List<PlannerItem> = emptyList(),
+    val plannerTasks: List<PlannerItem> = emptyList(),
+    val plannerLoading: Boolean = false,
+    val plannerSaving: Boolean = false,
+    val plannerError: String? = null,
+    val plannerNotice: String? = null,
+) {
+    val activeConversation: Conversation?
+        get() = conversations.firstOrNull { it.id == activeChatId }
+
+    val messages: List<ChatMessage> get() = activeConversation?.messages.orEmpty()
+
+    /**
+     * Vero se l'utente può usare l'area. Con permessi non ancora letti, o con un
+     * server che non conosce ancora il permesso, non si nasconde nulla.
+     */
+    fun can(permission: String): Boolean =
+        permissions.isEmpty() || permissions.contains(permission) || permission !in knownPermissions
+}
 
 class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val application = app as NokkApplication
@@ -87,17 +113,127 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             selectedBot = prefs.selectedBotId
                 .takeIf { it.isNotBlank() }
                 ?.let { Bot(id = it, name = prefs.selectedBotName.ifBlank { "Bot" }, emoji = "🤖", role = "") },
+            conversations = storedConversations(),
         ),
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     init {
         _state.update { it.copy(updateChannel = prefs.updateChannel) }
+        val saved = _state.value.conversations
+        if (saved.isEmpty()) {
+            val first = newConversation()
+            commitConversations(listOf(first), first.id)
+        } else {
+            val active = prefs.activeConversation.takeIf { id -> saved.any { it.id == id } }
+                ?: saved.first().id
+            commitConversations(saved, active)
+        }
         if (prefs.loggedIn) {
             refreshBots()
             loadProviderSettings()
+            refreshSession()
+            refreshPlanner()
         }
         checkForUpdates(manual = false)
+    }
+
+    private fun storedConversations(): List<Conversation> {
+        val raw = prefs.conversations
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val array = JSONArray(raw)
+            buildList {
+                for (index in 0 until array.length()) {
+                    val item = array.optJSONObject(index) ?: continue
+                    val id = item.optString("id")
+                    if (id.isEmpty()) continue
+                    val messages = mutableListOf<ChatMessage>()
+                    item.optJSONArray("messages")?.let { saved ->
+                        for (position in 0 until saved.length()) {
+                            val message = saved.optJSONObject(position) ?: continue
+                            val role = message.optString("role")
+                            if (role.isNotEmpty()) {
+                                messages.add(ChatMessage(role, message.optString("content")))
+                            }
+                        }
+                    }
+                    add(
+                        Conversation(
+                            id = id,
+                            title = item.optString("title", "Nuova chat"),
+                            messages = messages,
+                            updatedAt = item.optLong("updated_at", 0L),
+                        ),
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun newConversation() = Conversation(
+        id = java.util.UUID.randomUUID().toString(),
+        title = "Nuova chat",
+        updatedAt = System.currentTimeMillis(),
+    )
+
+    private fun persistConversations(list: List<Conversation>, activeId: String) {
+        val array = JSONArray()
+        for (conversation in list) {
+            val messages = JSONArray()
+            for (message in conversation.messages) {
+                messages.put(JSONObject().put("role", message.role).put("content", message.content))
+            }
+            array.put(
+                JSONObject()
+                    .put("id", conversation.id)
+                    .put("title", conversation.title)
+                    .put("messages", messages)
+                    .put("updated_at", conversation.updatedAt),
+            )
+        }
+        prefs.conversations = array.toString()
+        prefs.activeConversation = activeId
+    }
+
+    private fun commitConversations(list: List<Conversation>, activeId: String) {
+        persistConversations(list, activeId)
+        _state.update { it.copy(conversations = list, activeChatId = activeId) }
+    }
+
+    /** Apre una chat diversa; la cronologia di quella corrente resta salvata. */
+    fun selectChat(id: String) {
+        val current = _state.value
+        if (current.sending || current.conversations.none { it.id == id }) return
+        commitConversations(current.conversations, id)
+        _state.update { it.copy(draft = "", streaming = "", error = null) }
+    }
+
+    /** Crea una chat nuova, in cima all'elenco. */
+    fun newChat() {
+        val current = _state.value
+        if (current.sending) return
+        val fresh = newConversation()
+        commitConversations(listOf(fresh) + current.conversations, fresh.id)
+        _state.update { it.copy(draft = "", streaming = "", error = null) }
+    }
+
+    fun deleteChat(id: String) {
+        val current = _state.value
+        if (current.sending) return
+        val remaining = current.conversations.filterNot { it.id == id }.ifEmpty { listOf(newConversation()) }
+        val active = if (current.activeChatId == id) remaining.first().id else current.activeChatId
+        commitConversations(remaining, active)
+        _state.update { it.copy(draft = "", streaming = "", error = null) }
+    }
+
+    /** Apre subito la casella di scrittura, come dal widget di ricerca. */
+    fun openQuickAsk() {
+        _state.update { it.copy(tab = TAB_CHAT, focusComposer = true) }
+    }
+
+    fun consumeComposerFocus() {
+        _state.update { it.copy(focusComposer = false) }
     }
 
     /**
@@ -178,7 +314,177 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setTab(tab: Int) {
         _state.update { it.copy(tab = tab) }
-        if (tab == 2) loadProviderSettings()
+        when (tab) {
+            TAB_PLAN -> refreshPlanner()
+            TAB_BOTS -> refreshBots()
+            TAB_SETTINGS -> {
+                loadProviderSettings()
+                refreshSession()
+            }
+        }
+    }
+
+    /** Carica ruolo e permessi: le sezioni non consentite spariscono dall'app. */
+    fun refreshSession() {
+        val base = prefs.baseUrl.ifBlank { _state.value.baseUrl }
+        if (!_state.value.loggedIn || base.isBlank()) return
+        viewModelScope.launch {
+            try {
+                val info = client.session(base)
+                _state.update {
+                    it.copy(
+                        permissions = info.permissions,
+                        knownPermissions = info.knownPermissions,
+                    )
+                }
+            } catch (expired: SessionExpired) {
+                expireSession()
+            } catch (_: Exception) {
+                // Senza permessi leggibili l'app resta completa, il server decide.
+            }
+        }
+    }
+
+    /** Attività e calendario dal server. */
+    fun refreshPlanner() {
+        val base = prefs.baseUrl.ifBlank { _state.value.baseUrl }
+        if (!_state.value.loggedIn || base.isBlank() || _state.value.plannerLoading) return
+        _state.update { it.copy(plannerLoading = true, plannerError = null) }
+        viewModelScope.launch {
+            try {
+                val payload = client.planner(base)
+                _state.update {
+                    it.copy(
+                        plannerEvents = payload.events,
+                        plannerTasks = payload.tasks,
+                        plannerLoading = false,
+                        plannerError = null,
+                    )
+                }
+            } catch (expired: SessionExpired) {
+                expireSession()
+            } catch (error: Exception) {
+                _state.update {
+                    it.copy(
+                        plannerLoading = false,
+                        plannerError = error.message ?: "Piano non disponibile.",
+                    )
+                }
+            }
+        }
+    }
+
+    /** Aggiunge un'attività o un evento al piano personale. */
+    fun addPlannerItem(kind: String, title: String, whenText: String, description: String) {
+        val current = _state.value
+        if (current.plannerSaving) return
+        val cleanTitle = title.trim()
+        val cleanWhen = whenText.trim()
+        if (cleanTitle.isEmpty()) {
+            _state.update { it.copy(plannerError = "Dai un titolo all'elemento.") }
+            return
+        }
+        if (cleanWhen.isEmpty()) {
+            _state.update {
+                it.copy(
+                    plannerError = if (kind == "event") {
+                        "Scrivi data e ora dell'evento, per esempio 12/03/2026 18:00."
+                    } else {
+                        "Scrivi la scadenza, per esempio 12/03/2026."
+                    },
+                )
+            }
+            return
+        }
+        val base = prefs.baseUrl.ifBlank { current.baseUrl }
+        if (base.isBlank()) {
+            _state.update { it.copy(plannerError = "Accedi al server prima di salvare.") }
+            return
+        }
+        _state.update { it.copy(plannerSaving = true, plannerError = null, plannerNotice = null) }
+        viewModelScope.launch {
+            try {
+                val payload = if (kind == "event") {
+                    client.saveEvent(base, null, cleanTitle, cleanWhen, description)
+                } else {
+                    client.saveTask(base, null, cleanTitle, cleanWhen, false, description)
+                }
+                _state.update {
+                    it.copy(
+                        plannerEvents = payload.events,
+                        plannerTasks = payload.tasks,
+                        plannerSaving = false,
+                        plannerNotice = if (kind == "event") "Evento salvato." else "Attività salvata.",
+                    )
+                }
+            } catch (expired: SessionExpired) {
+                expireSession()
+            } catch (error: Exception) {
+                _state.update {
+                    it.copy(
+                        plannerSaving = false,
+                        plannerError = error.message ?: "Salvataggio non riuscito.",
+                    )
+                }
+            }
+        }
+    }
+
+    /** Spunta o toglie la spunta a un'attività. */
+    fun togglePlannerTask(item: PlannerItem) {
+        val base = prefs.baseUrl.ifBlank { _state.value.baseUrl }
+        if (base.isBlank() || _state.value.plannerSaving) return
+        _state.update { it.copy(plannerSaving = true, plannerError = null) }
+        viewModelScope.launch {
+            try {
+                val payload = client.saveTask(
+                    base,
+                    item.id,
+                    item.title,
+                    item.dueDate,
+                    !item.completed,
+                    item.description,
+                )
+                _state.update {
+                    it.copy(
+                        plannerEvents = payload.events,
+                        plannerTasks = payload.tasks,
+                        plannerSaving = false,
+                    )
+                }
+            } catch (expired: SessionExpired) {
+                expireSession()
+            } catch (error: Exception) {
+                _state.update {
+                    it.copy(plannerSaving = false, plannerError = error.message ?: "Attività non aggiornata.")
+                }
+            }
+        }
+    }
+
+    fun deletePlannerItem(item: PlannerItem) {
+        val base = prefs.baseUrl.ifBlank { _state.value.baseUrl }
+        if (base.isBlank() || _state.value.plannerSaving) return
+        _state.update { it.copy(plannerSaving = true, plannerError = null, plannerNotice = null) }
+        viewModelScope.launch {
+            try {
+                val payload = client.deletePlannerItem(base, item)
+                _state.update {
+                    it.copy(
+                        plannerEvents = payload.events,
+                        plannerTasks = payload.tasks,
+                        plannerSaving = false,
+                        plannerNotice = "Elemento eliminato.",
+                    )
+                }
+            } catch (expired: SessionExpired) {
+                expireSession()
+            } catch (error: Exception) {
+                _state.update {
+                    it.copy(plannerSaving = false, plannerError = error.message ?: "Elemento non eliminato.")
+                }
+            }
+        }
     }
 
     /** Legge provider, modello e provider configurati dal server. */
@@ -328,21 +634,17 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     /** Testo arrivato da una condivisione, da un link o da una scorciatoia. */
     fun prefill(text: String) {
         if (text.isBlank()) return
-        _state.update { it.copy(draft = text, tab = 0) }
-    }
-
-    fun newChat() {
-        _state.update {
-            it.copy(messages = emptyList(), streaming = "", error = null, draft = "")
-        }
+        _state.update { it.copy(draft = text, tab = TAB_CHAT, focusComposer = true) }
     }
 
     fun logout() {
         prefs.clearSession()
+        val fresh = newConversation()
+        commitConversations(listOf(fresh), fresh.id)
         _state.update {
             it.copy(
                 loggedIn = false,
-                messages = emptyList(),
+                permissions = emptySet(),
                 bots = emptyList(),
                 botTemplates = emptyList(),
                 selectedBot = null,
@@ -417,13 +719,13 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     fun selectBot(bot: Bot?) {
         prefs.selectedBotId = bot?.id.orEmpty()
         prefs.selectedBotName = bot?.name.orEmpty()
-        _state.update { it.copy(selectedBot = bot, tab = 0, botNotice = null) }
+        _state.update { it.copy(selectedBot = bot, tab = TAB_CHAT, botNotice = null) }
     }
 
     fun openBotForm(bot: Bot? = null) {
         _state.update {
             it.copy(
-                tab = 1,
+                tab = TAB_BOTS,
                 botSection = 0,
                 showBotForm = true,
                 editingBot = bot,
@@ -689,9 +991,29 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(error = "Accedi al server NOKK nelle impostazioni.") }
             return
         }
+        val chatId = current.activeChatId
         val history = current.messages + ChatMessage("user", message)
+        val title = current.activeConversation?.let { conversation ->
+            if (conversation.messages.isEmpty()) {
+                message.lineSequence().first().take(40).ifBlank { "Nuova chat" }
+            } else {
+                conversation.title
+            }
+        } ?: "Nuova chat"
+        val withUser = current.conversations.map { conversation ->
+            if (conversation.id == chatId) {
+                conversation.copy(
+                    messages = history,
+                    title = title,
+                    updatedAt = System.currentTimeMillis(),
+                )
+            } else {
+                conversation
+            }
+        }
+        persistConversations(withUser, chatId)
         _state.update {
-            it.copy(messages = history, draft = "", sending = true, streaming = "", error = null)
+            it.copy(conversations = withUser, draft = "", sending = true, streaming = "", error = null)
         }
         viewModelScope.launch {
             try {
@@ -707,12 +1029,19 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 } else {
                     val reply = outcome.reply.ifBlank { "Nessuna risposta." }
                     prefs.lastReply = reply
-                    _state.update {
-                        it.copy(
-                            messages = it.messages + ChatMessage("assistant", reply),
-                            sending = false,
-                            streaming = "",
-                        )
+                    _state.update { state ->
+                        val updated = state.conversations.map { conversation ->
+                            if (conversation.id == chatId) {
+                                conversation.copy(
+                                    messages = conversation.messages + ChatMessage("assistant", reply),
+                                    updatedAt = System.currentTimeMillis(),
+                                )
+                            } else {
+                                conversation
+                            }
+                        }
+                        persistConversations(updated, state.activeChatId)
+                        state.copy(conversations = updated, sending = false, streaming = "")
                     }
                     refreshWidgets()
                 }
@@ -767,8 +1096,13 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private companion object {
+    companion object {
+        const val TAB_CHAT = 0
+        const val TAB_PLAN = 1
+        const val TAB_BOTS = 2
+        const val TAB_SETTINGS = 3
+
         /** Un controllo automatico al giorno è sufficiente. */
-        const val DAY_MILLIS = 24L * 60 * 60 * 1000
+        private const val DAY_MILLIS = 24L * 60 * 60 * 1000
     }
 }

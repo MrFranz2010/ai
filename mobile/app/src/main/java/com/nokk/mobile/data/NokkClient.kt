@@ -16,6 +16,41 @@ import java.util.concurrent.TimeUnit
 
 data class ChatMessage(val role: String, val content: String)
 
+/** Una conversazione dell'app: più chat separate, ognuna con la sua cronologia. */
+data class Conversation(
+    val id: String,
+    val title: String = "Nuova chat",
+    val messages: List<ChatMessage> = emptyList(),
+    val updatedAt: Long = 0L,
+)
+
+/** Voce del piano personale: un'attività o un evento di calendario. */
+data class PlannerItem(
+    val id: String,
+    val title: String,
+    val kind: String,
+    val startsAt: String = "",
+    val dueDate: String = "",
+    val completed: Boolean = false,
+    val description: String = "",
+) {
+    val isEvent: Boolean get() = kind == "event"
+}
+
+data class PlannerPayload(
+    val events: List<PlannerItem> = emptyList(),
+    val tasks: List<PlannerItem> = emptyList(),
+) {
+    val all: List<PlannerItem> get() = events + tasks
+}
+
+data class SessionInfo(
+    val username: String = "",
+    val role: String = "",
+    val permissions: Set<String> = emptySet(),
+    val knownPermissions: Set<String> = emptySet(),
+)
+
 data class BotRun(
     val at: String = "",
     val status: String = "",
@@ -315,6 +350,144 @@ class NokkClient(private val prefs: NokkPrefs) {
         val json = botJson(bot.copy(id = ""))
         json.remove("id")
         return json.toString(2)
+    }
+
+    /** Ruolo e permessi dell'utente collegato, per mostrare solo ciò che può usare. */
+    suspend fun session(baseUrl: String): SessionInfo {
+        val request = Request.Builder()
+            .url("${normaliseBaseUrl(baseUrl)}/api/session")
+            .header("Accept", "application/json")
+            .build()
+        val (code, payload) = call(request)
+        if (code == 401) throw SessionExpired()
+        if (code !in 200..299) {
+            throw IllegalStateException(
+                payload.optString("error").ifBlank { "Sessione non disponibile (codice $code)." },
+            )
+        }
+        val permissions = mutableSetOf<String>()
+        payload.optJSONArray("permissions")?.let { array ->
+            for (index in 0 until array.length()) {
+                val key = array.optString(index)
+                if (key.isNotEmpty()) permissions.add(key)
+            }
+        }
+        val known = mutableSetOf<String>()
+        payload.optJSONArray("permission_catalog")?.let { array ->
+            for (index in 0 until array.length()) {
+                val key = array.optJSONObject(index)?.optString("key").orEmpty()
+                if (key.isNotEmpty()) known.add(key)
+            }
+        }
+        return SessionInfo(
+            username = payload.optJSONObject("user")?.optString("username").orEmpty(),
+            role = payload.optString("role"),
+            permissions = permissions,
+            knownPermissions = known,
+        )
+    }
+
+    suspend fun planner(baseUrl: String): PlannerPayload {
+        val request = Request.Builder()
+            .url("${normaliseBaseUrl(baseUrl)}/api/planner")
+            .header("Accept", "application/json")
+            .build()
+        return readPlanner(request, "Piano non disponibile")
+    }
+
+    suspend fun saveTask(
+        baseUrl: String,
+        id: String?,
+        title: String,
+        dueDate: String,
+        completed: Boolean = false,
+        description: String = "",
+    ): PlannerPayload {
+        val body = JSONObject()
+            .put("action", "save")
+            .put("kind", "task")
+            .put("title", title.trim())
+            .put("due_date", dueDate.trim())
+            .put("completed", completed)
+        if (description.isNotBlank()) body.put("description", description.trim())
+        if (!id.isNullOrBlank()) body.put("id", id)
+        return postPlanner(baseUrl, body, "Attività non salvata")
+    }
+
+    suspend fun saveEvent(
+        baseUrl: String,
+        id: String?,
+        title: String,
+        startsAt: String,
+        description: String = "",
+    ): PlannerPayload {
+        val body = JSONObject()
+            .put("action", "save")
+            .put("kind", "event")
+            .put("title", title.trim())
+            .put("starts_at", startsAt.trim())
+        if (description.isNotBlank()) body.put("description", description.trim())
+        if (!id.isNullOrBlank()) body.put("id", id)
+        return postPlanner(baseUrl, body, "Evento non salvato")
+    }
+
+    suspend fun deletePlannerItem(
+        baseUrl: String,
+        item: PlannerItem,
+    ): PlannerPayload = postPlanner(
+        baseUrl,
+        JSONObject().put("action", "delete").put("kind", item.kind).put("id", item.id),
+        "Elemento non eliminato",
+    )
+
+    private suspend fun postPlanner(
+        baseUrl: String,
+        body: JSONObject,
+        fallback: String,
+    ): PlannerPayload {
+        val request = Request.Builder()
+            .url("${normaliseBaseUrl(baseUrl)}/api/planner")
+            .header("Accept", "application/json")
+            .post(body.toString().toRequestBody(jsonType))
+            .build()
+        return readPlanner(request, fallback)
+    }
+
+    private suspend fun readPlanner(request: Request, fallback: String): PlannerPayload {
+        val (code, payload) = call(request)
+        if (code == 401) throw SessionExpired()
+        if (code !in 200..299) {
+            throw IllegalStateException(
+                payload.optString("error").ifBlank { "$fallback (codice $code)." },
+            )
+        }
+        return PlannerPayload(
+            events = readPlannerItems(payload.optJSONArray("events"), "event"),
+            tasks = readPlannerItems(payload.optJSONArray("tasks"), "task"),
+        )
+    }
+
+    private fun readPlannerItems(array: JSONArray?, kind: String): List<PlannerItem> {
+        val items = array ?: return emptyList()
+        return buildList {
+            for (index in 0 until items.length()) {
+                val item = items.optJSONObject(index) ?: continue
+                val id = item.optString("id")
+                val title = item.optString("title")
+                if (id.isEmpty() || title.isEmpty()) continue
+                add(
+                    PlannerItem(
+                        id = id,
+                        title = title,
+                        kind = kind,
+                        startsAt = item.optString("starts_at"),
+                        dueDate = item.optString("due_date"),
+                        completed = item.optBoolean("completed", false),
+                        description = item.optString("description"),
+                    ),
+                )
+            }
+        }
     }
 
     /** Aggiunge il server MCP Playwright, come il pannello web. */

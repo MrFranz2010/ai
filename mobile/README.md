@@ -21,10 +21,21 @@ App Android nativa per NOKK e i suoi bot. Vive solo su questo ramo
   revisione → report), scelta dell'idea, avanzamento con indicatore a
   passi, lettura di sviluppo/revisione/report ed eliminazione. Lo stato si
   aggiorna ogni 6 secondi, come nel pannello web.
-- **Widget**: tre widget Glance. `NOKK · chat rapida` mostra l'ultima
+- **Piano personale**: sezione *Piano* con attività (scadenza, spunta,
+  eliminazione) e calendario (eventi con data e ora), letti e salvati su
+  `/api/planner`: gli stessi del pannello web.
+- **Più chat**: ogni conversazione ha titolo e cronologia propria e resta
+  salvata sul telefono; l'elenco si apre da *Chat → icona elenco*, con nuova
+  chat ed eliminazione.
+- **Widget**: quattro widget Glance. `NOKK · chat rapida` mostra l'ultima
   risposta con i pulsanti Apri chat / Bot; `NOKK · bot` elenca i primi bot
   con le scorciatoie Apri bot e Nuovo bot; `NOKK · pipeline` mostra topic e
-  stato della pipeline più recente. Si aggiornano quando l'app cambia i dati.
+  stato della pipeline più recente; `NOKK · chiedi` è una barra di ricerca
+  che apre l'app con la casella di scrittura già attiva. Si aggiornano quando
+  l'app cambia i dati.
+- **Permessi**: all'avvio l'app legge `/api/session` e mostra solo le sezioni
+  consentite (chat, piano, bot); un server che non conosce un permesso resta
+  compatibile e non nasconde nulla.
 - **Connessione AI**: da *Impostazioni → Connessione AI* cambi provider e
   modello, l'indirizzo API (endpoint compatibili OpenAI e Ollama) e la chiave,
   come dal pannello web. Il pulsante *Verifica* controlla chiave e indirizzo e

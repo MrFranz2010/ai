@@ -69,6 +69,20 @@ class NokkPrefs(context: Context) {
             prefs.edit().putString(KEY_UPDATE_CHANNEL, value.trim()).apply()
         }
 
+    /** Conversazioni locali in JSON: ognuna con titolo e messaggi. */
+    var conversations: String
+        get() = prefs.getString(KEY_CONVERSATIONS, "").orEmpty()
+        set(value) {
+            prefs.edit().putString(KEY_CONVERSATIONS, value).apply()
+        }
+
+    /** Conversazione aperta all'ultimo uso. */
+    var activeConversation: String
+        get() = prefs.getString(KEY_ACTIVE_CONVERSATION, "").orEmpty()
+        set(value) {
+            prefs.edit().putString(KEY_ACTIVE_CONVERSATION, value).apply()
+        }
+
     /** Tema scelto: id di [com.nokk.mobile.ui.ThemeChoice], "system" se assente. */
     var theme: String
         get() = prefs.getString(KEY_THEME, "system").orEmpty()
@@ -110,6 +124,8 @@ class NokkPrefs(context: Context) {
         const val KEY_UPDATE_CHECK = "update_check_at"
         const val KEY_UPDATE_SKIPPED = "update_skipped"
         const val KEY_THEME = "theme"
+        const val KEY_CONVERSATIONS = "conversations"
+        const val KEY_ACTIVE_CONVERSATION = "active_conversation"
 
         /** Release del repository del progetto: l'APK è allegato alla release. */
         const val DEFAULT_UPDATE_CHANNEL =

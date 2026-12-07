@@ -3,6 +3,8 @@
     <string name="app_name">NOKK</string>
     <string name="widget_name">NOKK · chat rapida</string>
     <string name="widget_description">L’ultima risposta di NOKK con i pulsanti per aprire la chat o i bot.</string>
+    <string name="widget_ask_name">NOKK · chiedi</string>
+    <string name="widget_ask_description">Barra di ricerca: scrivi subito a NOKK quello che ti serve.</string>
     <string name="widget_bots_name">NOKK · bot</string>
     <string name="widget_bots_description">I tuoi bot preferiti, con la scorciatoia per crearne uno nuovo.</string>
     <string name="widget_pipeline_name">NOKK · pipeline</string>
