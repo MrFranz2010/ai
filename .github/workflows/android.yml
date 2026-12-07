@@ -34,13 +34,13 @@ jobs:
       - name: Test e build
         run: |
           chmod +x ./gradlew
-          ./gradlew --no-daemon testDebugUnitTest assembleDebug
+          ./gradlew --no-daemon testDebugUnitTest assembleRelease
 
       - name: Allega l'APK alla build
         uses: actions/upload-artifact@v4
         with:
           name: nokk-mobile-debug
-          path: mobile/app/build/outputs/apk/debug/app-debug.apk
+          path: mobile/app/build/outputs/apk/release/app-release.apk
 
       # Il flusso di aggiornamento dell'app legge la release più recente e
       # scarica l'APK allegato: un tag mobile-vX.Y pubblica subito la versione.
@@ -53,7 +53,7 @@ jobs:
           tag="${GITHUB_REF_NAME}"
           ver="${tag#mobile-v}"
           apk="nokk-mobile-${ver}.apk"
-          cp mobile/app/build/outputs/apk/debug/app-debug.apk "$apk"
+          cp mobile/app/build/outputs/apk/release/app-release.apk "$apk"
           notes="APK di NOKK Mobile ${ver}. Installa sopra la versione precedente: i dati restano."
           if [ -f mobile/release-notes.md ]; then
             notes="$(cat mobile/release-notes.md)"

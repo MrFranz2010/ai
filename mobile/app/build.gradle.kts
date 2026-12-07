@@ -16,8 +16,25 @@ android {
         versionName = "1.4"
     }
 
+    // Firma stabile e pubblica: ogni APK (locale o dalla CI) ha la stessa
+    // chiave, altrimenti Android rifiuta l'aggiornamento sopra l'installazione
+    // esistente con "pacchetto in conflitto". La chiave è deliberatamente nel
+    // repository perché gli aggiornamenti funzionino senza segreti in CI.
+    signingConfigs {
+        create("nokk") {
+            storeFile = rootProject.file("signing/nokk-release.jks")
+            storePassword = "nokk-mobile"
+            keyAlias = "nokk"
+            keyPassword = "nokk-mobile"
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("nokk")
+        }
         release {
+            signingConfig = signingConfigs.getByName("nokk")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

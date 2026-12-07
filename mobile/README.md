@@ -61,6 +61,20 @@ l'installer di sistema; i dati e la sessione restano.
 - Su Android 8+ la prima installazione manuale richiede di consentire a NOKK
   l'installazione di app: l'app apre da sola la schermata giusta.
 
+## Firma e aggiornamenti
+
+Tutti gli APK — costruiti in locale o dalla CI — sono firmati con la stessa
+chiave, `signing/nokk-release.jks` (alias `nokk`, password `nokk-mobile`). La
+chiave è nel repository di proposito: senza una firma stabile Android rifiuta
+l'aggiornamento sopra l'app installata con l'errore “pacchetto in conflitto con
+un pacchetto esistente”, e l'aggiornamento automatico dall'app non potrebbe
+funzionare. Non è una chiave segreta: serve solo a rendere ripetibile la firma
+di un'app installata a mano.
+
+Se in passato hai installato una versione firmata con la vecchia chiave di
+debug (1.3 o precedenti), disinstallala una volta sola: dalla 1.4 in poi gli
+aggiornamenti vanno sopra senza toccare dati e sessione.
+
 ## Requisiti
 
 - Android 8.0 (API 26) o successivo.
@@ -75,7 +89,8 @@ cd mobile
 ./gradlew assembleDebug
 ```
 
-APK: `mobile/app/build/outputs/apk/debug/app-debug.apk`.
+APK: `mobile/app/build/outputs/apk/debug/app-debug.apk` (`assembleRelease` per
+quello pubblicato, `mobile/app/build/outputs/apk/release/app-release.apk`).
 
 Installazione sul telefono collegato in USB:
 

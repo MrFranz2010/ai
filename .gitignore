@@ -7,4 +7,6 @@ mobile/.kotlin/
 *.apk
 *.keystore
 *.jks
+# Firma stabile e pubblica dell'app: deve restare versionata (vedi mobile/README.md).
+!mobile/signing/nokk-release.jks
 artifacts/
