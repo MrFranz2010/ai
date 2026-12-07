@@ -20,9 +20,13 @@ from user_memory import install, validate_memories
 MEMORY_FILE = app.CONFIG_FILE.with_name("memories.json")
 
 
+def _memory_path():
+    return app.user_state.path("memories.json", MEMORY_FILE)
+
+
 def load_memories():
     try:
-        with MEMORY_FILE.open("r", encoding="utf-8") as memory_file:
+        with _memory_path().open("r", encoding="utf-8") as memory_file:
             saved = json.load(memory_file)
     except FileNotFoundError:
         return []
@@ -30,7 +34,7 @@ def load_memories():
 
 
 def save_memories(memories):
-    app.save_json_file(MEMORY_FILE, validate_memories(memories))
+    app.save_json_file(_memory_path(), validate_memories(memories))
 
 
 CHAT_FILE = app.CONFIG_FILE.with_name("chats.json")
@@ -156,18 +160,23 @@ def validate_chats(chats):
     return ordered[:MAX_CHATS]
 
 
+def _chat_path():
+    return app.user_state.path("chats.json", CHAT_FILE)
+
+
 def load_chats():
+    chat_path = _chat_path()
     try:
-        with CHAT_FILE.open("r", encoding="utf-8") as state_file:
+        with chat_path.open("r", encoding="utf-8") as state_file:
             saved = json.load(state_file)
     except FileNotFoundError:
         return []
     except (OSError, ValueError) as error:
         # Un file rovinato non deve rendere inutilizzabile la cronologia: lo
         # mettiamo da parte e ripartiamo da zero.
-        backup = CHAT_FILE.with_name(f"chats.json.corrupt-{int(time.time())}")
+        backup = chat_path.with_name(f"chats.json.corrupt-{int(time.time())}")
         try:
-            CHAT_FILE.replace(backup)
+            chat_path.replace(backup)
             print(f"chats.json non leggibile, copiato in {backup.name}: {error}")
         except OSError:
             print(f"chats.json non leggibile: {error}")
@@ -177,14 +186,15 @@ def load_chats():
 
 def save_chats(chats):
     clean = validate_chats(chats)
+    chat_path = _chat_path()
     # Conserva l'ultima versione leggibile prima di sovrascrivere.
     try:
-        if CHAT_FILE.exists():
-            backup = CHAT_FILE.with_name(CHAT_FILE.name + ".bak")
-            backup.write_bytes(CHAT_FILE.read_bytes())
+        if chat_path.exists():
+            backup = chat_path.with_name(chat_path.name + ".bak")
+            backup.write_bytes(chat_path.read_bytes())
     except OSError as error:
         print(f"Backup cronologia non riuscito: {error}")
-    app.save_json_file(CHAT_FILE, clean)
+    app.save_json_file(chat_path, clean)
     return clean
 
 

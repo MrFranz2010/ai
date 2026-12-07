@@ -8,6 +8,7 @@ import bot_pipelines
 import bots
 import personal_data
 import planner_scope
+import user_state
 
 
 class FakeRuntime:
@@ -91,6 +92,17 @@ class PersonalDataTests(unittest.TestCase):
         personal_data.set_current_user("")
         self.assertTrue(bots._visible({"owner": "bruno"}))
         self.assertTrue(bot_pipelines._visible({"owner": "bruno"}))
+
+    def test_state_files_live_in_the_user_folder(self):
+        server = Path(self.temp.name) / "telegram.json"
+        personal_data.set_current_user("anna")
+        anna = user_state.path("telegram.json", server)
+        personal_data.set_current_user("bruno")
+        bruno = user_state.path("telegram.json", server)
+        personal_data.set_current_user("")
+        self.assertEqual(user_state.path("telegram.json", server), server)
+        self.assertNotEqual(anna, bruno)
+        self.assertIn("anna", str(anna))
 
 
 if __name__ == "__main__":

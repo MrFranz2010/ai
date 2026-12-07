@@ -179,8 +179,7 @@ import camera_service
 import nokk_workspace
 import globe_service
 import google_calendar
-import personal_data
-import planner_scope
+import personal_data, planner_scope, user_state
 import telegram_service
 import config_service
 import provider_service
@@ -189,7 +188,7 @@ import weather_service
 
 for _feature_module in (
     bots, bot_pipelines, camera_service, globe_service, google_calendar,
-    nokk_workspace, personal_data, planner_scope,
+    nokk_workspace, personal_data, planner_scope, user_state,
     config_service, provider_service, search_service, telegram_service, weather_service,
 ):
     _feature_module.runtime = _runtime()
@@ -788,9 +787,10 @@ TEXT_ATTACHMENT_NAMES = {
 
 def load_usage_file():
     try:
+        usage_path = user_state.path("usage.json", USAGE_FILE)
         if os.name != "nt":
-            os.chmod(USAGE_FILE, 0o600)
-        with USAGE_FILE.open("r", encoding="utf-8") as usage_file:
+            os.chmod(usage_path, 0o600)
+        with usage_path.open("r", encoding="utf-8") as usage_file:
             saved = json.load(usage_file)
     except FileNotFoundError:
         return {"version": 1, "days": {}}
@@ -841,7 +841,7 @@ def record_token_usage(provider, model, usage_data):
         }
         updated = {"version": 1, "days": days}
         try:
-            save_json_file(USAGE_FILE, updated)
+            save_json_file(user_state.path("usage.json", USAGE_FILE), updated)
         except OSError as error:
             print(f"Consumi non salvati: {error}")
             return
@@ -859,7 +859,7 @@ def daily_token_budget_exceeded():
 
 def load_push_file():
     try:
-        with PUSH_FILE.open("r", encoding="utf-8") as push_file:
+        with user_state.path("push.json", PUSH_FILE).open("r", encoding="utf-8") as push_file:
             saved = json.load(push_file)
     except (OSError, json.JSONDecodeError):
         return {"version": 1, "vapid": {}, "subscriptions": [], "sent": {}}
@@ -880,7 +880,7 @@ def load_push_file():
 def _save_push_state(updated):
     global push
     try:
-        save_json_file(PUSH_FILE, updated)
+        save_json_file(user_state.path("push.json", PUSH_FILE), updated)
     except OSError as error:
         print(f"Notifiche push non salvate: {error}")
         return
@@ -1065,9 +1065,10 @@ def load_planner_file():
 
 def load_workflows_file():
     try:
+        workflows_path = user_state.path("workflows.json", WORKFLOWS_FILE)
         if os.name != "nt":
-            os.chmod(WORKFLOWS_FILE, 0o600)
-        with WORKFLOWS_FILE.open("r", encoding="utf-8") as workflows_file:
+            os.chmod(workflows_path, 0o600)
+        with workflows_path.open("r", encoding="utf-8") as workflows_file:
             saved = json.load(workflows_file)
     except FileNotFoundError:
         return []
@@ -1654,9 +1655,10 @@ def normalize_telegram_reminder(saved):
 
 def load_telegram_file():
     try:
+        telegram_path = user_state.path("telegram.json", TELEGRAM_FILE)
         if os.name != "nt":
-            os.chmod(TELEGRAM_FILE, 0o600)
-        with TELEGRAM_FILE.open("r", encoding="utf-8") as telegram_file:
+            os.chmod(telegram_path, 0o600)
+        with telegram_path.open("r", encoding="utf-8") as telegram_file:
             saved = json.load(telegram_file)
     except FileNotFoundError:
         return {
@@ -1722,7 +1724,7 @@ def load_telegram_file():
 
 
 def save_telegram_file(new_config):
-    save_json_file(TELEGRAM_FILE, new_config)
+    save_json_file(user_state.path("telegram.json", TELEGRAM_FILE), new_config)
 
 
 def default_api_config():
@@ -1735,7 +1737,7 @@ def validate_api_config(saved):
 
 def load_api_file():
     try:
-        with API_FILE.open("r", encoding="utf-8") as api_file:
+        with user_state.path("api.json", API_FILE).open("r", encoding="utf-8") as api_file:
             saved = json.load(api_file)
     except FileNotFoundError:
         return default_api_config()
@@ -1750,7 +1752,7 @@ def load_api_file():
 
 
 def save_api_file(new_config):
-    save_json_file(API_FILE, new_config)
+    save_json_file(user_state.path("api.json", API_FILE), new_config)
 
 
 
@@ -1926,9 +1928,10 @@ def validate_google_calendar(saved):
 
 def load_google_calendar_file():
     try:
+        calendar_path = user_state.path("google_calendar.json", GOOGLE_CALENDAR_FILE)
         if os.name != "nt":
-            os.chmod(GOOGLE_CALENDAR_FILE, 0o600)
-        with GOOGLE_CALENDAR_FILE.open("r", encoding="utf-8") as state_file:
+            os.chmod(calendar_path, 0o600)
+        with calendar_path.open("r", encoding="utf-8") as state_file:
             saved = json.load(state_file)
     except FileNotFoundError:
         return default_google_calendar()
@@ -1946,7 +1949,7 @@ def load_google_calendar_file():
 
 
 def save_google_calendar_file(new_config):
-    save_json_file(GOOGLE_CALENDAR_FILE, new_config)
+    save_json_file(user_state.path("google_calendar.json", GOOGLE_CALENDAR_FILE), new_config)
 
 
 def update_google_calendar_settings(data):
@@ -2082,7 +2085,7 @@ def validate_hub_settings(data):
 
 def load_hub_file():
     try:
-        with HUB_FILE.open("r", encoding="utf-8") as hub_file:
+        with user_state.path("hub.json", HUB_FILE).open("r", encoding="utf-8") as hub_file:
             saved = json.load(hub_file)
     except FileNotFoundError:
         return default_hub_settings()
@@ -2099,7 +2102,7 @@ def load_hub_file():
 
 
 def save_hub_file(data):
-    save_json_file(HUB_FILE, data)
+    save_json_file(user_state.path("hub.json", HUB_FILE), data)
 
 
 config = load_config_file()
@@ -4754,7 +4757,7 @@ def store_workflow(data):
             raise ValueError("Azione procedura non valida.")
 
         updated = validate_workflows(updated)
-        save_json_file(WORKFLOWS_FILE, updated)
+        save_json_file(user_state.path("workflows.json", WORKFLOWS_FILE), updated)
         workflows[:] = updated
         return updated
 
@@ -4803,7 +4806,7 @@ def record_workflow_run(workflow_id, status, result):
         target["last_status"] = status
         target["last_result"] = (result or "")[:MAX_WORKFLOW_RESULT_LENGTH]
         updated = validate_workflows(updated)
-        save_json_file(WORKFLOWS_FILE, updated)
+        save_json_file(user_state.path("workflows.json", WORKFLOWS_FILE), updated)
         workflows[:] = updated
 
 
@@ -5901,14 +5904,12 @@ class AppHandler(BaseHTTPRequestHandler):
     def _effective_config(self):
         return personal_data.effective_for(self._current_user())
 
-    def _scope_planner(self):
-        planner_scope.scope(self._data_username())
 
     def do_GET(self):
         if not self._require_web_auth():
             return
         personal_data.set_current_user(self._data_username())
-        self._scope_planner()
+        planner_scope.scope(self._data_username()); user_state.scope()
         dispatch_get(self, _runtime())
 
     def do_HEAD(self):
@@ -5934,7 +5935,7 @@ class AppHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         personal_data.set_current_user(self._data_username())
-        self._scope_planner()
+        planner_scope.scope(self._data_username()); user_state.scope()
         dispatch_post(self, _runtime())
 
     def _maintenance(self, data):
