@@ -182,6 +182,14 @@ def _visible(bot):
     return (bot.get("owner") or "") in ("", user)
 
 
+def _owned(bot):
+    """Solo il proprietario (o il server) modifica un bot."""
+    user = personal_data.current_user()
+    if not user:
+        return True
+    return (bot.get("owner") or "") == user
+
+
 def list_bots():
     with _lock:
         return [dict(bot) for bot in _ensure_loaded_locked() if _visible(bot)]
@@ -311,7 +319,7 @@ def save_bot(data):
             existing = next((bot for bot in saved if bot["id"] == bot_id), None)
             if existing is None:
                 raise ValueError("Bot non trovato.")
-        if existing is not None and not _visible(existing):
+        if existing is not None and not _owned(existing):
             raise ValueError("Bot non trovato.")
         if existing is None and len(saved) >= MAX_BOTS:
             raise ValueError(f"Hai raggiunto il limite di {MAX_BOTS} bot.")
@@ -331,7 +339,7 @@ def delete_bot(bot_id):
     with _lock:
         saved = _ensure_loaded_locked()
         target = next((bot for bot in saved if bot["id"] == bot_id), None)
-        if target is not None and not _visible(target):
+        if target is not None and not _owned(target):
             raise ValueError("Bot non trovato.")
         remaining = [bot for bot in saved if bot["id"] != bot_id]
         if len(remaining) == len(saved):
@@ -754,7 +762,7 @@ def _start_run(bot_id, scheduled=False):
 
 def run_bot_now(bot_id):
     bot = get_bot(bot_id)
-    if bot is not None and not _visible(bot):
+    if bot is not None and not _owned(bot):
         raise ValueError("Bot non trovato.")
     bot = get_bot(bot_id)
     if bot is None:
