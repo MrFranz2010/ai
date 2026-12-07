@@ -37,6 +37,25 @@ App Android nativa per NOKK e i suoi bot. Vive solo su questo ramo
 - **Sessione**: login con nome utente e password; sul telefono resta solo il
   cookie di sessione, mai la password.
 
+## Aggiornamenti
+
+L'app si aggiorna da sola, senza Play Store: all'avvio (al massimo una volta
+al giorno) legge l'ultima release del canale configurato, confronta la versione
+con quella installata e mostra un avviso in alto con le note. Il pulsante
+*Aggiorna* scarica l'APK, verifica dimensione e SHA-256 dichiarati e apre
+l'installer di sistema; i dati e la sessione restano.
+
+- **Canale predefinito**: l'ultima release GitHub del progetto
+  (`https://api.github.com/repos/MrFranz2010/ai/releases/latest`). Si cambia da
+  *Impostazioni → Aggiornamenti app → Cambia canale*; va bene qualsiasi JSON
+  con la stessa forma (`tag_name`, `assets[].browser_download_url`).
+- **Pubblicare una versione**: alza `versionCode` e `versionName` in
+  `app/build.gradle.kts`, poi crea un tag `mobile-vX.Y` e pushalo. Il workflow
+  `android` compila e allega l'APK alla release; le note vengono da
+  `mobile/release-notes.md` se presente.
+- Su Android 8+ la prima installazione manuale richiede di consentire a NOKK
+  l'installazione di app: l'app apre da sola la schermata giusta.
+
 ## Requisiti
 
 - Android 8.0 (API 26) o successivo.
@@ -83,8 +102,11 @@ o l'approvazione di un comando.
 
 ## Struttura
 
-- `app/src/main/java/com/nokk/mobile/data/` — preferenze e client HTTP
-  (`/api/login`, `/api/bots`, `/api/chat` + `/api/jobs/{id}`).
+- `app/src/main/java/com/nokk/mobile/data/` — preferenze, client HTTP
+  (`/api/login`, `/api/bots`, `/api/chat` + `/api/jobs/{id}`) e aggiornamenti
+  (`Updater.kt`).
+- `.github/workflows/android.yml` — test, build e pubblicazione dell'APK sui
+  tag `mobile-v*`.
 - `app/src/main/java/com/nokk/mobile/ui/` — schermate Compose.
 - `app/src/main/java/com/nokk/mobile/widget/` — widget Glance (chat rapida,
   bot, pipeline).
@@ -99,3 +121,6 @@ o l'approvazione di un comando.
 - Il traffico in chiaro è consentito per l'uso in rete locale. Fuori casa usa
   HTTPS (per esempio tramite il deploy hosting).
 - `nokk-mobile` non viene unito agli altri rami: prende solo le API esistenti.
+- L'aggiornamento installa l'APK firmato con la chiave di debug: va bene per uso
+  personale. Per distribuire ad altri serve una chiave di release stabile,
+  altrimenti Android rifiuta l'installazione sopra la versione precedente.

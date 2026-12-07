@@ -4,8 +4,10 @@ import android.app.Application
 import androidx.glance.appwidget.updateAll
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.nokk.mobile.data.AppRelease
 import com.nokk.mobile.data.Bot
 import com.nokk.mobile.data.BotTemplate
+import com.nokk.mobile.data.isNewerVersion
 import com.nokk.mobile.data.ChatMessage
 import com.nokk.mobile.data.Pipeline
 import com.nokk.mobile.data.SessionExpired
@@ -43,12 +45,21 @@ data class UiState(
     val pipelinesError: String? = null,
     val pipelineSaving: Boolean = false,
     val pipelineNotice: String? = null,
+    val installedVersion: String = BuildConfig.VERSION_NAME,
+    val updateChannel: String = "",
+    val update: AppRelease? = null,
+    val updateChecking: Boolean = false,
+    val updateProgress: Int? = null,
+    val updateError: String? = null,
+    val updateDismissed: Boolean = false,
+    val updateReady: java.io.File? = null,
 )
 
 class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val application = app as NokkApplication
     private val prefs = application.prefs
     private val client = application.client
+    private val updater = application.updater
 
     private val _state = MutableStateFlow(
         UiState(
@@ -63,7 +74,79 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     init {
+        _state.update { it.copy(updateChannel = prefs.updateChannel) }
         if (prefs.loggedIn) refreshBots()
+        checkForUpdates(manual = false)
+    }
+
+    /**
+     * Controlla l'ultima release. Automatico una volta al giorno, oppure
+     * subito quando l'utente preme "Controlla".
+     */
+    fun checkForUpdates(manual: Boolean = true) {
+        if (_state.value.updateChecking) return
+        val last = prefs.lastUpdateCheck
+        val fresh = System.currentTimeMillis() - last < DAY_MILLIS
+        if (!manual && last != 0L && fresh) return
+        _state.update { it.copy(updateChecking = true, updateError = null) }
+        viewModelScope.launch {
+            try {
+                val release = updater.latest(prefs.updateChannel)
+                prefs.lastUpdateCheck = System.currentTimeMillis()
+                val newer = release?.takeIf { isNewerVersion(it.versionName, BuildConfig.VERSION_NAME) }
+                _state.update {
+                    it.copy(
+                        updateChecking = false,
+                        update = newer,
+                        updateDismissed = newer == null || newer.versionName == prefs.skippedUpdate,
+                        updateError = null,
+                    )
+                }
+            } catch (error: Exception) {
+                _state.update {
+                    it.copy(
+                        updateChecking = false,
+                        updateError = error.message ?: "Aggiornamenti non disponibili.",
+                    )
+                }
+            }
+        }
+    }
+
+    /** Cambia il canale di aggiornamento e ricontrolla subito. */
+    fun setUpdateChannel(url: String) {
+        prefs.updateChannel = url
+        _state.update { it.copy(updateChannel = prefs.updateChannel) }
+        checkForUpdates(manual = true)
+    }
+
+    /** L'utente rimanda: non riproponiamo questa versione a ogni avvio. */
+    fun dismissUpdate() {
+        prefs.skippedUpdate = _state.value.update?.versionName.orEmpty()
+        _state.update { it.copy(updateDismissed = true) }
+    }
+
+    /** Scarica l'APK con verifica di dimensione e SHA-256. */
+    fun downloadUpdate() {
+        val release = _state.value.update ?: return
+        if (_state.value.updateProgress != null) return
+        _state.update { it.copy(updateProgress = 0, updateError = null, updateReady = null) }
+        viewModelScope.launch {
+            try {
+                val file = updater.download(
+                    release,
+                    java.io.File(getApplication<Application>().cacheDir, "updates/nokk-${release.versionName}.apk"),
+                ) { percent -> _state.update { it.copy(updateProgress = percent) } }
+                _state.update { it.copy(updateProgress = null, updateReady = file) }
+            } catch (error: Exception) {
+                _state.update {
+                    it.copy(
+                        updateProgress = null,
+                        updateError = error.message ?: "Download non riuscito.",
+                    )
+                }
+            }
+        }
     }
 
     fun setTab(tab: Int) {
@@ -527,5 +610,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 error = "Sessione scaduta: accedi di nuovo.",
             )
         }
+    }
+
+    private companion object {
+        /** Un controllo automatico al giorno è sufficiente. */
+        const val DAY_MILLIS = 24L * 60 * 60 * 1000
     }
 }

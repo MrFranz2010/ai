@@ -63,6 +63,7 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -135,11 +136,14 @@ fun NokkApp(viewModel: ChatViewModel) {
             }
         },
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
-            when (state.tab) {
-                0 -> ChatScreen(state, viewModel)
-                1 -> BotsScreen(state, viewModel)
-                else -> SettingsScreen(state, viewModel)
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            UpdateBanner(state, viewModel)
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                when (state.tab) {
+                    0 -> ChatScreen(state, viewModel)
+                    1 -> BotsScreen(state, viewModel)
+                    else -> SettingsScreen(state, viewModel)
+                }
             }
         }
     }
@@ -1475,6 +1479,44 @@ private fun PipelineCard(
 
 @Composable
 private fun SettingsScreen(state: UiState, viewModel: ChatViewModel) {
+    val context = LocalContext.current
+    var showChannel by remember { mutableStateOf(false) }
+    var channelDraft by remember { mutableStateOf("") }
+
+    if (showChannel) {
+        AlertDialog(
+            onDismissRequest = { showChannel = false },
+            title = { Text("Canale di aggiornamento") },
+            text = {
+                Column {
+                    Text(
+                        "Indirizzo della release più recente, con l'APK allegato.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = channelDraft,
+                        onValueChange = { channelDraft = it },
+                        singleLine = false,
+                        minLines = 2,
+                        label = { Text("URL") },
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showChannel = false
+                    viewModel.setUpdateChannel(channelDraft)
+                }) {
+                    Text("Salva e controlla")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showChannel = false }) { Text("Annulla") }
+            },
+        )
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1572,6 +1614,57 @@ private fun SettingsScreen(state: UiState, viewModel: ChatViewModel) {
 
         SettingsCard {
             SettingsRow(
+                icon = { Icon(Icons.Filled.Refresh, contentDescription = null) },
+                title = "Aggiornamenti app",
+                detail = "Versione ${state.installedVersion} installata · ${state.update?.let { "disponibile ${it.versionName}" } ?: "aggiornata"}",
+            ) {
+                TextButton(
+                    onClick = { viewModel.checkForUpdates() },
+                    enabled = !state.updateChecking,
+                ) {
+                    Text(if (state.updateChecking) "Controllo…" else "Controlla")
+                }
+            }
+            if (state.update != null) {
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = { startUpdate(context, state, viewModel) },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = state.updateProgress == null,
+                ) {
+                    Text(
+                        when {
+                            state.updateProgress != null -> "Download ${state.updateProgress}%"
+                            state.updateReady != null -> "Installa aggiornamento"
+                            else -> "Scarica e installa"
+                        },
+                    )
+                }
+            }
+            state.updateError?.let { message ->
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            OutlinedButton(
+                onClick = {
+                    channelDraft = state.updateChannel
+                    showChannel = true
+                },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Cambia canale di aggiornamento")
+            }
+        }
+
+        SettingsCard {
+            SettingsRow(
                 icon = { Icon(Icons.Filled.Home, contentDescription = null) },
                 title = "Widget sulla home",
                 detail = "Tre widget: “chat rapida” con l'ultima risposta, “bot” con i tuoi bot e “pipeline” con lo stato più recente. Tieni premuto sulla home → Widget → NOKK.",
@@ -1619,6 +1712,92 @@ private fun SettingsCard(content: @Composable () -> Unit) {
     ) {
         Column(Modifier.padding(16.dp)) { content() }
     }
+}
+
+@Composable
+private fun UpdateBanner(state: UiState, viewModel: ChatViewModel) {
+    val release = state.update ?: return
+    if (state.updateDismissed) return
+    val context = LocalContext.current
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+        ),
+        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Filled.Refresh,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "Aggiornamento ${release.versionName}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        if (release.notes.isBlank()) "Una nuova versione di NOKK è pronta." else release.notes,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (state.updateProgress != null) {
+                Spacer(Modifier.height(10.dp))
+                LinearProgressIndicator(
+                    progress = { (state.updateProgress ?: 0) / 100f },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            state.updateError?.let { message ->
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { startUpdate(context, state, viewModel) },
+                    enabled = state.updateProgress == null,
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    Text(
+                        when {
+                            state.updateProgress != null -> "${state.updateProgress}%"
+                            state.updateReady != null -> "Installa"
+                            else -> "Aggiorna"
+                        },
+                    )
+                }
+                TextButton(onClick = viewModel::dismissUpdate) { Text("Più tardi") }
+            }
+        }
+    }
+}
+
+/** Scarica l'APK; se è già pronto chiede il permesso e apre l'installer. */
+private fun startUpdate(context: android.content.Context, state: UiState, viewModel: ChatViewModel) {
+    val ready = state.updateReady
+    if (ready == null) {
+        viewModel.downloadUpdate()
+        return
+    }
+    if (!canInstallApk(context)) {
+        openInstallPermission(context)
+        return
+    }
+    installApk(context, ready)
 }
 
 @Composable

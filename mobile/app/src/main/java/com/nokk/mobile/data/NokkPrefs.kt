@@ -62,6 +62,27 @@ class NokkPrefs(context: Context) {
             prefs.edit().putString(KEY_PIPELINE_SUMMARY, value).apply()
         }
 
+    /** Indirizzo da cui leggere l'ultima release (GitHub o un JSON compatibile). */
+    var updateChannel: String
+        get() = prefs.getString(KEY_UPDATE_CHANNEL, DEFAULT_UPDATE_CHANNEL).orEmpty()
+        set(value) {
+            prefs.edit().putString(KEY_UPDATE_CHANNEL, value.trim()).apply()
+        }
+
+    /** Ultimo controllo automatico, in millisecondi. */
+    var lastUpdateCheck: Long
+        get() = prefs.getLong(KEY_UPDATE_CHECK, 0L)
+        set(value) {
+            prefs.edit().putLong(KEY_UPDATE_CHECK, value).apply()
+        }
+
+    /** Versione che l'utente ha rimandato: non la riproponiamo a ogni avvio. */
+    var skippedUpdate: String
+        get() = prefs.getString(KEY_UPDATE_SKIPPED, "").orEmpty()
+        set(value) {
+            prefs.edit().putString(KEY_UPDATE_SKIPPED, value).apply()
+        }
+
     val loggedIn: Boolean
         get() = !cookie.isNullOrBlank()
 
@@ -78,5 +99,12 @@ class NokkPrefs(context: Context) {
         const val KEY_BOT_NAME = "selected_bot_name"
         const val KEY_BOTS_SUMMARY = "bots_summary"
         const val KEY_PIPELINE_SUMMARY = "pipeline_summary"
+        const val KEY_UPDATE_CHANNEL = "update_channel"
+        const val KEY_UPDATE_CHECK = "update_check_at"
+        const val KEY_UPDATE_SKIPPED = "update_skipped"
+
+        /** Release del repository del progetto: l'APK è allegato alla release. */
+        const val DEFAULT_UPDATE_CHANNEL =
+            "https://api.github.com/repos/MrFranz2010/ai/releases/latest"
     }
 }
