@@ -193,7 +193,11 @@ def _tool_list_repository_files(runtime, arguments, user_text):
 
 @_tool("read_repository_file")
 def _tool_read_repository_file(runtime, arguments, user_text):
-    return runtime.read_repository_file(arguments.get("path"))
+    return runtime.read_repository_file(
+        arguments.get("path"),
+        arguments.get("start_line", 1),
+        arguments.get("max_lines"),
+    )
 
 
 @_tool("create_pull_request")

@@ -3104,6 +3104,68 @@ class RepositoryToolTests(unittest.TestCase):
         self.assertEqual(result["path"], "web/app.js")
         self.assertEqual(result["content"], "const x = 1;\n")
 
+    def test_reads_a_large_file_in_blocks(self):
+        lines = [f"riga {number}\n" for number in range(1, 3001)]
+        (self.root / "big.py").write_text("".join(lines), encoding="utf-8")
+        first = app.execute_app_tool(
+            "read_repository_file", {"path": "big.py", "max_lines": 1200},
+        )
+        self.assertEqual(first["total_lines"], 3000)
+        self.assertEqual(first["start_line"], 1)
+        self.assertEqual(first["end_line"], 1200)
+        self.assertTrue(first["truncated"])
+        self.assertEqual(first["next_start_line"], 1201)
+        second = app.execute_app_tool(
+            "read_repository_file", {
+                "path": "big.py",
+                "start_line": first["next_start_line"],
+                "max_lines": 1200,
+            },
+        )
+        third = app.execute_app_tool(
+            "read_repository_file", {
+                "path": "big.py",
+                "start_line": second["next_start_line"],
+                "max_lines": 1200,
+            },
+        )
+        self.assertFalse(third["truncated"])
+        self.assertEqual(
+            first["content"] + second["content"] + third["content"],
+            "".join(lines),
+        )
+
+    def test_reads_a_file_larger_than_the_size_limit(self):
+        line = "x" * 80 + "\n"
+        lines = [line for _ in range(3000)]
+        (self.root / "huge.py").write_text("".join(lines), encoding="utf-8")
+        chunks = []
+        start_line = 1
+        for _ in range(10):
+            block = app.execute_app_tool(
+                "read_repository_file",
+                {"path": "huge.py", "start_line": start_line},
+            )
+            self.assertLessEqual(
+                len(block["content"].encode("utf-8")),
+                app.MAX_REPOSITORY_READ_BYTES,
+            )
+            chunks.append(block["content"])
+            if not block["truncated"]:
+                break
+            start_line = block["next_start_line"]
+        self.assertEqual("".join(chunks), "".join(lines))
+
+    def test_rejects_a_start_line_beyond_the_end(self):
+        with self.assertRaises(ValueError):
+            app.execute_app_tool(
+                "read_repository_file", {"path": "app.py", "start_line": 500},
+            )
+        with self.assertRaises(ValueError):
+            app.execute_app_tool(
+                "read_repository_file", {"path": "app.py", "start_line": "poco"},
+            )
+
     def test_rejects_private_or_outside_paths(self):
         for path in (
             "../outside.txt", "/etc/passwd", ".env", ".git/config",

@@ -540,12 +540,31 @@ SELF_UPDATE_TOOLS = [
     {
         "name": "read_repository_file",
         "description": (
-            "Legge un file di testo del repository sorgente di NOKK. Non può "
-            "accedere a chiavi, token o file di stato privati."
+            "Legge un file di testo del repository sorgente di NOKK, anche "
+            "molto grande: restituisce un blocco di righe e, se il file "
+            "continua, il valore next_start_line da usare nella chiamata "
+            "successiva. Non può accedere a chiavi, token o file di stato "
+            "privati."
         ),
         "parameters": {
             "type": "object",
-            "properties": {"path": {"type": "string"}},
+            "properties": {
+                "path": {"type": "string"},
+                "start_line": {
+                    "type": "integer",
+                    "description": (
+                        "Riga da cui iniziare; la prima riga è 1. Usa "
+                        "next_start_line della risposta precedente."
+                    ),
+                },
+                "max_lines": {
+                    "type": "integer",
+                    "description": (
+                        "Numero massimo di righe in questo blocco; "
+                        "omesso significa fino al limite di dimensione."
+                    ),
+                },
+            },
             "required": ["path"],
             "additionalProperties": False,
         },

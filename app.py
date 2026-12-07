@@ -79,6 +79,7 @@ from mcp_client import (
 )
 from claude_plugins import PluginError, load_claude_plugins, normalize_claude_plugins
 import plugin_store
+import repository_reader
 from plugin_store import (
     PluginStoreError,
     install_plugin,
@@ -1338,20 +1339,26 @@ def list_repository_files(directory=""):
     }
 
 
-def read_repository_file(path):
+def read_repository_file(path, start_line=1, max_lines=None):
+    """Legge un file del repository, a blocchi quando è molto grande."""
     target, normalized = _repository_target(path)
-    size = target.stat().st_size
-    if size > MAX_REPOSITORY_READ_BYTES:
-        raise ValueError(
-            f"Il file supera il limite di {MAX_REPOSITORY_READ_BYTES} byte."
-        )
     try:
         content = target.read_text(encoding="utf-8")
     except UnicodeDecodeError:
         raise ValueError(
             "Il file non è testo UTF-8 e non può essere letto."
         ) from None
-    return {"path": normalized, "bytes": size, "content": content}
+    block = repository_reader.read_window(
+        content,
+        start_line=start_line,
+        max_lines=max_lines,
+        max_bytes=MAX_REPOSITORY_READ_BYTES,
+    )
+    return {
+        "path": normalized,
+        "bytes": target.stat().st_size,
+        **block,
+    }
 
 
 def _github_configuration():
