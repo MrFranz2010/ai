@@ -320,6 +320,25 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Abilita il browser Playwright per i bot, come dal pannello web. */
+    fun enableBrowserForBots() {
+        viewModelScope.launch {
+            try {
+                val message = client.addPlaywrightMcp(prefs.baseUrl)
+                _state.update { it.copy(botNotice = message, botsError = null) }
+            } catch (expired: SessionExpired) {
+                expireSession()
+            } catch (error: Exception) {
+                _state.update {
+                    it.copy(botsError = error.message ?: "Browser non aggiunto.")
+                }
+            }
+        }
+    }
+
+    /** JSON del bot da condividere con un'altra persona. */
+    fun exportBot(bot: Bot): String = client.botExport(bot)
+
     fun refreshPipelines() {
         val base = prefs.baseUrl.ifBlank { _state.value.baseUrl }
         if (!_state.value.loggedIn || base.isBlank()) return

@@ -10,7 +10,9 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
+import android.content.Intent
 import com.nokk.mobile.data.Bot
 import com.nokk.mobile.data.BotTemplate
 import com.nokk.mobile.data.Pipeline
@@ -622,6 +624,7 @@ private fun BotsList(
     onDelete: (Bot) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val term = search.trim().lowercase()
     val visible = if (term.isEmpty()) {
         state.bots
@@ -697,7 +700,19 @@ private fun BotsList(
                 role = bot.role.ifBlank { "Bot NOKK" },
                 selected = state.selectedBot?.id == bot.id,
                 badges = botBadges(bot),
+                footnote = bot.lastRun?.let { run ->
+                    "Ultimo controllo ${run.at.replace("T", " ").take(16)}"
+                        .let { line -> if (run.status.isBlank()) line else "$line · ${run.status}" }
+                },
                 onSelect = { viewModel.selectBot(bot) },
+                onShare = {
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "Bot NOKK: ${bot.name}")
+                        putExtra(Intent.EXTRA_TEXT, viewModel.exportBot(bot))
+                    }
+                    context.startActivity(Intent.createChooser(send, "Condividi ${bot.name}"))
+                },
                 actions = {
                     TextButton(onClick = { viewModel.openBotForm(bot) }) { Text("Modifica") }
                     TextButton(onClick = { viewModel.runBot(bot) }) { Text("Esegui") }
@@ -770,6 +785,8 @@ private fun BotCard(
     selected: Boolean,
     badges: List<String>,
     onSelect: () -> Unit,
+    footnote: String? = null,
+    onShare: (() -> Unit)? = null,
     actions: (@Composable () -> Unit)? = null,
 ) {
     Card(
@@ -826,6 +843,15 @@ private fun BotCard(
                         tint = MaterialTheme.colorScheme.primary,
                     )
                 }
+                if (onShare != null) {
+                    IconButton(onClick = onShare, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            Icons.Filled.Share,
+                            contentDescription = "Condividi ${name}",
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
             }
             if (badges.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
@@ -844,6 +870,14 @@ private fun BotCard(
                         }
                     }
                 }
+            }
+            if (footnote != null) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    footnote,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             if (actions != null) {
                 Spacer(Modifier.height(2.dp))
@@ -1519,6 +1553,21 @@ private fun SettingsScreen(state: UiState, viewModel: ChatViewModel) {
                 Spacer(Modifier.width(8.dp))
                 Text("Aggiorna elenco bot")
             }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = viewModel::enableBrowserForBots,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(Icons.Filled.Build, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Abilita browser per i bot")
+            }
+            Text(
+                "Installa il server Playwright (MCP) sul computer: i bot potranno aprire e leggere pagine web, come dal pannello web.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
 
         SettingsCard {

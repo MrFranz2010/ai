@@ -14,7 +14,9 @@ App Android nativa per NOKK e i suoi bot. Vive solo su questo ramo
   già impostato. Il modulo completo copre nome, icona, ruolo, strumenti,
   avvio automatico con orario e giorni, richiesta programmata, memoria e
   webhook; tutto viene salvato con `POST /api/bots` e compare anche sul
-  computer.
+  computer. Ogni scheda mostra l'ultimo controllo e ha il pulsante di
+  condivisione del bot come JSON (`ACTION_SEND`). Da Impostazioni puoi
+  aggiungere il browser Playwright ai bot (`POST /api/mcp`).
 - **Pipeline**: avvio di una pipeline tra tre bot (idee → sviluppo →
   revisione → report), scelta dell'idea, avanzamento con indicatore a
   passi, lettura di sviluppo/revisione/report ed eliminazione. Lo stato si

@@ -310,6 +310,39 @@ class NokkClient(private val prefs: NokkPrefs) {
         }
     }
 
+    /** JSON condivisibile di un bot, senza id e cronologia. */
+    fun botExport(bot: Bot): String {
+        val json = botJson(bot.copy(id = ""))
+        json.remove("id")
+        return json.toString(2)
+    }
+
+    /** Aggiunge il server MCP Playwright, come il pannello web. */
+    suspend fun addPlaywrightMcp(baseUrl: String): String {
+        val args = JSONArray().put("-y").put("@playwright/mcp@latest")
+        val body = JSONObject()
+            .put("action", "add")
+            .put("name", "playwright")
+            .put("command", "npx")
+            .put("args", args)
+            .put("enabled", true)
+        val request = Request.Builder()
+            .url("${normaliseBaseUrl(baseUrl)}/api/mcp")
+            .header("Accept", "application/json")
+            .post(body.toString().toRequestBody(jsonType))
+            .build()
+        val (code, payload) = call(request)
+        if (code == 401) throw SessionExpired()
+        if (code !in 200..299) {
+            throw IllegalStateException(
+                payload.optString("error").ifBlank { "Browser non aggiunto (codice $code)." },
+            )
+        }
+        return payload.optString("message").ifBlank {
+            "Browser aggiunto: i bot lo useranno dalla prossima richiesta."
+        }
+    }
+
     suspend fun pipelines(baseUrl: String): List<Pipeline> {
         val request = Request.Builder()
             .url("${normaliseBaseUrl(baseUrl)}/api/bot-pipelines")
