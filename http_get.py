@@ -7,7 +7,6 @@ chiamante, così i test possono continuare a sostituirle su ``app``.
 import json
 import os
 import re
-import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
 
@@ -314,22 +313,11 @@ def dispatch_get(self, runtime):
     job_match = re.fullmatch(r"/api/jobs/([a-f0-9]{32})", self.path)
     if job_match:
         with runtime.chat_jobs_lock:
+            runtime._prune_chat_jobs_locked()
             job = runtime.chat_jobs.get(job_match.group(1))
             if job is None:
                 self._send_json(404, {"error": "Attività non trovata o scaduta."})
                 return
-            if (
-                job.get("status") == "running"
-                and time.time() - job.get("updated_at", 0) > runtime.CHAT_JOB_STALE_SECONDS
-            ):
-                job.update(
-                    status="failed",
-                    updated_at=time.time(),
-                    error=(
-                        "Il provider non ha risposto entro "
-                        f"{runtime.CHAT_JOB_STALE_SECONDS // 60} minuti. Riprova."
-                    ),
-                )
             public_job = {
                 key: job[key]
                 for key in (

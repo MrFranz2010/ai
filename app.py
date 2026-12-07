@@ -2342,7 +2342,10 @@ def _prune_chat_jobs_locked(now=None):
             and now - job.get("updated_at", now) > CHAT_JOB_STALE_SECONDS
         ):
             job["status"] = "failed"
-            job["error"] = "Attività interrotta senza risposta. Riprova."
+            job["error"] = (
+                "Attività interrotta senza risposta per "
+                f"{CHAT_JOB_STALE_SECONDS // 60} minuti. Riprova."
+            )
             job["last_error"] = job["error"]
             job["finished_at"] = now
             started = job.get("started_at") or job.get("created_at")
@@ -2629,6 +2632,32 @@ def _set_job_partial(job_id, text):
             job["updated_at"] = time.time()
 
 
+def _touch_chat_job_locked(job_id, now=None):
+    """Rinnova l'attività di un job ancora in corso."""
+    job = chat_jobs.get(job_id)
+    if job is None or job.get("status") in TERMINAL_JOB_STATUSES:
+        return False
+    job["updated_at"] = time.time() if now is None else now
+    return True
+
+
+def _start_job_heartbeat(job_id):
+    """Tiene vivo un job durante le operazioni lunghe, così la soglia di
+    inattività non interrompe una risposta ancora in corso."""
+    stop = threading.Event()
+
+    def beat():
+        while not stop.wait(CHAT_JOB_HEARTBEAT_SECONDS):
+            with chat_jobs_lock:
+                if not _touch_chat_job_locked(job_id):
+                    break
+
+    threading.Thread(
+        target=beat, name=f"chat-heartbeat-{job_id[:8]}", daemon=True,
+    ).start()
+    return stop
+
+
 def _wait_for_approval(job_id, command):
     action_id = uuid.uuid4().hex
     event = threading.Event()
@@ -2672,10 +2701,12 @@ def _wait_for_approval(job_id, command):
 
 
 CHAT_JOB_STALE_SECONDS = 300
+CHAT_JOB_HEARTBEAT_SECONDS = 30
 
 
 def _run_chat_job_safely(job_id, messages, active_config, mode=None):
     """Never leave a job running when the worker dies unexpectedly."""
+    heartbeat = _start_job_heartbeat(job_id)
     try:
         run_chat_job(job_id, messages, active_config, mode)
     except BaseException as error:  # noqa: BLE001 - includes SystemExit
@@ -2686,6 +2717,7 @@ def _run_chat_job_safely(job_id, messages, active_config, mode=None):
         )
         raise
     finally:
+        heartbeat.set()
         with chat_jobs_lock:
             job = chat_jobs.get(job_id)
             if job is not None and job.get("status") in {"running", "retrying"}:
@@ -6538,22 +6570,11 @@ class AppHandler(BaseHTTPRequestHandler):
         job_match = re.fullmatch(r"/api/v1/jobs/([a-f0-9]{32})", path)
         if job_match:
             with chat_jobs_lock:
+                _prune_chat_jobs_locked()
                 job = chat_jobs.get(job_match.group(1))
                 if job is None:
                     self._send_json(404, {"error": "Attività non trovata o scaduta."})
                     return
-                if (
-                    job.get("status") == "running"
-                    and time.time() - job.get("updated_at", 0) > CHAT_JOB_STALE_SECONDS
-                ):
-                    job.update(
-                        status="failed",
-                        updated_at=time.time(),
-                        error=(
-                            "Il provider non ha risposto entro "
-                            f"{CHAT_JOB_STALE_SECONDS // 60} minuti. Riprova."
-                        ),
-                    )
                 public_job = {
                     key: job[key]
                     for key in (
