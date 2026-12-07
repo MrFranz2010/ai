@@ -1,14 +1,18 @@
 package com.nokk.mobile
 
 import android.app.Application
+import androidx.glance.appwidget.updateAll
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.nokk.mobile.data.Bot
+import com.nokk.mobile.data.BotTemplate
 import com.nokk.mobile.data.ChatMessage
+import com.nokk.mobile.data.Pipeline
 import com.nokk.mobile.data.SessionExpired
 import com.nokk.mobile.data.normaliseBaseUrl
+import com.nokk.mobile.widget.BotsWidget
+import com.nokk.mobile.widget.PipelineWidget
 import com.nokk.mobile.widget.QuickChatWidget
-import androidx.glance.appwidget.updateAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,12 +30,19 @@ data class UiState(
     val sending: Boolean = false,
     val error: String? = null,
     val bots: List<Bot> = emptyList(),
+    val botTemplates: List<BotTemplate> = emptyList(),
     val botsError: String? = null,
     val selectedBot: Bot? = null,
     val busy: Boolean = false,
     val showBotForm: Boolean = false,
+    val editingBot: Bot? = null,
     val botSaving: Boolean = false,
     val botNotice: String? = null,
+    val botSection: Int = 0,
+    val pipelines: List<Pipeline> = emptyList(),
+    val pipelinesError: String? = null,
+    val pipelineSaving: Boolean = false,
+    val pipelineNotice: String? = null,
 )
 
 class ChatViewModel(app: Application) : AndroidViewModel(app) {
@@ -57,6 +68,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setTab(tab: Int) {
         _state.update { it.copy(tab = tab) }
+    }
+
+    fun setBotSection(section: Int) {
+        _state.update { it.copy(botSection = section.coerceIn(0, 1)) }
+        if (section == 1) refreshPipelines()
     }
 
     fun setDraft(text: String) {
@@ -90,9 +106,14 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 loggedIn = false,
                 messages = emptyList(),
                 bots = emptyList(),
+                botTemplates = emptyList(),
                 selectedBot = null,
                 showBotForm = false,
+                editingBot = null,
                 botNotice = null,
+                pipelines = emptyList(),
+                pipelinesError = null,
+                pipelineNotice = null,
             )
         }
     }
@@ -133,17 +154,20 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         if (!_state.value.loggedIn || base.isBlank()) return
         viewModelScope.launch {
             try {
-                val bots = client.bots(base)
+                val payload = client.botsPayload(base)
+                cacheBots(payload.bots)
                 _state.update { current ->
                     val selected = current.selectedBot?.let { bot ->
-                        bots.firstOrNull { it.id == bot.id }
+                        payload.bots.firstOrNull { it.id == bot.id }
                     }
                     current.copy(
-                        bots = bots,
+                        bots = payload.bots,
+                        botTemplates = payload.templates,
                         botsError = null,
                         selectedBot = selected ?: current.selectedBot,
                     )
                 }
+                refreshWidgets()
             } catch (error: SessionExpired) {
                 expireSession()
             } catch (error: Exception) {
@@ -155,64 +179,247 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     fun selectBot(bot: Bot?) {
         prefs.selectedBotId = bot?.id.orEmpty()
         prefs.selectedBotName = bot?.name.orEmpty()
-        _state.update { it.copy(selectedBot = bot, tab = 0) }
+        _state.update { it.copy(selectedBot = bot, tab = 0, botNotice = null) }
     }
 
-    fun openBotForm() {
-        _state.update { it.copy(showBotForm = true, botsError = null, botNotice = null) }
+    fun openBotForm(bot: Bot? = null) {
+        _state.update {
+            it.copy(
+                tab = 1,
+                botSection = 0,
+                showBotForm = true,
+                editingBot = bot,
+                botsError = null,
+                botNotice = null,
+            )
+        }
     }
 
     fun closeBotForm() {
-        _state.update { it.copy(showBotForm = false, botSaving = false) }
+        _state.update { it.copy(showBotForm = false, editingBot = null, botSaving = false) }
     }
 
     fun dismissBotNotice() {
-        _state.update { it.copy(botNotice = null) }
+        _state.update { it.copy(botNotice = null, pipelineNotice = null) }
     }
 
-    /** Crea un bot sul server con nome, icona, ruolo e permesso terminale. */
-    fun createBot(name: String, emoji: String, role: String, allowTerminal: Boolean) {
-        val cleanName = name.trim()
+    /** Crea o aggiorna un bot sul server con tutti i campi del pannello web. */
+    fun saveBot(draft: Bot) {
+        val cleanName = draft.name.trim()
         val current = _state.value
         if (current.botSaving) return
         if (cleanName.isEmpty()) {
             _state.update { it.copy(botsError = "Dai un nome al bot.") }
             return
         }
+        if (draft.scheduleEnabled && draft.schedulePrompt.isBlank()) {
+            _state.update {
+                it.copy(botsError = "Scrivi cosa deve fare il bot quando parte da solo.")
+            }
+            return
+        }
         if (!current.loggedIn) {
-            _state.update { it.copy(botsError = "Accedi al server per creare un bot.") }
+            _state.update { it.copy(botsError = "Accedi al server per salvare un bot.") }
             return
         }
         _state.update { it.copy(botSaving = true, botsError = null) }
+        val editing = current.editingBot != null
         viewModelScope.launch {
             try {
-                val bots = client.createBot(
-                    baseUrl = prefs.baseUrl,
-                    name = cleanName,
-                    emoji = emoji,
-                    role = role,
-                    allowTerminal = allowTerminal,
-                )
-                val created = bots.firstOrNull { it.name == cleanName }
+                val payload = client.saveBot(prefs.baseUrl, draft.copy(name = cleanName))
+                cacheBots(payload.bots)
+                val saved = payload.bots.firstOrNull { it.name == cleanName }
                 _state.update {
                     it.copy(
                         botSaving = false,
-                        bots = bots,
+                        bots = payload.bots,
+                        botTemplates = payload.templates,
                         showBotForm = false,
+                        editingBot = null,
                         botsError = null,
-                        botNotice = created?.let { bot -> "${bot.emoji} ${bot.name} è pronto" }
-                            ?: "Bot creato",
+                        botNotice = (if (editing) "Bot aggiornato: ${saved?.name ?: cleanName}"
+                        else "Bot creato: ${saved?.name ?: cleanName}"),
                     )
                 }
+                if (saved != null && !editing) selectQuietly(saved)
+                refreshWidgets()
             } catch (expired: SessionExpired) {
                 expireSession()
             } catch (error: Exception) {
                 _state.update {
                     it.copy(
                         botSaving = false,
-                        botsError = error.message ?: "Non sono riuscito a creare il bot.",
+                        botsError = error.message ?: "Non sono riuscito a salvare il bot.",
                     )
                 }
+            }
+        }
+    }
+
+    fun deleteBot(bot: Bot) {
+        if (_state.value.botSaving) return
+        _state.update { it.copy(botSaving = true, botsError = null) }
+        viewModelScope.launch {
+            try {
+                val payload = client.deleteBot(prefs.baseUrl, bot.id)
+                cacheBots(payload.bots)
+                _state.update { current ->
+                    val selected = current.selectedBot?.takeIf { it.id != bot.id }
+                    current.copy(
+                        bots = payload.bots,
+                        botTemplates = payload.templates,
+                        botSaving = false,
+                        showBotForm = false,
+                        editingBot = null,
+                        selectedBot = selected,
+                        botNotice = "Bot eliminato: ${bot.name}",
+                    )
+                }
+                if (_state.value.selectedBot == null) {
+                    prefs.selectedBotId = ""
+                    prefs.selectedBotName = ""
+                }
+                refreshWidgets()
+            } catch (expired: SessionExpired) {
+                expireSession()
+            } catch (error: Exception) {
+                _state.update {
+                    it.copy(
+                        botSaving = false,
+                        botsError = error.message ?: "Non sono riuscito a eliminare il bot.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun duplicateBot(bot: Bot) {
+        val copy = bot.copy(
+            id = "",
+            name = "${bot.name.take(52)} (copia)",
+            runs = emptyList(),
+        )
+        saveBot(copy)
+    }
+
+    fun runBot(bot: Bot) {
+        if (!_state.value.loggedIn) return
+        viewModelScope.launch {
+            try {
+                val payload = client.runBot(prefs.baseUrl, bot.id)
+                cacheBots(payload.bots)
+                _state.update {
+                    it.copy(bots = payload.bots, botNotice = "Avviato ${bot.name}: il risultato arriva tra poco.")
+                }
+                refreshWidgets()
+            } catch (expired: SessionExpired) {
+                expireSession()
+            } catch (error: Exception) {
+                _state.update { it.copy(botsError = error.message ?: "Non sono riuscito ad avviare il bot.") }
+            }
+        }
+    }
+
+    fun refreshPipelines() {
+        val base = prefs.baseUrl.ifBlank { _state.value.baseUrl }
+        if (!_state.value.loggedIn || base.isBlank()) return
+        viewModelScope.launch {
+            try {
+                val pipelines = client.pipelines(base)
+                cachePipeline(pipelines)
+                _state.update {
+                    it.copy(pipelines = pipelines, pipelinesError = null)
+                }
+                refreshWidgets()
+            } catch (expired: SessionExpired) {
+                expireSession()
+            } catch (error: Exception) {
+                _state.update {
+                    it.copy(pipelinesError = error.message ?: "Pipeline non disponibili.")
+                }
+            }
+        }
+    }
+
+    fun createPipeline(
+        topic: String,
+        ideaBot: String,
+        buildBot: String,
+        reviewBot: String,
+        allowTerminal: Boolean,
+    ) {
+        if (topic.isBlank()) {
+            _state.update { it.copy(pipelinesError = "Scrivi su cosa deve lavorare la pipeline.") }
+            return
+        }
+        if (_state.value.pipelineSaving) return
+        _state.update { it.copy(pipelineSaving = true, pipelinesError = null) }
+        viewModelScope.launch {
+            try {
+                val pipelines = client.createPipeline(
+                    prefs.baseUrl, topic, ideaBot, buildBot, reviewBot, allowTerminal,
+                )
+                cachePipeline(pipelines)
+                _state.update {
+                    it.copy(
+                        pipelines = pipelines,
+                        pipelineSaving = false,
+                        pipelinesError = null,
+                        pipelineNotice = "Pipeline avviata: le idee arrivano tra poco.",
+                    )
+                }
+                refreshWidgets()
+            } catch (expired: SessionExpired) {
+                expireSession()
+            } catch (error: Exception) {
+                _state.update {
+                    it.copy(
+                        pipelineSaving = false,
+                        pipelinesError = error.message ?: "Non sono riuscito ad avviare la pipeline.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun chooseIdea(pipeline: Pipeline, number: Int) {
+        viewModelScope.launch {
+            try {
+                val pipelines = client.chooseIdea(prefs.baseUrl, pipeline.id, number)
+                cachePipeline(pipelines)
+                _state.update {
+                    it.copy(
+                        pipelines = pipelines,
+                        pipelinesError = null,
+                        pipelineNotice = "Idea $number scelta: lo sviluppo è in corso.",
+                    )
+                }
+                refreshWidgets()
+            } catch (expired: SessionExpired) {
+                expireSession()
+            } catch (error: Exception) {
+                _state.update { it.copy(pipelinesError = error.message ?: "Scelta non registrata.") }
+            }
+        }
+    }
+
+    fun deletePipeline(pipeline: Pipeline) {
+        viewModelScope.launch {
+            try {
+                val pipelines = client.deletePipeline(prefs.baseUrl, pipeline.id)
+                cachePipeline(pipelines)
+                _state.update {
+                    it.copy(
+                        pipelines = pipelines,
+                        pipelinesError = null,
+                        pipelineNotice = "Pipeline eliminata.",
+                    )
+                }
+                refreshWidgets()
+            } catch (expired: SessionExpired) {
+                expireSession()
+            } catch (error: Exception) {
+                _state.update { it.copy(pipelinesError = error.message ?: "Pipeline non eliminata.") }
             }
         }
     }
@@ -250,7 +457,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                             streaming = "",
                         )
                     }
-                    QuickChatWidget().updateAll(application)
+                    refreshWidgets()
                 }
             } catch (expired: SessionExpired) {
                 expireSession()
@@ -263,6 +470,31 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     )
                 }
             }
+        }
+    }
+
+    private fun selectQuietly(bot: Bot) {
+        prefs.selectedBotId = bot.id
+        prefs.selectedBotName = bot.name
+        _state.update { it.copy(selectedBot = bot) }
+    }
+
+    private fun cacheBots(bots: List<Bot>) {
+        prefs.botsSummary = bots
+            .take(5)
+            .joinToString("\n") { "${it.emoji}|${it.name}" }
+    }
+
+    private fun cachePipeline(pipelines: List<Pipeline>) {
+        val latest = pipelines.lastOrNull()
+        prefs.pipelineSummary = latest?.let { "${it.topic}|${it.status}" }.orEmpty()
+    }
+
+    private fun refreshWidgets() {
+        viewModelScope.launch {
+            runCatching { QuickChatWidget().updateAll(application) }
+            runCatching { BotsWidget().updateAll(application) }
+            runCatching { PipelineWidget().updateAll(application) }
         }
     }
 

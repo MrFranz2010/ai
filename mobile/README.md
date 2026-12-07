@@ -8,19 +8,30 @@ App Android nativa per NOKK e i suoi bot. Vive solo su questo ramo
 
 - **Chat**: messaggi con risposta in streaming (interrogazione del job, come la
   web app) e scelta del provider già configurato su NOKK.
-- **Bot**: elenco dei bot del server, con ruolo e memoria; la conversazione
-  usa `bot_id`, quindi risponde il bot selezionato. Da qui puoi anche
-  **creare un bot** (nome, icona, cosa deve fare, permesso comandi): viene
-  salvato sul server con `POST /api/bots` e compare anche sul computer.
-- **Widget** `NOKK · chat rapida`: ultima risposta e pulsanti Apri chat / Bot,
-  con angoli arrotondati. Si aggiorna quando l'app riceve una risposta.
+- **Bot**: elenco dei bot del server con ricerca, badge (avvio automatico,
+  comandi, ricordi) e le stesse azioni del pannello web: usa, modifica,
+  esegui adesso, duplica ed elimina. I modelli (`templates`) creano un bot
+  già impostato. Il modulo completo copre nome, icona, ruolo, strumenti,
+  avvio automatico con orario e giorni, richiesta programmata, memoria e
+  webhook; tutto viene salvato con `POST /api/bots` e compare anche sul
+  computer.
+- **Pipeline**: avvio di una pipeline tra tre bot (idee → sviluppo →
+  revisione → report), scelta dell'idea, avanzamento con indicatore a
+  passi, lettura di sviluppo/revisione/report ed eliminazione. Lo stato si
+  aggiorna ogni 6 secondi, come nel pannello web.
+- **Widget**: tre widget Glance. `NOKK · chat rapida` mostra l'ultima
+  risposta con i pulsanti Apri chat / Bot; `NOKK · bot` elenca i primi bot
+  con le scorciatoie Apri bot e Nuovo bot; `NOKK · pipeline` mostra topic e
+  stato della pipeline più recente. Si aggiornano quando l'app cambia i dati.
 - **Impostazioni** a schede: account e server, bot, widget, condivisione,
   approvazioni e uscita.
 - **Condivisione dal telefono**: *Condividi → NOKK* da qualsiasi app (testo e
   link) e *NOKK* nel menu del testo selezionato (`ACTION_PROCESS_TEXT`).
   Il testo arriva già scritto nella chat, non viene inviato da solo.
-- **Scorciatoie**: pressione prolungata sull'icona per *Nuova chat* e *Bot*.
-- **Deep link**: `nokk://chat?text=...`, `nokk://bots`.
+- **Scorciatoie**: pressione prolungata sull'icona per *Nuova chat*, *Bot* e
+  *Pipeline*.
+- **Deep link**: `nokk://chat?text=...`, `nokk://bots`, `nokk://bots?new=1`,
+  `nokk://pipeline`.
 - **Sessione**: login con nome utente e password; sul telefono resta solo il
   cookie di sessione, mai la password.
 
@@ -60,15 +71,21 @@ di debug: va bene per uso personale, non per il Play Store.
 ## Interfaccia
 
 Tema scuro con superfici a schede e angoli arrotondati; chat con fumetti
-Distinti per NOKK e l'utente, schermata Bot con creazione guidata e
-impostazioni raggruppate per argomento.
+distinti per NOKK e l'utente; schermata Bot con ricerca, schede con azioni,
+modelli e pannello Pipeline; impostazioni raggruppate per argomento.
+
+L'app mobile copre le stesse operazioni del pannello web dei bot: creare,
+modificare, eliminare, duplicare ed eseguire un bot, usarlo in chat e gestire
+le pipeline. Restano sul computer solo le azioni che richiedono il terminale
+o l'approvazione di un comando.
 
 ## Struttura
 
 - `app/src/main/java/com/nokk/mobile/data/` — preferenze e client HTTP
   (`/api/login`, `/api/bots`, `/api/chat` + `/api/jobs/{id}`).
 - `app/src/main/java/com/nokk/mobile/ui/` — schermate Compose.
-- `app/src/main/java/com/nokk/mobile/widget/` — widget Glance.
+- `app/src/main/java/com/nokk/mobile/widget/` — widget Glance (chat rapida,
+  bot, pipeline).
 - `app/src/main/res/xml/` — scorciatoie, widget e politica di rete.
 
 ## Limiti noti

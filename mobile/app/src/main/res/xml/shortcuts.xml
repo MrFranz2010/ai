@@ -24,4 +24,16 @@
             android:targetClass="com.nokk.mobile.MainActivity"
             android:targetPackage="com.nokk.mobile" />
     </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="pipeline"
+        android:shortcutLongLabel="@string/shortcut_pipeline_long"
+        android:shortcutShortLabel="@string/shortcut_pipeline_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="nokk://pipeline"
+            android:targetClass="com.nokk.mobile.MainActivity"
+            android:targetPackage="com.nokk.mobile" />
+    </shortcut>
 </shortcuts>

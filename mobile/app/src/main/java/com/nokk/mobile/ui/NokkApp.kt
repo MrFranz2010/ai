@@ -2,6 +2,19 @@
 
 package com.nokk.mobile.ui
 
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.text.style.TextOverflow
+import com.nokk.mobile.data.Bot
+import com.nokk.mobile.data.BotTemplate
+import com.nokk.mobile.data.Pipeline
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -492,111 +505,262 @@ private fun BotsScreen(state: UiState, viewModel: ChatViewModel) {
         BotForm(state, viewModel)
         return
     }
+    var search by rememberSaveable { mutableStateOf("") }
+    var pendingDelete by remember { mutableStateOf<Bot?>(null) }
+
+    pendingDelete?.let { bot ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("Eliminare ${bot.name}?") },
+            text = { Text("La memoria del bot andrà persa. La conversazione in corso resta.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingDelete = null
+                    viewModel.deleteBot(bot)
+                }) {
+                    Text("Elimina", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) { Text("Annulla") }
+            },
+        )
+    }
+
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(
-            title = "Bot",
-            subtitle = "${state.bots.size} sul server · tocca per usarlo",
+            title = "Bot e pipeline",
+            subtitle = if (state.botSection == 0) {
+                "${state.bots.size} sul server · tocca per usarlo"
+            } else {
+                "${state.pipelines.size} pipeline · idee, sviluppo, revisione"
+            },
         ) {
             IconButton(onClick = viewModel::refreshBots) {
                 Icon(Icons.Filled.Refresh, contentDescription = "Aggiorna i bot")
             }
         }
-        state.botNotice?.let { notice ->
-            Surface(
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp)
-                    .clickable { viewModel.dismissBotNotice() },
-            ) {
-                Row(
-                    Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        Icons.Filled.Check,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        notice,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    )
-                }
-            }
-        }
-        state.botsError?.let { error ->
-            Text(
-                error,
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FilterChip(
+                selected = state.botSection == 0,
+                onClick = { viewModel.setBotSection(0) },
+                label = { Text("Bot") },
+            )
+            FilterChip(
+                selected = state.botSection == 1,
+                onClick = { viewModel.setBotSection(1) },
+                label = { Text("Pipeline") },
             )
         }
-        LazyColumn(
-            modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+        state.botNotice?.let { notice -> NoticeCard(notice) { viewModel.dismissBotNotice() } }
+        state.pipelineNotice?.let { notice -> NoticeCard(notice) { viewModel.dismissBotNotice() } }
+        state.botsError?.let { error -> ErrorLine(error) }
+
+        if (state.botSection == 0) {
+            BotsList(
+                state = state,
+                viewModel = viewModel,
+                search = search,
+                onSearch = { search = it },
+                onDelete = { pendingDelete = it },
+                modifier = Modifier.weight(1f),
+            )
+        } else {
+            PipelinesPanel(state, viewModel, Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun NoticeCard(text: String, onDismiss: () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .clickable(onClick = onDismiss),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            item(key = "new") {
-                Button(
-                    onClick = viewModel::openBotForm,
-                    shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier.fillMaxWidth().height(50.dp),
-                ) {
-                    Icon(Icons.Filled.Add, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Nuovo bot", fontWeight = FontWeight.SemiBold)
-                }
+            Icon(
+                Icons.Filled.Check,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ErrorLine(error: String) {
+    Text(
+        error,
+        color = MaterialTheme.colorScheme.error,
+        style = MaterialTheme.typography.bodySmall,
+        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+    )
+}
+
+@Composable
+private fun BotsList(
+    state: UiState,
+    viewModel: ChatViewModel,
+    search: String,
+    onSearch: (String) -> Unit,
+    onDelete: (Bot) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val term = search.trim().lowercase()
+    val visible = if (term.isEmpty()) {
+        state.bots
+    } else {
+        state.bots.filter { bot ->
+            listOf(bot.name, bot.emoji, bot.role, bot.scheduleTime)
+                .joinToString(" ")
+                .lowercase()
+                .contains(term)
+        }
+    }
+    LazyColumn(
+        modifier = modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item(key = "search") {
+            OutlinedTextField(
+                value = search,
+                onValueChange = onSearch,
+                placeholder = { Text("Cerca un bot") },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                singleLine = true,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        item(key = "new") {
+            Button(
+                onClick = { viewModel.openBotForm() },
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth().height(50.dp),
+            ) {
+                Icon(Icons.Filled.Add, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Nuovo bot", fontWeight = FontWeight.SemiBold)
             }
-            item(key = "none") {
-                BotCard(
-                    emoji = "💬",
-                    name = "Chat normale",
-                    role = "Nessun bot: risponde NOKK",
-                    selected = state.selectedBot == null,
-                    onClick = { viewModel.selectBot(null) },
-                )
-            }
-            items(state.bots, key = { it.id }) { bot ->
-                BotCard(
-                    emoji = bot.emoji,
-                    name = bot.name,
-                    role = bot.role.ifBlank { "Bot NOKK" },
-                    selected = state.selectedBot?.id == bot.id,
-                    onClick = { viewModel.selectBot(bot) },
-                )
-            }
-            if (state.bots.isEmpty()) {
-                item(key = "empty") {
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                        ),
-                        shape = RoundedCornerShape(18.dp),
-                    ) {
-                        Column(Modifier.padding(16.dp)) {
-                            Text(
-                                "Nessun bot sul server",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                "Creane uno qui: nome, icona e ruolo. Lo trovi anche sul computer.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+        }
+        if (state.botTemplates.isNotEmpty()) {
+            item(key = "templates") {
+                Column {
+                    Text(
+                        "Parti da un modello",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(state.botTemplates) { template ->
+                            SuggestionChip(
+                                onClick = { viewModel.openBotForm(template.asBot()) },
+                                label = { Text("${template.emoji} ${template.name}") },
                             )
                         }
                     }
                 }
             }
         }
+        item(key = "none") {
+            BotCard(
+                emoji = "💬",
+                name = "Chat normale",
+                role = "Nessun bot: risponde NOKK",
+                selected = state.selectedBot == null,
+                badges = emptyList(),
+                onSelect = { viewModel.selectBot(null) },
+            )
+        }
+        items(visible, key = { it.id }) { bot ->
+            BotCard(
+                emoji = bot.emoji,
+                name = bot.name,
+                role = bot.role.ifBlank { "Bot NOKK" },
+                selected = state.selectedBot?.id == bot.id,
+                badges = botBadges(bot),
+                onSelect = { viewModel.selectBot(bot) },
+                actions = {
+                    TextButton(onClick = { viewModel.openBotForm(bot) }) { Text("Modifica") }
+                    TextButton(onClick = { viewModel.runBot(bot) }) { Text("Esegui") }
+                    TextButton(onClick = { viewModel.duplicateBot(bot) }) { Text("Duplica") }
+                    TextButton(onClick = { onDelete(bot) }) {
+                        Text("Elimina", color = MaterialTheme.colorScheme.error)
+                    }
+                },
+            )
+        }
+        if (state.bots.isEmpty()) {
+            item(key = "empty") {
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    ),
+                    shape = RoundedCornerShape(18.dp),
+                ) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text(
+                            "Nessun bot sul server",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "Creane uno qui o parti da un modello: lo trovi anche sul computer.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+        if (state.bots.isNotEmpty() && visible.isEmpty()) {
+            item(key = "no-match") {
+                Text(
+                    "Nessun bot per «${search.trim()}».",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
+
+private fun botBadges(bot: Bot): List<String> {
+    val badges = mutableListOf<String>()
+    if (bot.scheduleEnabled) badges.add("Auto ${bot.scheduleTime}")
+    if (bot.terminal) badges.add("Comandi")
+    if (bot.memory.isNotEmpty()) badges.add("${bot.memory.size} ricordi")
+    return badges
+}
+
+private fun BotTemplate.asBot(): Bot = Bot(
+    id = "",
+    name = name,
+    emoji = emoji,
+    role = role,
+    terminal = terminal,
+    appTools = appTools,
+    schedulePrompt = schedulePrompt,
+)
 
 @Composable
 private fun BotCard(
@@ -604,7 +768,9 @@ private fun BotCard(
     name: String,
     role: String,
     selected: Boolean,
-    onClick: () -> Unit,
+    badges: List<String>,
+    onSelect: () -> Unit,
+    actions: (@Composable () -> Unit)? = null,
 ) {
     Card(
         colors = CardDefaults.cardColors(
@@ -623,42 +789,65 @@ private fun BotCard(
                 } else {
                     it
                 }
-            }
-            .clickable(onClick = onClick),
+            },
     ) {
-        Row(
-            Modifier.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
-                contentAlignment = Alignment.Center,
+        Column(Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable(onClick = onSelect),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(emoji, style = MaterialTheme.typography.titleLarge)
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(emoji, style = MaterialTheme.typography.titleLarge)
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        name,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        role,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                    )
+                }
+                if (selected) {
+                    Icon(
+                        Icons.Filled.Check,
+                        contentDescription = "In uso",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    name,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    role,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                )
+            if (badges.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    badges.forEach { badge ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            shape = RoundedCornerShape(50),
+                        ) {
+                            Text(
+                                badge,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
             }
-            if (selected) {
-                Icon(
-                    Icons.Filled.Check,
-                    contentDescription = "In uso",
-                    tint = MaterialTheme.colorScheme.primary,
-                )
+            if (actions != null) {
+                Spacer(Modifier.height(2.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) { actions() }
             }
         }
     }
@@ -666,10 +855,40 @@ private fun BotCard(
 
 @Composable
 private fun BotForm(state: UiState, viewModel: ChatViewModel) {
-    var name by rememberSaveable { mutableStateOf("") }
-    var emoji by rememberSaveable { mutableStateOf("🤖") }
-    var role by rememberSaveable { mutableStateOf("") }
-    var terminal by rememberSaveable { mutableStateOf(false) }
+    val editing = state.editingBot
+    var name by rememberSaveable(editing?.id) { mutableStateOf(editing?.name.orEmpty()) }
+    var emoji by rememberSaveable(editing?.id) { mutableStateOf(editing?.emoji ?: "🤖") }
+    var role by rememberSaveable(editing?.id) { mutableStateOf(editing?.role.orEmpty()) }
+    var terminal by rememberSaveable(editing?.id) { mutableStateOf(editing?.terminal ?: false) }
+    var appTools by rememberSaveable(editing?.id) { mutableStateOf(editing?.appTools ?: true) }
+    var scheduleOn by rememberSaveable(editing?.id) { mutableStateOf(editing?.scheduleEnabled ?: false) }
+    var scheduleTime by rememberSaveable(editing?.id) { mutableStateOf(editing?.scheduleTime ?: "08:00") }
+    var schedulePrompt by rememberSaveable(editing?.id) { mutableStateOf(editing?.schedulePrompt.orEmpty()) }
+    var memory by rememberSaveable(editing?.id) { mutableStateOf(editing?.memory?.joinToString("\n").orEmpty()) }
+    var webhook by rememberSaveable(editing?.id) { mutableStateOf(editing?.webhook.orEmpty()) }
+    var days by rememberSaveable(editing?.id) {
+        mutableStateOf(editing?.scheduleDays?.joinToString(",").orEmpty())
+    }
+    var confirmDelete by remember { mutableStateOf(false) }
+    val selectedDays = days.split(",").mapNotNull { it.toIntOrNull() }.toSet()
+
+    if (confirmDelete && editing != null) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Eliminare ${editing.name}?") },
+            text = { Text("La memoria del bot andrà persa.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    viewModel.deleteBot(editing)
+                }) {
+                    Text("Elimina", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Annulla") } },
+        )
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -682,7 +901,7 @@ private fun BotForm(state: UiState, viewModel: ChatViewModel) {
                 Icon(Icons.Filled.Close, contentDescription = "Chiudi")
             }
             Text(
-                "Nuovo bot",
+                if (editing == null) "Nuovo bot" else "Modifica bot",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
             )
@@ -722,44 +941,124 @@ private fun BotForm(state: UiState, viewModel: ChatViewModel) {
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier.fillMaxWidth(),
         )
-        Card(
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainer,
-            ),
-            shape = RoundedCornerShape(18.dp),
-        ) {
-            Row(
-                Modifier.padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Filled.Build, contentDescription = null)
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        "Comandi sul computer",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        "Off: il bot ragiona e scrive soltanto. Accendilo solo se ti serve che esegua comandi con approvazione.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                Switch(checked = terminal, onCheckedChange = { terminal = it })
-            }
-        }
-        state.botsError?.let { error ->
-            Text(
-                error,
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall,
+
+        SettingsCard {
+            SwitchRow(
+                title = "Comandi sul computer",
+                detail = "Off: ragiona e scrive soltanto. Accendilo solo se deve eseguire comandi con approvazione.",
+                checked = terminal,
+                onChange = { terminal = it },
+            )
+            HorizontalDivider(Modifier.padding(vertical = 10.dp))
+            SwitchRow(
+                title = "Strumenti NOKK",
+                detail = "Calendario, attività, procedure e ricerca web.",
+                checked = appTools,
+                onChange = { appTools = it },
             )
         }
-        Spacer(Modifier.height(2.dp))
+
+        SettingsCard {
+            SwitchRow(
+                title = "Si avvia da solo",
+                detail = "Il server lo avvia all'orario scelto e ti avvisa.",
+                checked = scheduleOn,
+                onChange = { scheduleOn = it },
+            )
+            if (scheduleOn) {
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = scheduleTime,
+                    onValueChange = { scheduleTime = it.take(5) },
+                    label = { Text("Ora (HH:MM)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.width(150.dp),
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val labels = listOf("L", "M", "M", "G", "V", "S", "D")
+                    labels.forEachIndexed { index, label ->
+                        FilterChip(
+                            selected = selectedDays.contains(index),
+                            onClick = {
+                                val next = selectedDays.toMutableSet()
+                                if (!next.add(index)) next.remove(index)
+                                days = next.sorted().joinToString(",")
+                            },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+                Text(
+                    "Nessun giorno = tutti i giorni",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = schedulePrompt,
+                    onValueChange = { schedulePrompt = it },
+                    label = { Text("Cosa fa quando parte da solo") },
+                    minLines = 2,
+                    maxLines = 4,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+
+        SettingsCard {
+            Text(
+                "Memoria del bot",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                "Una voce per riga: preferenze, obiettivi, contesto stabile.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = memory,
+                onValueChange = { memory = it },
+                minLines = 3,
+                maxLines = 6,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = webhook,
+                onValueChange = { webhook = it },
+                label = { Text("Webhook Slack/Teams/Discord (opzionale)") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        state.botsError?.let { error -> ErrorLine(error) }
         Button(
-            onClick = { viewModel.createBot(name, emoji, role, terminal) },
+            onClick = {
+                viewModel.saveBot(
+                    Bot(
+                        id = editing?.id.orEmpty(),
+                        name = name,
+                        emoji = emoji,
+                        role = role,
+                        terminal = terminal,
+                        appTools = appTools,
+                        scheduleEnabled = scheduleOn,
+                        scheduleTime = scheduleTime.ifBlank { "08:00" },
+                        scheduleDays = selectedDays.sorted(),
+                        schedulePrompt = schedulePrompt,
+                        memory = memory.split("\n").map { it.trim() }.filter { it.isNotEmpty() },
+                        webhook = webhook,
+                    ),
+                )
+            },
             enabled = !state.botSaving && name.isNotBlank(),
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier.fillMaxWidth().height(52.dp),
@@ -767,14 +1066,375 @@ private fun BotForm(state: UiState, viewModel: ChatViewModel) {
             if (state.botSaving) {
                 CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
             } else {
-                Text("Crea bot", fontWeight = FontWeight.SemiBold)
+                Text(if (editing == null) "Crea bot" else "Salva modifiche", fontWeight = FontWeight.SemiBold)
             }
         }
-        TextButton(
-            onClick = viewModel::closeBotForm,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
+        if (editing != null) {
+            OutlinedButton(
+                onClick = { confirmDelete = true },
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = MaterialTheme.colorScheme.error,
+                ),
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+            ) {
+                Text("Elimina bot")
+            }
+        }
+        TextButton(onClick = viewModel::closeBotForm, modifier = Modifier.fillMaxWidth()) {
             Text("Annulla")
+        }
+    }
+}
+
+@Composable
+private fun SwitchRow(
+    title: String,
+    detail: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Text(
+                detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+@Composable
+private fun PipelinesPanel(
+    state: UiState,
+    viewModel: ChatViewModel,
+    modifier: Modifier = Modifier,
+) {
+    var topic by rememberSaveable { mutableStateOf("") }
+    var allowTerminal by rememberSaveable { mutableStateOf(false) }
+    var ideaBot by rememberSaveable { mutableStateOf("") }
+    var buildBot by rememberSaveable { mutableStateOf("") }
+    var reviewBot by rememberSaveable { mutableStateOf("") }
+    var pendingDelete by remember { mutableStateOf<Pipeline?>(null) }
+    val bots = state.bots
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(6000)
+            viewModel.refreshPipelines()
+        }
+    }
+
+    pendingDelete?.let { pipeline ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("Eliminare la pipeline?") },
+            text = { Text("«${pipeline.topic}» verrà rimossa dal server.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingDelete = null
+                    viewModel.deletePipeline(pipeline)
+                }) {
+                    Text("Elimina", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Annulla") } },
+        )
+    }
+
+    val ideaId = ideaBot.ifBlank { bots.getOrNull(0)?.id.orEmpty() }
+    val buildId = buildBot.ifBlank { bots.getOrNull(1)?.id.orEmpty() }
+    val reviewId = reviewBot.ifBlank { bots.getOrNull(2)?.id.orEmpty() }
+
+    LazyColumn(
+        modifier = modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item(key = "new-pipeline") {
+            SettingsCard {
+                Text(
+                    "Nuova pipeline",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    "Tre bot in fila: uno propone le idee, uno sviluppa quella che scegli, l'ultimo controlla e scrive il report.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = topic,
+                    onValueChange = { topic = it },
+                    label = { Text("Cosa vuoi aggiungere a NOKK?") },
+                    minLines = 2,
+                    maxLines = 3,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                BotPicker("Bot delle idee", bots, ideaId) { ideaBot = it }
+                BotPicker("Bot dello sviluppo", bots, buildId) { buildBot = it }
+                BotPicker("Bot della revisione", bots, reviewId) { reviewBot = it }
+                SwitchRow(
+                    title = "Consenti comandi",
+                    detail = "Sviluppo e revisione eseguono comandi senza conferma.",
+                    checked = allowTerminal,
+                    onChange = { allowTerminal = it },
+                )
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = {
+                        viewModel.createPipeline(topic, ideaId, buildId, reviewId, allowTerminal)
+                        topic = ""
+                    },
+                    enabled = bots.size >= 3 && !state.pipelineSaving && topic.isNotBlank(),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                ) {
+                    if (state.pipelineSaving) {
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    } else {
+                        Text("Avvia pipeline", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                if (bots.size < 3) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Servono tre bot diversi per avviare una pipeline.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        state.pipelinesError?.let { error -> item(key = "error") { ErrorLine(error) } }
+        if (state.pipelines.isEmpty()) {
+            item(key = "empty-pipelines") {
+                Text(
+                    "Nessuna pipeline: avviane una qui sopra.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        items(state.pipelines.reversed(), key = { it.id }) { pipeline ->
+            PipelineCard(
+                pipeline = pipeline,
+                onChoose = { number -> viewModel.chooseIdea(pipeline, number) },
+                onDelete = { pendingDelete = pipeline },
+            )
+        }
+    }
+}
+
+@Composable
+private fun BotPicker(
+    label: String,
+    bots: List<Bot>,
+    selectedId: String,
+    onSelect: (String) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val selected = bots.firstOrNull { it.id == selectedId }
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        Box {
+            OutlinedButton(onClick = { expanded = true }, shape = RoundedCornerShape(12.dp)) {
+                Text(
+                    selected?.let { "${it.emoji} ${it.name}" } ?: "Scegli",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                bots.forEach { bot ->
+                    DropdownMenuItem(
+                        text = { Text("${bot.emoji} ${bot.name}") },
+                        onClick = {
+                            expanded = false
+                            onSelect(bot.id)
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun pipelineStepIndex(status: String): Int? = when (status) {
+    "ideas_running", "choosing" -> 0
+    "build_running" -> 1
+    "review_running" -> 2
+    "done" -> 3
+    else -> null
+}
+
+@Composable
+private fun PipelineSteps(status: String) {
+    val current = pipelineStepIndex(status)
+    val labels = listOf("Idee", "Sviluppo", "Revisione", "Report")
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        labels.forEachIndexed { index, label ->
+            val done = current != null && index < current
+            val active = current == index
+            Surface(
+                color = when {
+                    active -> MaterialTheme.colorScheme.primaryContainer
+                    done -> MaterialTheme.colorScheme.secondaryContainer
+                    else -> MaterialTheme.colorScheme.surfaceContainerHighest
+                },
+                shape = RoundedCornerShape(50),
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        if (done) "✓" else "${index + 1}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = when {
+                            active -> MaterialTheme.colorScheme.onPrimaryContainer
+                            done -> MaterialTheme.colorScheme.onSecondaryContainer
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun pipelineStatusLabel(status: String): String = when (status) {
+    "ideas_running" -> "Idee in corso"
+    "choosing" -> "Scegli un'idea"
+    "build_running" -> "Sviluppo in corso"
+    "review_running" -> "Revisione in corso"
+    "done" -> "Completata"
+    "error" -> "Errore"
+    else -> status.ifBlank { "In attesa" }
+}
+
+@Composable
+private fun PipelineCard(
+    pipeline: Pipeline,
+    onChoose: (Int) -> Unit,
+    onDelete: () -> Unit,
+) {
+    var openStage by rememberSaveable(pipeline.id) { mutableStateOf("") }
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        ),
+        shape = RoundedCornerShape(20.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    pipeline.topic.ifBlank { "Pipeline" },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    shape = RoundedCornerShape(50),
+                ) {
+                    Text(
+                        pipelineStatusLabel(pipeline.status),
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            PipelineSteps(pipeline.status)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "${pipeline.names["idea"] ?: "Bot"} → ${pipeline.names["build"] ?: "Bot"} → ${pipeline.names["review"] ?: "Bot"}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (pipeline.choice.isNotBlank()) {
+                Text(
+                    "Idea scelta: ${pipeline.choice.take(120)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (pipeline.error.isNotBlank()) {
+                Text(
+                    pipeline.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            if (pipeline.isChoosing && pipeline.ideas.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                pipeline.ideas.forEach { (number, text) ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "$number. $text",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { onChoose(number) }) { Text("Scegli") }
+                    }
+                }
+            }
+            val stages = listOf(
+                "build" to "Sviluppo",
+                "review" to "Revisione",
+                "report" to "Report finale",
+            ).mapNotNull { (key, label) ->
+                val text = if (key == "report") pipeline.report else pipeline.stages[key].orEmpty()
+                if (text.isBlank()) null else Triple(key, label, text)
+            }
+            stages.forEach { (key, label, text) ->
+                TextButton(onClick = { openStage = if (openStage == key) "" else key }) {
+                    Text(if (openStage == key) "Nascondi $label" else "Mostra $label")
+                }
+                if (openStage == key) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(10.dp),
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                }
+            }
+            TextButton(onClick = onDelete) {
+                Text("Elimina pipeline", color = MaterialTheme.colorScheme.error)
+            }
         }
     }
 }
@@ -865,7 +1525,7 @@ private fun SettingsScreen(state: UiState, viewModel: ChatViewModel) {
             SettingsRow(
                 icon = { Icon(Icons.Filled.Home, contentDescription = null) },
                 title = "Widget sulla home",
-                detail = "Tieni premuto sulla home → Widget → “NOKK · chat rapida”. Mostra l'ultima risposta.",
+                detail = "Tre widget: “chat rapida” con l'ultima risposta, “bot” con i tuoi bot e “pipeline” con lo stato più recente. Tieni premuto sulla home → Widget → NOKK.",
             )
         }
 

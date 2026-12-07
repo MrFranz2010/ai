@@ -4,7 +4,7 @@ import android.content.Context
 
 /**
  * Preferenze private dell'app: indirizzo del server, cookie di sessione e
- * ultima risposta (serve al widget). Niente password: si usa solo il cookie.
+ * anteprime per i widget. Niente password: si usa solo il cookie.
  */
 class NokkPrefs(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(
@@ -48,6 +48,20 @@ class NokkPrefs(context: Context) {
             prefs.edit().putString(KEY_BOT_NAME, value).apply()
         }
 
+    /** Righe "emoji|nome" separate da newline, mostrate dal widget dei bot. */
+    var botsSummary: String
+        get() = prefs.getString(KEY_BOTS_SUMMARY, "").orEmpty()
+        set(value) {
+            prefs.edit().putString(KEY_BOTS_SUMMARY, value).apply()
+        }
+
+    /** "topic|stato" della pipeline più recente, mostrata dal widget. */
+    var pipelineSummary: String
+        get() = prefs.getString(KEY_PIPELINE_SUMMARY, "").orEmpty()
+        set(value) {
+            prefs.edit().putString(KEY_PIPELINE_SUMMARY, value).apply()
+        }
+
     val loggedIn: Boolean
         get() = !cookie.isNullOrBlank()
 
@@ -62,5 +76,7 @@ class NokkPrefs(context: Context) {
         const val KEY_LAST_REPLY = "last_reply"
         const val KEY_BOT_ID = "selected_bot_id"
         const val KEY_BOT_NAME = "selected_bot_name"
+        const val KEY_BOTS_SUMMARY = "bots_summary"
+        const val KEY_PIPELINE_SUMMARY = "pipeline_summary"
     }
 }

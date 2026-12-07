@@ -43,6 +43,7 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="nokk" android:host="chat" />
                 <data android:scheme="nokk" android:host="bots" />
+                <data android:scheme="nokk" android:host="pipeline" />
             </intent-filter>
 
             <meta-data
@@ -60,6 +61,30 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/quick_chat_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.BotsWidgetReceiver"
+            android:exported="false"
+            android:label="@string/widget_bots_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/bots_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.PipelineWidgetReceiver"
+            android:exported="false"
+            android:label="@string/widget_pipeline_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/pipeline_widget_info" />
         </receiver>
     </application>
 </manifest>

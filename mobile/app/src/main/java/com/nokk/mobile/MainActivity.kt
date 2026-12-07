@@ -48,7 +48,14 @@ class MainActivity : ComponentActivity() {
             Intent.ACTION_VIEW -> {
                 val uri: Uri = intent.data ?: return
                 when (uri.host) {
-                    "bots" -> viewModel.setTab(1)
+                    "bots" -> {
+                        viewModel.setTab(1)
+                        if (uri.getQueryParameter("new") == "1") viewModel.openBotForm()
+                    }
+                    "pipeline", "pipelines" -> {
+                        viewModel.setTab(1)
+                        viewModel.setBotSection(1)
+                    }
                     "chat" -> {
                         viewModel.setTab(0)
                         val text = uri.getQueryParameter("text").orEmpty()
