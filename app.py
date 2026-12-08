@@ -1609,7 +1609,7 @@ def store_export(filename, content, mime_type):
             "filename": filename,
             "mime_type": mime_type,
             "content": content,
-            "created_at": now,
+            "created_at": now, "user": personal_data.current_user(),
         }
     return {
         "id": export_id,
@@ -6604,7 +6604,7 @@ class AppHandler(BaseHTTPRequestHandler):
             with chat_jobs_lock:
                 _prune_chat_jobs_locked()
                 job = chat_jobs.get(job_match.group(1))
-                if job is None:
+                if job is None or (job.get("user") or "") != personal_data.current_user():
                     self._send_json(404, {"error": "Attività non trovata o scaduta."})
                     return
                 public_job = {
@@ -6939,7 +6939,7 @@ class AppHandler(BaseHTTPRequestHandler):
     def _cancel_job(self, job_id):
         with chat_jobs_lock:
             job = chat_jobs.get(job_id)
-            if job is None:
+            if job is None or (job.get("user") or "") != personal_data.current_user():
                 self._send_json(404, {"error": "Attività non trovata o scaduta."})
                 return
             if job.get("status") in {"complete", "failed", "cancelled"}:
@@ -6961,9 +6961,11 @@ class AppHandler(BaseHTTPRequestHandler):
             raise ValueError("Risposta di approvazione non valida.")
         with chat_jobs_lock:
             job = chat_jobs.get(job_id)
+            if job is None or (job.get("user") or "") != personal_data.current_user():
+                self._send_json(404, {"error": "Attività non trovata o scaduta."})
+                return
             if (
-                job is None
-                or job["status"] != "awaiting_approval"
+                job["status"] != "awaiting_approval"
                 or job["action"]["id"] != action_id
             ):
                 self._send_json(409, {

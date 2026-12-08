@@ -2,7 +2,9 @@ import http.client
 import json
 import tempfile
 import threading
+import time
 import unittest
+import uuid
 from pathlib import Path
 
 import app
@@ -305,6 +307,96 @@ class PermissionRouteTests(unittest.TestCase):
         )
         response, raw = self.request("GET", "/api/config", cookie=cookie)
         self.assertEqual(json.loads(raw)["system_prompt"], "Rispondi breve.")
+
+    def make_job(self, user, status="complete"):
+        job_id = uuid.uuid4().hex
+        now = time.time()
+        job = {
+            "status": status,
+            "created_at": now,
+            "started_at": now,
+            "updated_at": now,
+            "user": user,
+            "workspace": str(app.APP_DIR),
+        }
+        if status == "complete":
+            job["finished_at"] = now
+            job["reply"] = f"risposta di {user}"
+        if status == "awaiting_approval":
+            job["action"] = {
+                "id": "a" * 32, "command": "echo", "workspace": str(app.APP_DIR),
+            }
+            job["approval_event"] = threading.Event()
+            job["approved"] = None
+        with app.chat_jobs_lock:
+            app.chat_jobs[job_id] = job
+        self.addCleanup(self.drop_job, job_id)
+        return job_id
+
+    def drop_job(self, job_id):
+        with app.chat_jobs_lock:
+            app.chat_jobs.pop(job_id, None)
+
+    def test_jobs_and_exports_answer_only_to_their_owner(self):
+        marta = self.login("marta", "password-marta")
+        ospite = self.login("ospite", "password-ospite")
+        admin = self.login("nokk", self.ADMIN_PASSWORD)
+        marta_job = self.make_job("marta")
+
+        response, raw = self.request(
+            "GET", f"/api/jobs/{marta_job}", cookie=ospite
+        )
+        self.assertEqual(response.status, 404, raw)
+        response, raw = self.request(
+            "GET", f"/api/jobs/{marta_job}", cookie=admin
+        )
+        self.assertEqual(response.status, 404, raw)
+        response, raw = self.request(
+            "GET", f"/api/jobs/{marta_job}", cookie=marta
+        )
+        self.assertEqual(response.status, 200, raw)
+        self.assertEqual(json.loads(raw)["reply"], "risposta di marta")
+
+        waiting = self.make_job("marta", "awaiting_approval")
+        approval = {"action_id": "a" * 32, "approved": True}
+        response, raw = self.request(
+            "POST", f"/api/jobs/{waiting}/approval", approval, cookie=ospite
+        )
+        self.assertEqual(response.status, 404, raw)
+        with app.chat_jobs_lock:
+            self.assertIsNone(app.chat_jobs[waiting]["approved"])
+        response, raw = self.request(
+            "POST", f"/api/jobs/{waiting}/approval", approval, cookie=marta
+        )
+        self.assertEqual(response.status, 200, raw)
+        with app.chat_jobs_lock:
+            self.assertTrue(app.chat_jobs[waiting]["approved"])
+
+        running = self.make_job("marta", "running")
+        response, raw = self.request(
+            "POST", f"/api/jobs/{running}/cancel", {}, cookie=ospite
+        )
+        self.assertEqual(response.status, 404, raw)
+        with app.chat_jobs_lock:
+            self.assertEqual(app.chat_jobs[running]["status"], "running")
+        response, raw = self.request(
+            "POST", f"/api/jobs/{running}/cancel", {}, cookie=marta
+        )
+        self.assertEqual(response.status, 200, raw)
+        with app.chat_jobs_lock:
+            self.assertEqual(app.chat_jobs[running]["status"], "cancelled")
+
+        token = app.request_state.bind("marta")
+        try:
+            artifact = app.store_export("nota.txt", b"segreta", "text/plain")
+        finally:
+            app.request_state.unbind(token)
+        self.addCleanup(app.exports.pop, artifact["id"], None)
+        response, raw = self.request("GET", artifact["url"], cookie=ospite)
+        self.assertEqual(response.status, 404, raw)
+        response, raw = self.request("GET", artifact["url"], cookie=marta)
+        self.assertEqual(response.status, 200, raw)
+        self.assertEqual(raw, b"segreta")
 
     def test_compaction_endpoint_shortens_a_long_chat(self):
         cookie = self.login("ospite", "password-ospite")
