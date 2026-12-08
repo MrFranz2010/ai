@@ -429,5 +429,46 @@
     return originalFetch(resource, options);
   };
 
+  // Quando torni sulla pagina rilegge la cronologia: le chat scritte dal
+  // telefono compaiono senza ricaricare. La chat aperta non viene toccata.
+  let refreshingHistory = false;
+
+  async function refreshHistory() {
+    if (refreshingHistory || isLoadingChat || state().sending) return;
+    if (document.visibilityState !== "visible") return;
+    refreshingHistory = true;
+    try {
+      const response = await fetch("/api/chats");
+      if (!response.ok) return;
+      const result = await response.json();
+      const saved = (Array.isArray(result.chats) ? result.chats : [])
+        .filter((chat) => (chat.messages || []).length);
+      if (!saved.length) return;
+      const current = chats.find((chat) => chat.id === activeChatId);
+      const next = saved.map((remoteChat) => {
+        if (!current || remoteChat.id !== current.id) return remoteChat;
+        return {
+          ...remoteChat,
+          messages: current.messages,
+          title: current.title && current.title !== "Nuova chat"
+            ? current.title
+            : remoteChat.title,
+        };
+      });
+      if (current && !next.some((chat) => chat.id === current.id)) next.push(current);
+      chats = next.sort((left, right) => right.updated_at - left.updated_at);
+      renderChats();
+    } catch (error) {
+      console.warn("Cronologia chat non aggiornata:", error);
+    } finally {
+      refreshingHistory = false;
+    }
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") void refreshHistory();
+  });
+  window.addEventListener("focus", () => { void refreshHistory(); });
+
   void initialize();
 })();
