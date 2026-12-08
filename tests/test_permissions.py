@@ -398,6 +398,47 @@ class PermissionRouteTests(unittest.TestCase):
         self.assertEqual(response.status, 200, raw)
         self.assertEqual(raw, b"segreta")
 
+    def test_workspace_and_terminal_belong_to_each_user(self):
+        marta = self.login("marta", "password-marta")
+        ospite = self.login("ospite", "password-ospite")
+        response, raw = self.request("GET", "/api/config", cookie=marta)
+        self.assertEqual(response.status, 200, raw)
+        marta_config = json.loads(raw)
+        response, raw = self.request("GET", "/api/config", cookie=ospite)
+        self.assertEqual(response.status, 200, raw)
+        ospite_config = json.loads(raw)
+        self.assertNotEqual(marta_config["workspace"], ospite_config["workspace"])
+        self.assertIn("marta", marta_config["workspace"])
+        self.assertIn("ospite", ospite_config["workspace"])
+        self.assertTrue(Path(marta_config["workspace"]).is_dir())
+        self.assertTrue(Path(ospite_config["workspace"]).is_dir())
+
+        admin = self.login("nokk", self.ADMIN_PASSWORD)
+        response, raw = self.request(
+            "POST", "/api/users",
+            {"action": "update", "username": "marta",
+             "permissions": ["chat", "settings", "memory", "tools"]},
+            cookie=admin,
+        )
+        self.assertEqual(response.status, 200, raw)
+        response, raw = self.request(
+            "POST", "/api/config",
+            {"terminal_enabled": True, "approval_mode": "auto"},
+            cookie=marta,
+        )
+        self.assertEqual(response.status, 200, raw)
+        self.assertEqual(json.loads(raw)["locked"], [])
+        response, raw = self.request("GET", "/api/config", cookie=marta)
+        self.assertTrue(json.loads(raw)["terminal_enabled"])
+        response, raw = self.request("GET", "/api/config", cookie=ospite)
+        self.assertFalse(json.loads(raw)["terminal_enabled"])
+        self.addCleanup(
+            self.request, "POST", "/api/users",
+            {"action": "update", "username": "marta",
+             "permissions": ["chat", "settings", "memory"]},
+            cookie=admin,
+        )
+
     def test_compaction_endpoint_shortens_a_long_chat(self):
         cookie = self.login("ospite", "password-ospite")
         messages = []

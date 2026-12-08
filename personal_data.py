@@ -39,6 +39,7 @@ PERSONAL_FIELDS = (
     "auto_compact", "auto_compact_threshold", "briefing_enabled", "briefing_time",
     "fallback_provider", "fallback_model",
     "daily_token_budget", "context_token_budget",
+    "terminal_enabled", "approval_mode",
 )
 
 
@@ -48,6 +49,18 @@ def _path():
 
 def _safe(username):
     return re.sub(r"[^A-Za-z0-9_.-]", "_", username or "")[:64]
+
+
+def user_workspace(username):
+    """Cartella di lavoro personale, creata al primo uso."""
+    if not username:
+        return ""
+    folder = _path().parent / "users" / _safe(username) / "workspace"
+    try:
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    except OSError:
+        pass
+    return str(folder)
 
 
 def _load_locked():
@@ -223,4 +236,7 @@ def effective_config(username, base):
     merged = dict(base)
     if username:
         merged.update(overlay(username))
+        # Il terminale di un utente lavora solo nella sua cartella: il percorso
+        # del server resta all'amministratore.
+        merged["workspace"] = user_workspace(username)
     return merged

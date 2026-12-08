@@ -1114,7 +1114,6 @@ def collect_models(provider, model, models=None):
 
 
 
-
 class _PageTextParser(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
@@ -6276,6 +6275,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 set(locked_fields)
                 | {key for key in data if key not in personal_data.PERSONAL_FIELDS}
             )
+            data.pop("workspace", None)
         provider = data.get("provider", current_config["provider"])
         model = data.get("model", current_config["model"])
         if provider not in PROVIDERS:
