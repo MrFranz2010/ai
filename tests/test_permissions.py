@@ -439,6 +439,49 @@ class PermissionRouteTests(unittest.TestCase):
             cookie=admin,
         )
 
+    def test_planner_items_stay_with_their_user(self):
+        admin = self.login("nokk", self.ADMIN_PASSWORD)
+        for username, permissions in (
+            ("marta", ["chat", "planner", "settings", "memory"]),
+            ("ospite", ["chat", "planner"]),
+        ):
+            response, raw = self.request(
+                "POST", "/api/users",
+                {"action": "update", "username": username,
+                 "permissions": permissions},
+                cookie=admin,
+            )
+            self.assertEqual(response.status, 200, raw)
+        self.addCleanup(
+            self.request, "POST", "/api/users",
+            {"action": "update", "username": "ospite", "permissions": ["chat"]},
+            cookie=admin,
+        )
+        self.addCleanup(
+            self.request, "POST", "/api/users",
+            {"action": "update", "username": "marta",
+             "permissions": ["chat", "settings", "memory"]},
+            cookie=admin,
+        )
+
+        marta = self.login("marta", "password-marta")
+        ospite = self.login("ospite", "password-ospite")
+        response, raw = self.request(
+            "POST", "/api/planner",
+            {"kind": "task", "action": "save", "title": "Compito di Marta",
+             "completed": False},
+            cookie=marta,
+        )
+        self.assertEqual(response.status, 200, raw)
+        response, raw = self.request("GET", "/api/planner", cookie=marta)
+        self.assertIn(
+            "Compito di Marta",
+            [item["title"] for item in json.loads(raw)["tasks"]],
+        )
+        response, raw = self.request("GET", "/api/planner", cookie=ospite)
+        self.assertEqual(response.status, 200, raw)
+        self.assertEqual(json.loads(raw)["tasks"], [])
+
     def test_compaction_endpoint_shortens_a_long_chat(self):
         cookie = self.login("ospite", "password-ospite")
         messages = []

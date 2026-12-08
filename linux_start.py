@@ -242,6 +242,15 @@ class LocalAppHandler(app.AppHandler):
     def do_GET(self):
         if not self._require_web_auth():
             return
+        # Un solo legame per richiesta: nessuna rotta locale può leggere i dati
+        # di un altro utente, anche se viene aggiunta in futuro.
+        token = self._bind_chat_user()
+        try:
+            self._serve_local_get()
+        finally:
+            app.request_state.unbind(token)
+
+    def _serve_local_get(self):
         if self.path == "/":
             try:
                 body = (app.APP_DIR / "web" / "index.html").read_bytes()
@@ -277,9 +286,6 @@ class LocalAppHandler(app.AppHandler):
             self._send_static("user-memory.js", "text/javascript; charset=utf-8")
             return
         if self.path == "/api/chats":
-            # Le conversazioni appartengono all'utente della richiesta: senza
-            # questo legame la cronologia resterebbe quella del server.
-            token = self._bind_chat_user()
             try:
                 with CHAT_LOCK:
                     chats = load_chats()
@@ -287,18 +293,22 @@ class LocalAppHandler(app.AppHandler):
             except Exception as error:
                 print(f"Unable to load chats: {error}")
                 self._send_json(500, {"error": "Impossibile caricare le conversazioni."})
-            finally:
-                app.request_state.unbind(token)
             return
         super().do_GET()
 
     def do_POST(self):
         if not self._require_web_auth():
             return
+        token = self._bind_chat_user()
+        try:
+            self._serve_local_post()
+        finally:
+            app.request_state.unbind(token)
+
+    def _serve_local_post(self):
         if self.path != "/api/chats":
             super().do_POST()
             return
-        token = self._bind_chat_user()
         try:
             data = self._read_json()
             if not isinstance(data, dict):
@@ -340,8 +350,6 @@ class LocalAppHandler(app.AppHandler):
         except Exception as error:
             print(f"Unable to save chats: {error}")
             self._send_json(500, {"error": "Impossibile salvare le conversazioni."})
-        finally:
-            app.request_state.unbind(token)
 
 
 if __name__ == "__main__":
