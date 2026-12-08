@@ -86,6 +86,31 @@ class UserStorageTests(unittest.TestCase):
             ["di anna"],
         )
 
+    def test_a_hosted_user_key_is_found_in_supabase(self):
+        from api_access import make_api_key_record
+        store = self._store()
+        record, secret = make_api_key_record("Anna")
+        store.data["user/anna/api.json"] = {"enabled": True, "keys": [record]}
+
+        class Gate:
+            username = "nokk"
+
+            def list_users(self):
+                return [{"username": "anna"}, {"username": "bruno"}]
+
+        with patch.object(render_start.app, "AUTH", Gate()):
+            owner, found = render_start.lookup_hosted_api_key(secret)
+            missing_owner, missing = render_start.lookup_hosted_api_key(
+                "nokk_" + "x" * 32
+            )
+        self.assertEqual(owner, "anna")
+        self.assertEqual(found["hash"], record["hash"])
+        self.assertEqual(missing_owner, "")
+        self.assertIsNone(missing)
+        self.assertIs(
+            render_start.app.API_KEY_LOOKUP, render_start.lookup_hosted_api_key
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -25,6 +25,7 @@ else:
     _env_startup = values_from_document(_env_document)
 apply_environment(_env_startup)
 
+import api_access
 import app
 import user_memory
 import web_auth
@@ -428,6 +429,33 @@ def state_save(name, value):
     if CHAT_STORAGE is None:
         return
     CHAT_STORAGE.save(storage_key(name), value)
+
+
+def lookup_hosted_api_key(presented):
+    """Cerca la chiave API di un utente nello storage Supabase."""
+    auth = getattr(app, "AUTH", None)
+    lister = getattr(auth, "list_users", None)
+    if CHAT_STORAGE is None or not callable(lister):
+        return "", None
+    previous = storage_username()
+    try:
+        for user in lister():
+            name = user.get("username") if isinstance(user, dict) else ""
+            if not name or name == getattr(auth, "username", ""):
+                continue
+            STORAGE_USER.username = name
+            saved = state_load("api.json")
+            if not isinstance(saved, dict) or not saved.get("enabled"):
+                continue
+            record = api_access.find_api_key(saved, presented)
+            if record is not None:
+                return name, record
+    finally:
+        STORAGE_USER.username = previous
+    return "", None
+
+
+app.API_KEY_LOOKUP = lookup_hosted_api_key
 
 
 def load_memories():

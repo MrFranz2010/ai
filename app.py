@@ -1937,6 +1937,7 @@ telegram_config = request_state.dict_state("telegram", load_telegram_file())
 api_config = request_state.dict_state("api", load_api_file())
 api_lock = threading.Lock()
 api_rate_limiter = RateLimiter()
+API_KEY_LOOKUP = None
 google_calendar_config = request_state.dict_state(
     "calendar", load_google_calendar_file()
 )
@@ -6546,7 +6547,9 @@ class AppHandler(BaseHTTPRequestHandler):
                 "enabled": api_config["enabled"],
                 "keys": [dict(key) for key in api_config["keys"]],
             }
-        owner, record = _resolve_api_key(snapshot, presented, CONFIG_FILE.parent)
+        owner, record = _resolve_api_key(
+            snapshot, presented, CONFIG_FILE.parent, API_KEY_LOOKUP
+        )
         if record is None:
             if not snapshot["enabled"]:
                 self._send_json(403, {"error": "API disattivata. Attivala dalle impostazioni di NOKK."})

@@ -146,6 +146,12 @@ class HostedUserIsolationTests(unittest.TestCase):
         self.assertEqual(resolve_api_key(server, secret, root)[0], "anna")
         self.assertEqual(resolve_api_key(server, server_secret, root)[0], "")
         self.assertIsNone(resolve_api_key(server, "nokk_" + "x" * 32, root)[1])
+        hosted = resolve_api_key(
+            {"enabled": False, "keys": []},
+            "nokk_" + "x" * 32, root, lambda key: ("anna", {"id": "hosted"}),
+        )
+        self.assertEqual(hosted[0], "anna")
+        self.assertEqual(hosted[1]["id"], "hosted")
 
     def test_a_background_thread_gets_the_user_of_the_job(self):
         seen = {}

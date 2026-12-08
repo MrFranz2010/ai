@@ -112,7 +112,7 @@ def find_api_key(api_config, presented):
     return None
 
 
-def resolve_api_key(snapshot, presented, directory):
+def resolve_api_key(snapshot, presented, directory, lookup=None):
     """Chiave del server o di un utente: restituisce (utente, record)."""
     from pathlib import Path
     if isinstance(snapshot, dict) and snapshot.get("enabled"):
@@ -129,6 +129,9 @@ def resolve_api_key(snapshot, presented, directory):
         record = find_api_key(saved, presented)
         if record is not None:
             return path.parent.name, record
+    if callable(lookup):
+        # L'hosting tiene le chiavi su Supabase, non nei file locali.
+        return lookup(presented)
     return "", None
 
 
