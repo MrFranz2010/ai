@@ -219,6 +219,12 @@ install(app, app.AppHandler, load_memories, save_memories)
 
 
 class LocalAppHandler(app.AppHandler):
+    def _bind_chat_user(self):
+        """Legame chat-utente per la richiesta corrente."""
+        return app.request_state.bind(
+            app.personal_data.data_username(self._current_user())
+        )
+
     def _send_static(self, filename, content_type):
         try:
             body = (app.APP_DIR / "web" / filename).read_bytes()
@@ -271,6 +277,9 @@ class LocalAppHandler(app.AppHandler):
             self._send_static("user-memory.js", "text/javascript; charset=utf-8")
             return
         if self.path == "/api/chats":
+            # Le conversazioni appartengono all'utente della richiesta: senza
+            # questo legame la cronologia resterebbe quella del server.
+            token = self._bind_chat_user()
             try:
                 with CHAT_LOCK:
                     chats = load_chats()
@@ -278,6 +287,8 @@ class LocalAppHandler(app.AppHandler):
             except Exception as error:
                 print(f"Unable to load chats: {error}")
                 self._send_json(500, {"error": "Impossibile caricare le conversazioni."})
+            finally:
+                app.request_state.unbind(token)
             return
         super().do_GET()
 
@@ -287,6 +298,7 @@ class LocalAppHandler(app.AppHandler):
         if self.path != "/api/chats":
             super().do_POST()
             return
+        token = self._bind_chat_user()
         try:
             data = self._read_json()
             if not isinstance(data, dict):
@@ -328,6 +340,8 @@ class LocalAppHandler(app.AppHandler):
         except Exception as error:
             print(f"Unable to save chats: {error}")
             self._send_json(500, {"error": "Impossibile salvare le conversazioni."})
+        finally:
+            app.request_state.unbind(token)
 
 
 if __name__ == "__main__":

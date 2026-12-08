@@ -120,6 +120,50 @@ class LocalChatStoreTests(unittest.TestCase):
         backups = list(self.local.CHAT_FILE.parent.glob("chats.json.corrupt-*"))
         self.assertEqual(len(backups), 1)
 
+    def _handler(self, username, path="/api/chats", payload=None):
+        local = self.local
+
+        class FakeHandler(local.LocalAppHandler):
+            def __init__(self):
+                self.path = path
+                self.payload = payload
+                self.sent = []
+
+            def _require_web_auth(self):
+                return True
+
+            def _current_user(self):
+                if not username:
+                    return {"username": "nokk", "role": "admin"}
+                return {"username": username, "role": "member"}
+
+            def _read_json(self):
+                return self.payload
+
+            def _send_json(self, status, payload):
+                self.sent.append((status, payload))
+
+        return FakeHandler()
+
+    def test_each_user_sees_only_their_own_chats(self):
+        anna = self._handler("anna", payload={"action": "save", "chat": chat(title="di anna")})
+        anna.do_POST()
+        self.assertEqual(anna.sent[-1][0], 200)
+
+        bruno = self._handler("bruno")
+        bruno.do_GET()
+        self.assertEqual(bruno.sent[-1][0], 200)
+        self.assertEqual(bruno.sent[-1][1]["chats"], [])
+
+        admin = self._handler("")
+        admin.do_GET()
+        self.assertEqual(admin.sent[-1][1]["chats"], [])
+
+        anna_read = self._handler("anna")
+        anna_read.do_GET()
+        titles = [item["title"] for item in anna_read.sent[-1][1]["chats"]]
+        self.assertEqual(titles, ["di anna"])
+
 
 if __name__ == "__main__":
     unittest.main()
