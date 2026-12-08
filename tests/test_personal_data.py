@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 from api_access import make_api_key_record, resolve_api_key
+import app as app_module
 
 import bot_pipelines
 import bots
@@ -158,6 +159,57 @@ class HostedUserIsolationTests(unittest.TestCase):
         thread.join()
         self.assertEqual(seen["user"], "anna")
         self.assertEqual(personal_data.current_user(), "")
+
+
+class PersonalWorkspaceTests(unittest.TestCase):
+    """Cartella di lavoro e terminale di un utente non toccano gli altri."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.runtime = FakeRuntime(self.temp.name)
+        self.original = personal_data.runtime
+        personal_data.runtime = self.runtime
+        personal_data.reset_cache()
+        self.addCleanup(setattr, personal_data, "runtime", self.original)
+        self.addCleanup(personal_data.reset_cache)
+        personal_data.set_current_user("")
+        self.addCleanup(personal_data.set_current_user, "")
+        self.base = dict(
+            self.runtime.config,
+            terminal_enabled=False,
+            approval_mode="manual",
+        )
+
+    def test_two_users_get_their_own_folder_and_terminal(self):
+        anna = personal_data.effective_config("anna", self.base)
+        bruno = personal_data.effective_config("bruno", self.base)
+        self.assertNotEqual(anna["workspace"], bruno["workspace"])
+        self.assertIn("anna", anna["workspace"])
+        self.assertIn("bruno", bruno["workspace"])
+        self.assertTrue(Path(anna["workspace"]).is_dir())
+        self.assertTrue(Path(bruno["workspace"]).is_dir())
+
+        personal_data.save_personal(
+            "anna", {"terminal_enabled": True, "approval_mode": "auto"}
+        )
+        anna = personal_data.effective_config("anna", self.base)
+        bruno = personal_data.effective_config("bruno", self.base)
+        self.assertTrue(anna["terminal_enabled"])
+        self.assertFalse(bruno["terminal_enabled"])
+        self.assertEqual(anna["approval_mode"], "auto")
+        self.assertEqual(bruno["approval_mode"], "manual")
+
+    def test_a_command_runs_only_in_the_own_folder(self):
+        anna = personal_data.effective_config("anna", self.base)
+        bruno = personal_data.effective_config("bruno", self.base)
+        result = app_module.execute_terminal_command(
+            "printf ciao > nota.txt", anna["workspace"]
+        )
+        self.assertEqual(result["exit_code"], 0)
+        self.assertTrue((Path(anna["workspace"]) / "nota.txt").is_file())
+        self.assertFalse((Path(bruno["workspace"]) / "nota.txt").exists())
+        self.assertFalse((Path(self.temp.name) / "nota.txt").exists())
 
 
 if __name__ == "__main__":

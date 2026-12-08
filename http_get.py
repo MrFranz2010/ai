@@ -154,6 +154,7 @@ def dispatch_get(self, runtime):
                 if key in effective and key != "api_key"
             }
         )
+        public_config["workspace"] = effective["workspace"]
         public_config["configured"] = bool(effective.get("api_key"))
         public_config["configured_providers"] = runtime.configured_providers(effective)
         self._send_json(200, public_config)
