@@ -551,6 +551,10 @@ def load_chats():
     if CHAT_STORAGE is not None:
         saved = state_load("chats.json")
         if saved is MISSING:
+            if storage_username():
+                # La cronologia del server appartiene all'amministratore: un
+                # utente nuovo comincia con la propria, vuota.
+                return []
             try:
                 with CHAT_FILE.open("r", encoding="utf-8") as state_file:
                     saved = json.load(state_file)

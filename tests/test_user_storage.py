@@ -1,10 +1,34 @@
+import json
 import os
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 os.environ.setdefault("APP_USERNAME", "tester")
 os.environ.setdefault("APP_PASSWORD", "test-password-long-enough")
 
 import render_start
+
+
+def chat(title="Prova"):
+    return {
+        "id": "0123456789abcdef0123456789abcdef",
+        "title": title,
+        "updated_at": 1,
+        "messages": [{"role": "user", "content": "ciao"}],
+    }
+
+
+class FakeStore:
+    def __init__(self):
+        self.data = {}
+
+    def load(self, key):
+        return self.data.get(key, render_start.MISSING)
+
+    def save(self, key, value):
+        self.data[key] = value
 
 
 class UserStorageTests(unittest.TestCase):
@@ -28,6 +52,38 @@ class UserStorageTests(unittest.TestCase):
         self.assertEqual(
             render_start.storage_key("planner.json"),
             "user/.._male/planner.json",
+        )
+
+    def _store(self):
+        store = FakeStore()
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        chat_file = Path(directory.name) / "chats.json"
+        chat_file.write_text(json.dumps([chat("del server")]), encoding="utf-8")
+        for patcher in (
+            patch.object(render_start, "CHAT_STORAGE", store),
+            patch.object(render_start, "CHAT_FILE", chat_file),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return store
+
+    def test_a_new_user_does_not_inherit_the_server_chats(self):
+        store = self._store()
+        render_start.STORAGE_USER.username = "anna"
+        self.assertEqual(render_start.load_chats(), [])
+        self.assertNotIn("user/anna/chats.json", store.data)
+
+    def test_each_user_gets_their_own_saved_chats(self):
+        self._store()
+        render_start.STORAGE_USER.username = "anna"
+        render_start.save_chats([chat("di anna")])
+        render_start.STORAGE_USER.username = "bruno"
+        self.assertEqual(render_start.load_chats(), [])
+        render_start.STORAGE_USER.username = "anna"
+        self.assertEqual(
+            [item["title"] for item in render_start.load_chats()],
+            ["di anna"],
         )
 
 
