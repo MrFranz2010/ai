@@ -300,7 +300,10 @@ def dispatch_get(self, runtime):
     export_match = re.fullmatch(r"/api/exports/([a-f0-9]{32})", self.path)
     if export_match:
         artifact = runtime.read_export(export_match.group(1))
-        if artifact is None:
+        if (
+            artifact is None
+            or (artifact.get("user") or "") != personal_data.current_user()
+        ):
             self._send_json(404, {"error": "File non disponibile o scaduto."})
             return
         content_type = artifact["mime_type"]
@@ -326,7 +329,10 @@ def dispatch_get(self, runtime):
         with runtime.chat_jobs_lock:
             runtime._prune_chat_jobs_locked()
             job = runtime.chat_jobs.get(job_match.group(1))
-            if job is None:
+            if (
+                job is None
+                or (job.get("user") or "") != personal_data.current_user()
+            ):
                 self._send_json(404, {"error": "Attività non trovata o scaduta."})
                 return
             public_job = {
