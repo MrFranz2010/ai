@@ -2398,7 +2398,7 @@ def _active_chat_job_count_locked(now=None):
 JOB_METADATA_FIELDS = (
     "status", "created_at", "started_at", "finished_at", "updated_at",
     "duration_seconds", "provider", "model", "attempts", "error",
-    "last_error", "hint", "cancelled",
+    "last_error", "hint", "cancelled", "user",
 )
 
 
@@ -2514,13 +2514,14 @@ def _job_summary(job_id, job):
     }
 
 
-def list_chat_jobs(limit=50):
+def list_chat_jobs(limit=50, user=None):
+    owner = personal_data.current_user() if user is None else user
     with chat_jobs_lock:
         _ensure_chat_jobs_loaded_locked()
         _prune_chat_jobs_locked()
         jobs = [
             _job_summary(job_id, job) for job_id, job in chat_jobs.items()
-            if not job.get("ephemeral")
+            if not job.get("ephemeral") and (job.get("user") or "") == owner
         ]
     jobs.sort(
         key=lambda item: item.get("created_at") or 0,
@@ -6899,6 +6900,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 "model": active_config.get("model"),
                 "attempts": 0,
                 "cancelled": False,
+                "user": active_config.get("__user") or "",
             }
             _save_chat_jobs_locked()
         worker = threading.Thread(
