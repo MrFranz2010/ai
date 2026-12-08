@@ -78,6 +78,7 @@ class SettingsWiringTests(unittest.TestCase):
         self.assertIn("pinned", history)
         self.assertIn("nokkOpenChatFromSearch", history)
         self.assertIn("nokkConversation?.highlight", history)
+        self.assertIn("refreshHistory", history)
         self.assertIn('note.kind === "chat"', script)
         self.assertIn("highlightSearchResult", script)
         self.assertIn('id="tts-voice"', page)

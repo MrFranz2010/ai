@@ -1,7 +1,9 @@
+import hashlib
 import json
 import os
 import re
 import threading
+import time
 from http.server import ThreadingHTTPServer
 
 from env_service import (
@@ -431,7 +433,41 @@ def state_save(name, value):
     CHAT_STORAGE.save(storage_key(name), value)
 
 
+# La ricerca di una chiave legge api.json per ogni utente: senza cache ogni
+# richiesta API farebbe molte letture Supabase. La cache è breve e limitata.
+_API_KEY_CACHE = {}
+_API_KEY_CACHE_TTL = 30.0
+_API_KEY_CACHE_MAX = 64
+_API_KEY_CACHE_LOCK = threading.Lock()
+
+
 def lookup_hosted_api_key(presented):
+    """Cerca la chiave API di un utente, con una cache breve."""
+    if not isinstance(presented, str) or not presented:
+        return "", None
+    digest = hashlib.sha256(presented.encode("utf-8")).hexdigest()
+    now = time.time()
+    with _API_KEY_CACHE_LOCK:
+        cached = _API_KEY_CACHE.get(digest)
+        if cached and cached[0] > now:
+            owner, record = cached[1], cached[2]
+            return owner, (dict(record) if isinstance(record, dict) else record)
+    owner, record = _find_hosted_api_key(presented)
+    with _API_KEY_CACHE_LOCK:
+        if len(_API_KEY_CACHE) >= _API_KEY_CACHE_MAX:
+            for key in [k for k, item in _API_KEY_CACHE.items() if item[0] <= now]:
+                _API_KEY_CACHE.pop(key, None)
+            if len(_API_KEY_CACHE) >= _API_KEY_CACHE_MAX:
+                _API_KEY_CACHE.pop(next(iter(_API_KEY_CACHE)))
+        _API_KEY_CACHE[digest] = (
+            now + _API_KEY_CACHE_TTL,
+            owner,
+            dict(record) if isinstance(record, dict) else record,
+        )
+    return owner, record
+
+
+def _find_hosted_api_key(presented):
     """Cerca la chiave API di un utente nello storage Supabase."""
     auth = getattr(app, "AUTH", None)
     lister = getattr(auth, "list_users", None)

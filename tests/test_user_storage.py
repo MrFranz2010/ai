@@ -92,17 +92,26 @@ class UserStorageTests(unittest.TestCase):
         record, secret = make_api_key_record("Anna")
         store.data["user/anna/api.json"] = {"enabled": True, "keys": [record]}
 
+        scans = {"count": 0}
+
         class Gate:
             username = "nokk"
 
             def list_users(self):
+                scans["count"] += 1
                 return [{"username": "anna"}, {"username": "bruno"}]
 
+        render_start._API_KEY_CACHE.clear()
         with patch.object(render_start.app, "AUTH", Gate()):
             owner, found = render_start.lookup_hosted_api_key(secret)
+            # La seconda ricerca della stessa chiave non rilegge Supabase.
+            again_owner, again_found = render_start.lookup_hosted_api_key(secret)
             missing_owner, missing = render_start.lookup_hosted_api_key(
                 "nokk_" + "x" * 32
             )
+        self.assertEqual(again_owner, "anna")
+        self.assertEqual(again_found["hash"], record["hash"])
+        self.assertEqual(scans["count"], 2)
         self.assertEqual(owner, "anna")
         self.assertEqual(found["hash"], record["hash"])
         self.assertEqual(missing_owner, "")
