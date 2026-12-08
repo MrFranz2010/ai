@@ -11,6 +11,7 @@ from unittest.mock import patch
 from urllib.request import urlopen
 
 import app
+import request_state
 
 
 def sample_config():
@@ -414,6 +415,64 @@ class ChatJobAccountingTests(unittest.TestCase):
         with app.chat_jobs_lock:
             app._prune_chat_jobs_locked()
             self.assertEqual(len(app.chat_jobs), app.MAX_STORED_CHAT_JOBS)
+
+
+class ChatJobOwnerTests(unittest.TestCase):
+    """Due utenti non vedono gli identificativi e lo stato dei job altrui."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.old_config_file = app.CONFIG_FILE
+        self.addCleanup(setattr, app, "CONFIG_FILE", self.old_config_file)
+        app.CONFIG_FILE = Path(self.directory.name) / "config.json"
+        app._chat_jobs_loaded = False
+        with app.chat_jobs_lock:
+            app.chat_jobs.clear()
+        self.addCleanup(self._clear)
+
+    def _clear(self):
+        with app.chat_jobs_lock:
+            app.chat_jobs.clear()
+        app._chat_jobs_loaded = False
+
+    def make_job(self, user):
+        job_id = uuid.uuid4().hex
+        now = time.time()
+        with app.chat_jobs_lock:
+            app.chat_jobs[job_id] = {
+                "status": "complete",
+                "created_at": now,
+                "started_at": now,
+                "finished_at": now,
+                "updated_at": now,
+                "user": user,
+            }
+        return job_id
+
+    def list_for(self, user):
+        token = request_state.bind(user)
+        try:
+            return [job["id"] for job in app.list_chat_jobs()]
+        finally:
+            request_state.unbind(token)
+
+    def test_two_users_list_only_their_own_jobs(self):
+        anna_job = self.make_job("anna")
+        bruno_job = self.make_job("bruno")
+        admin_job = self.make_job("")
+        self.assertEqual(self.list_for("anna"), [anna_job])
+        self.assertEqual(self.list_for("bruno"), [bruno_job])
+        self.assertEqual(self.list_for(""), [admin_job])
+
+    def test_the_owner_survives_a_restart(self):
+        job_id = self.make_job("anna")
+        with app.chat_jobs_lock:
+            app._save_chat_jobs_locked()
+            app.chat_jobs.clear()
+        app._chat_jobs_loaded = False
+        self.assertEqual(self.list_for("anna"), [job_id])
+        self.assertEqual(self.list_for("bruno"), [])
 
 
 if __name__ == "__main__":
