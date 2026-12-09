@@ -4,11 +4,15 @@ NOKK esiste in due varianti volutamente separate, una per il desktop/locale e un
 per l'hosting web. Non sono due copie dello stesso ramo: hanno entrypoint,
 persistenza, dipendenze e file di deploy diversi.
 
+Il client da terminale, il dock e l'app Android **non sono più in questo
+repository**: vivono in repository separati, con la propria storia e la propria
+documentazione. Vedi la sezione «Altri programmi NOKK» più avanti.
+
 ## I due rami dell'app web
 
-I rami del repository sono **quattro in tutto** e sono elencati qui sotto e più
-avanti: i due dell'app web, il client da terminale e il dock. Qualsiasi altro
-ramo è un residuo da rimuovere, non un posto dove lavorare.
+I rami di questo repository sono **due in tutto** e sono elencati qui sotto:
+sono le due varianti dell'app web. Qualsiasi altro ramo è un residuo da
+rimuovere, non un posto dove lavorare.
 
 | Ramo | Variante | Entrypoint | Persistenza |
 | --- | --- | --- | --- |
@@ -29,18 +33,30 @@ Differenze da tenere presenti:
 - Anche i fix recenti sono stati reimplementati in parallelo e non condivisi
   (per esempio il modello selezionato per provider).
 
-## CLI e TUI: sempre e solo `nokk-cli-unified`
+## Altri programmi NOKK: repository separati
 
-Le modifiche che riguardano esclusivamente il client da terminale —
-`nokk_cli.py`, `nokk_tui.py`, la cartella `nokk-ink/`, i test del client, i
-comandi slash, l'auto-approvazione locale e la documentazione del terminale —
-vanno sempre e solo sul ramo `nokk-cli-unified`.
+Questi programmi hanno un repository proprio. Non aggiungere i loro file a
+questo repository e non usare questo repository per le loro modifiche.
 
-Non aggiungere né modificare questi file su `main` o
-`copilot/supabase-config-storage`: quei rami contengono solo le due varianti
-desktop/hosting dell'app web. Questa è l'eccezione alla doppia consegna: le
-modifiche solo-client non richiedono un commit separato sui due rami web e non
-si fondono con essi.
+| Programma | Repository | Contenuto |
+| --- | --- | --- |
+| NOKK Terminal (CLI e TUI) | `nokk-cli` | `nokk_cli.py`, `nokk_tui.py`, `nokk-ink/`, test e documentazione del terminale |
+| NOKK Mobile (Android) | `nokk-mobile` | progetto Gradle, app Compose, widget, firma e workflow della APK |
+| NOKK Dock | `nokk-dock` | `dock-rs/`, `dock_start.py`, test e requisiti del dock |
+
+Indirizzi: <https://github.com/MrFranz2010/nokk-cli>,
+<https://github.com/MrFranz2010/nokk-mobile>,
+<https://github.com/MrFranz2010/nokk-dock>.
+
+Regole:
+
+- Una modifica al terminale va solo su `nokk-cli`; una modifica all'app Android
+  solo su `nokk-mobile`; una modifica al dock solo su `nokk-dock`.
+- Questi tre repository non si fondono con questo, in nessuna direzione, e non
+  richiedono i due commit desktop/hosting.
+- I tre programmi restano client del server NOKK: stesse rotte HTTP, stessi
+  payload JSON e stessi nomi di campo dell'app web. Un cambiamento di API si
+  applica qui e poi, con commit separati, nei repository che lo usano.
 
 ## Regola principale: i rami non si fondono mai
 
@@ -49,8 +65,7 @@ Non eseguire **mai** merge, rebase, cherry-pick o pull request che uniscano
 `git merge` per "allineare" i rami e non risolvere a mano un merge tra loro.
 
 Si lavora **direttamente** sul ramo di destinazione, aggiornato dal remoto:
-`main` per il desktop, `copilot/supabase-config-storage` per l'hosting,
-`nokk-cli-unified` per il client CLI/TUI e `nokk-dock` per il dock. Non
+`main` per il desktop e `copilot/supabase-config-storage` per l'hosting. Non
 esistono rami di lavoro, di prova o "dedicati a una richiesta", né in locale né
 sul remoto. Non cambiare ramo dentro un worktree già aperto da altri.
 
@@ -60,9 +75,8 @@ Ogni richiesta che modifica l'app web si consegna **due volte**, con **due
 commit distinti**, uno per ramo. Nessun commit unico contenente entrambe le
 versioni, nessun commit "condiviso" spostato con git.
 
-Fanno eccezione le richieste che riguardano solo il client CLI/TUI: vanno sempre
-e solo su `nokk-cli-unified`, come descritto sopra, e non richiedono i due
-commit desktop/hosting.
+Fanno eccezione le richieste che riguardano i programmi separati (terminale,
+app Android, dock): si fanno nei loro repository, come descritto sopra.
 
 1. Su `main`, aggiornato dal remoto, implementa e committa: è il commit desktop
    della modifica.
@@ -106,34 +120,28 @@ applicare una patch pensata per l'altro ramo senza adattarla.
 Lo stesso vale per questo file: `AGENTS.md` è versionato su entrambi i rami e ogni
 sua modifica richiede due commit separati, senza merge.
 
-## Solo quattro rami, nient'altro
+## Solo due rami, nient'altro
 
-Il repository ha **solo** questi quattro rami. Non crearne altri, né in locale né
+Il repository ha **solo** questi due rami. Non crearne altri, né in locale né
 sul remoto: niente rami di lavoro, di prova o intestati a una singola richiesta.
 
 | Ramo | Contenuto | Che cosa ci va |
 | --- | --- | --- |
 | `main` | app desktop/locale (variante desktop dell'app web) | modifiche a `app.py`, `web/`, ai test desktop |
 | `copilot/supabase-config-storage` | hosting web su Supabase | le stesse modifiche, adattate a `render_start.py`/`fly_start.py` e allo storage Supabase |
-| `nokk-cli-unified` | solo client CLI/TUI | `nokk_cli.py`, `nokk_tui.py`, `nokk-ink/`, test e documentazione del client |
-| `nokk-dock` | dock da scrivania (programma desktop separato) | solo il dock |
 
 Regole:
 
 - Ogni modifica si applica **direttamente** sul ramo che le compete, scelto tra
-  questi quattro: mai su un ramo temporaneo da unire poi.
+  questi due: mai su un ramo temporaneo da unire poi.
 - Una modifica all'app web va su `main` **e** su
   `copilot/supabase-config-storage`, con **due commit separati** (vedi sopra).
-  Una modifica CLI/TUI va solo su `nokk-cli-unified`; il dock va solo su
-  `nokk-dock`.
 - Prima di lavorare, aggiorna il ramo dal remoto (`git pull --ff-only`) e lavora
   lì. Non cambiare ramo dentro un worktree aperto da altri.
-- Se compare un ramo oltre a questi quattro, è un residuo: segnalalo e rimuovilo
+- Se compare un ramo oltre a questi due, è un residuo: segnalalo e rimuovilo
   invece di lavorarci.
 - Le regole di consegna restano quelle: nessun ramo si fonde con un altro, in
   nessuna direzione.
-- Il dock è un programma desktop a sé: non tocca `web/`, non tocca `app.py`, non
-  viene pubblicato dall'hosting e vive solo su `nokk-dock`.
 
 ## Segreti e configurazione
 
