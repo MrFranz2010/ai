@@ -505,6 +505,22 @@ allegati non vengono conservati nella cronologia. Quando invia una nuova richies
 al provider, l'app limita il contesto trasmesso agli ultimi 40 messaggi. Le chat
 sono persistenti sul dispositivo locale (file JSON).
 
+## Altri programmi NOKK
+
+NOKK ha anche tre programmi separati, ognuno con il proprio repository:
+
+- **NOKK Terminal** (`nokk_cli.py`, `nokk_tui.py`): client da terminale per il
+  server NOKK locale o hosting — <https://github.com/MrFranz2010/nokk-cli>.
+- **NOKK Mobile** (Android): app per il telefono, con chat, bot, pipeline, piano
+  e widget — <https://github.com/MrFranz2010/nokk-mobile>. Le APK sono nella
+  sezione Releases di quel repository.
+- **NOKK Dock**: dock da scrivania per il computer —
+  <https://github.com/MrFranz2010/nokk-dock>.
+
+Questi programmi non stanno in questo repository: si installano e si aggiornano
+dal loro repository. Parlano con lo stesso server NOKK, quindi basta indicare
+l'indirizzo del server e la password, se è attiva.
+
 ## Test
 
 Esegui `python -m unittest discover -s tests`.
