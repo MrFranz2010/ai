@@ -10,6 +10,7 @@ STATE_FILES = frozenset({
     "google_calendar.json",
     "chats.json",
     "memories.json",
+    "shared_memory.json",
     "jobs.json",
     "api.json",
     "hub.json",

@@ -29,6 +29,7 @@ apply_environment(_env_startup)
 
 import api_access
 import app
+import shared_memory
 import user_memory
 import web_auth
 from search import make_document
@@ -42,6 +43,7 @@ USERNAME = os.environ.get("APP_USERNAME", "")
 PASSWORD = os.environ.get("APP_PASSWORD", "")
 CHAT_FILE = app.CONFIG_FILE.with_name("chats.json")
 MEMORY_FILE = app.CONFIG_FILE.with_name("memories.json")
+SHARED_MEMORY_FILE = app.CONFIG_FILE.with_name("shared_memory.json")
 CHAT_ID_PATTERN = re.compile(r"^[a-f0-9]{32}$")
 CHAT_LOCK = threading.Lock()
 
@@ -532,6 +534,29 @@ def save_memories(memories):
     return validated
 
 
+def load_shared_memory():
+    if CHAT_STORAGE is not None:
+        saved = state_load("shared_memory.json")
+        if saved is MISSING:
+            return []
+        return shared_memory.validate_records(saved)
+    try:
+        with SHARED_MEMORY_FILE.open("r", encoding="utf-8") as memory_file:
+            saved = json.load(memory_file)
+    except (FileNotFoundError, OSError, ValueError):
+        return []
+    return shared_memory.validate_records(saved)
+
+
+def save_shared_memory(records):
+    validated = shared_memory.validate_records(records)
+    if CHAT_STORAGE is not None:
+        state_save("shared_memory.json", validated)
+    else:
+        app.save_json_file(SHARED_MEMORY_FILE, validated)
+    return validated
+
+
 def validate_chat_artifacts(artifacts):
     if not isinstance(artifacts, list) or len(artifacts) > 10:
         raise ValueError("Allegati conversazione non validi.")
@@ -838,6 +863,9 @@ def collect_chat_search_documents():
 app.search_extra_provider = collect_chat_search_documents
 
 user_memory.install(app, AuthenticatedAppHandler, load_memories, save_memories)
+shared_memory.install(
+    app, AuthenticatedAppHandler, load_shared_memory, save_shared_memory
+)
 
 
 if __name__ == "__main__":

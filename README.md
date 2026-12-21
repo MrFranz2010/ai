@@ -19,6 +19,37 @@ variabili segrete del servizio, esegui [`supabase/schema.sql`](supabase/schema.s
 e segui [`RENDER_DEPLOY.md`](RENDER_DEPLOY.md). Non esporre la service role key
 nel browser o nel repository.
 
+## Memoria a lungo termine condivisa
+
+Oltre alla memoria personale (`memories.json`), NOKK ha una memoria a lungo
+termine condivisa fra tutte le chat e tutti i client (web, NOKK Mobile, NOKK
+CLI, dock). Ogni ricordo ha un identificativo, un testo e la data di creazione;
+la data di modifica cambia quando il ricordo viene aggiornato. L'archivio è
+`shared_memory.json` accanto a `config.json` (per ogni utente, nella sua cartella
+`users/<nome>`). Sull'hosting lo stesso file passa dallo storage Supabase già
+usato per gli altri dati, senza cambiare rotte o campi.
+
+I ricordi vengono aggiunti al prompt di sistema di ogni chat entro una quota del
+budget esistente `context_token_budget` (al massimo 800 token, con i ricordi più
+recenti per primi). L'assistente li gestisce con gli strumenti `save_memory`,
+`update_memory`, `forget_memory` e `list_memories`, per esempio quando l'utente
+dice «ricorda che...» o esprime una preferenza stabile. I duplicati vengono
+ignorati e i segreti (password, chiavi API, token) vengono rifiutati.
+
+API, con le stesse regole di accesso delle altre rotte `/api` (permesso
+`memory`):
+
+- `GET /api/memories` elenca i ricordi.
+- `POST /api/memories` con `{"action": "save", "text": "..."}` aggiunge un
+  ricordo.
+- `POST /api/memories` con `{"action": "update", "id": "...", "text": "..."}`
+  oppure `PUT /api/memories` con `id` e `text` modificano un ricordo.
+- `DELETE /api/memories?id=...` (o `POST` con `{"action": "delete", "id": "..."}`)
+  elimina un ricordo.
+
+In **Impostazioni → Memoria** puoi vedere, aggiungere, modificare ed eliminare i
+ricordi.
+
 ## Ricerca Google
 
 L'assistente usa lo strumento `web_search`, che restituisce titolo, URL ed
