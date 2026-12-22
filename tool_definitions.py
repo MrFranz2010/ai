@@ -816,6 +816,41 @@ APP_TOOLS = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "manage_user_memory",
+        "description": (
+            "Legge, salva, aggiorna o elimina informazioni nella memoria "
+            "personale dell'utente (le stesse visibili in «Profilo per NOKK»): "
+            "abitudini, preferenze, routine, persone e app usate spesso. Usalo "
+            "quando l'utente chiede di ricordare o dimenticare qualcosa, quando "
+            "ti dice un'abitudine o preferenza stabile, o quando vuoi controllare "
+            "cosa ricordi già. Salva fatti brevi e utili, senza dati sensibili; "
+            "non creare doppioni e aggiorna un fatto esistente solo quando "
+            "l'utente lo chiede o lo corregge esplicitamente."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "description": "list, add, replace o remove.",
+                },
+                "fact": {
+                    "type": "string",
+                    "description": (
+                        "Per add: il fatto da salvare. Per replace: il fatto "
+                        "nuovo. Per remove: il testo del fatto da eliminare."
+                    ),
+                },
+                "old_fact": {
+                    "type": "string",
+                    "description": "Solo per replace: il fatto esistente da sostituire.",
+                },
+            },
+            "required": ["action"],
+            "additionalProperties": False,
+        },
+    },
 ]
 SELF_UPDATE_TOOLS = [
     {

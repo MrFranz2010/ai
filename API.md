@@ -7,6 +7,18 @@ crea una chiave: viene mostrata una sola volta. Ogni richiesta usa
 Base locale: `http://127.0.0.1:8765/api/v1`. Il limite è di 60 richieste al minuto
 per chiave. Gli errori sono JSON con `error`.
 
+### Scegliere il modello
+
+La pagina web usa `GET /api/models` per vedere il modello in uso e l'elenco dei
+modelli disponibili (`current`, `models`, `source`, `suggested`, `first_start`,
+`tip`). L'elenco arriva da <https://nokk.dpdns.org/api/models> (variabile
+`NOKK_MODELS_URL` per cambiarlo) e, se il sito non risponde, da Ollama locale.
+
+`POST /api/models` con `{"model": "gemma4:e2b-8k"}` salva il modello scelto
+nella configurazione del server: vale subito per NOKK e per la pagina web. Se il
+modello non è disponibile risponde `400` con un messaggio in italiano e il
+modello precedente resta attivo.
+
 ## Lettura
 
 | Metodo | Percorso | Risposta |
@@ -51,3 +63,8 @@ curl -X POST http://127.0.0.1:8765/api/v1/memory \
 `/chat` risponde subito con `{"job": "...", "status": "running"}`; interroga
 `/jobs/{id}` finché `status` diventa `done` o `failed`. Gli allegati PDF/DOCX
 restituiscono `{"text": "..."}` e devono essere più piccoli di 4 MB.
+
+`GET /jobs/{id}` non consuma il limite di richieste della chiave API: il client
+può chiedere lo stato ogni 700 ms senza prendere 429 prima della fine del job.
+
+Il controllo del desktop non fa parte del server: vive nella dock.

@@ -2598,6 +2598,80 @@ class AppRouteTests(unittest.TestCase):
             "openai": "gpt-4.1-mini",
         })
 
+    def test_models_endpoint_lists_and_saves_the_chosen_model(self):
+        with app.config_lock:
+            app.config.update({
+                "provider": "custom",
+                "model": "gemma4:e2b-8k",
+                "api_key": "ollama",
+                "api_keys": {"custom": "ollama"},
+                "models": {"custom": "gemma4:e2b-8k"},
+                "base_url": "http://localhost:11434/v1",
+            })
+        catalog = {"models": ["gemma4:e2b-8k", "qwen3.5:2b-8k"], "source": "ollama"}
+        with patch.object(app.hardware, "available_models", return_value=catalog), \
+                patch.object(app, "prepare_local_model"):
+            with urlopen(f"{self.base_url}/api/models") as response:
+                listed = json.loads(response.read())
+            self.assertEqual(listed["current"], "gemma4:e2b-8k")
+            self.assertEqual(listed["models"], catalog["models"])
+            self.assertEqual(listed["source"], "ollama")
+            self.assertIn("cambiarlo", listed["tip"])
+            saved = self.request_json("/api/models", {"model": "qwen3.5:2b-8k"})
+        self.assertTrue(saved["ok"])
+        self.assertEqual(saved["model"], "qwen3.5:2b-8k")
+        self.assertEqual(saved["current"], "qwen3.5:2b-8k")
+        with app.config_lock:
+            self.assertEqual(app.config["model"], "qwen3.5:2b-8k")
+            self.assertEqual(app.config["models"]["custom"], "qwen3.5:2b-8k")
+        stored = json.loads(app.CONFIG_FILE.read_text(encoding="utf-8"))
+        self.assertEqual(stored["model"], "qwen3.5:2b-8k")
+        with urlopen(f"{self.base_url}/api/config") as response:
+            public_config = json.loads(response.read())
+        self.assertEqual(public_config["model"], "qwen3.5:2b-8k")
+
+    def test_models_endpoint_accepts_a_model_name_typed_by_hand(self):
+        with app.config_lock:
+            app.config.update({
+                "provider": "custom",
+                "model": "gemma4:e2b",
+                "api_key": "ollama",
+                "api_keys": {"custom": "ollama"},
+                "models": {"custom": "gemma4:e2b"},
+                "base_url": "http://localhost:11434/v1",
+            })
+            app.save_config_file(dict(app.config))
+        catalog = {"models": ["gemma4:e2b"], "source": "ollama"}
+        with patch.object(app.hardware, "available_models", return_value=catalog), \
+                patch.object(app, "prepare_local_model"):
+            saved = self.request_json("/api/models", {"model": "llama3.2:3b"})
+        self.assertTrue(saved["ok"])
+        self.assertEqual(saved["model"], "llama3.2:3b")
+        with app.config_lock:
+            self.assertEqual(app.config["model"], "llama3.2:3b")
+        stored = json.loads(app.CONFIG_FILE.read_text(encoding="utf-8"))
+        self.assertEqual(stored["model"], "llama3.2:3b")
+
+    def test_models_endpoint_works_when_ollama_does_not_answer(self):
+        with app.config_lock:
+            app.config.update({
+                "provider": "custom",
+                "model": "gemma4:e2b",
+                "api_key": "ollama",
+                "api_keys": {"custom": "ollama"},
+                "models": {"custom": "gemma4:e2b"},
+                "base_url": "http://localhost:11434/v1",
+            })
+        catalog = {"models": list(app.hardware.DEFAULT_MODELS), "source": "predefiniti"}
+        with patch.object(app.hardware, "available_models", return_value=catalog), \
+                patch.object(app, "prepare_local_model"):
+            with urlopen(f"{self.base_url}/api/models") as response:
+                listed = json.loads(response.read())
+            self.assertIn("gemma3:4b", listed["models"])
+            saved = self.request_json("/api/models", {"model": "qwen3.5:2b"})
+        self.assertTrue(saved["ok"])
+        self.assertEqual(saved["model"], "qwen3.5:2b")
+
     def test_legacy_config_file_keeps_its_api_key(self):
         app.CONFIG_FILE.write_text(json.dumps({
             "provider": "google",

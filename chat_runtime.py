@@ -41,14 +41,14 @@ def _build_chat_context(runtime, messages, active_config, mode):
         and not planner_requested
         and not app_code_request
     )
-    excluded_app_tools = (
-        runtime.PLANNER_TOPIC_TOOL_NAMES
-        if app_code_request or ambiguous_topic_request
-        else ()
-    )
+    if app_code_request or ambiguous_topic_request:
+        excluded_app_tools = set(runtime.PLANNER_TOPIC_TOOL_NAMES)
+    else:
+        excluded_app_tools = set()
     if isinstance(bot, dict):
         # Un bot risponde direttamente: le deleghe sono riservate alla chat.
-        excluded_app_tools = tuple(excluded_app_tools) + ("ask_bot",)
+        excluded_app_tools.add("ask_bot")
+    excluded_app_tools = frozenset(excluded_app_tools) if excluded_app_tools else ()
     plugin_catalog = runtime.load_claude_plugins(active_config.get("claude_plugins") or [])
     for warning in plugin_catalog.warnings:
         print(f"Plugin Claude Code: {warning}")
@@ -120,6 +120,24 @@ def _build_chat_context(runtime, messages, active_config, mode):
             "a change succeeded unless the tool result confirms it. API keys, "
             "Telegram bot tokens, and custom system instructions are not exposed. "
             "Data read from these sections is sent to the configured AI provider."
+        )
+        app_prompt += (
+            " You can read and change the user's personal memory (the facts in "
+            "NOKK → Profilo per NOKK) with manage_user_memory: list, add, replace "
+            "or remove. Use it when the user asks you to remember or forget "
+            "something, and to learn the user's lasting habits and preferences: "
+            "for example preferred contacts and apps, how the user likes messages "
+            "written, slang words they use, routines and favorite things. Save "
+            "short facts in the user's language (for example «Preferisce messaggi "
+            "brevi e informali», «La sera guarda anime con Vivaldi in fullscreen»), "
+            "never create duplicates and never replace an existing fact unless "
+            "the user explicitly asks or corrects it (for example «dimentica "
+            "che…» or «non è vero che…»). If the user corrects a habit with "
+            "«non è vero che…», remove or fix that fact. Never save passwords, "
+            "keys or sensitive data, one-off requests or guesses. Tell "
+            "the user briefly when you save a habit or preference. If the user "
+            "asks what you know about them or their habits, answer from the memory "
+            "and the observed usage habits."
         )
         app_prompt += (
             " When you use manage_planner_item, always write starts_at as "
@@ -225,9 +243,15 @@ def _build_chat_context(runtime, messages, active_config, mode):
     self_awareness = runtime.build_self_awareness_context(
         active_config, mode, mcp_tools, active_jobs,
     )
+    habits_context = (
+        runtime.build_habits_context()
+        if active_config.get("app_tools_enabled", True)
+        else ""
+    )
     system_prompt = "\n\n".join(
         part for part in (
-            system_prompt, runtime.build_current_datetime_context(), self_awareness,
+            system_prompt, runtime.build_current_datetime_context(),
+            self_awareness, habits_context,
         ) if part
     )
     return {
@@ -253,6 +277,16 @@ def run_chat_job(runtime, job_id, messages, active_config, mode=None):
             ),
         )
         return
+    if (
+        active_config.get("model") == runtime.hardware.LIGHT_MODEL
+        and active_config.get("provider") == "custom"
+        and runtime.local_ollama_base_url(active_config.get("base_url"))
+        and not active_config.get("reasoning_effort")
+    ):
+        # Il modello leggero ragiona di nascosto per migliaia di token: senza
+        # questo la risposta breve diventerebbe lentissima anche in GPU.
+        active_config = dict(active_config)
+        active_config["reasoning_effort"] = "none"
     tool_events = []
     _context = _build_chat_context(runtime, messages, active_config, mode)
     user_text = _context["user_text"]
@@ -280,6 +314,7 @@ def run_chat_job(runtime, job_id, messages, active_config, mode=None):
     try:
         round_index = 0
         merge_system_prompt = False
+        empty_replies = 0
         tool_round_limit = (
             runtime.MAX_CODE_TOOL_ROUNDS if app_code_request else runtime.MAX_TOOL_ROUNDS
         )
@@ -299,7 +334,9 @@ def run_chat_job(runtime, job_id, messages, active_config, mode=None):
                 stream=bool(active_config.get("stream")),
                 extra_tools=mcp_tools,
                 exclude_tools=excluded_app_tools,
+                reasoning_effort=active_config.get("reasoning_effort"),
             )
+            runtime.note_local_model_used(active_config)
             try:
                 response = runtime._open_provider_response(request, job_id)
                 if response is None:
@@ -345,6 +382,19 @@ def run_chat_job(runtime, job_id, messages, active_config, mode=None):
                 if switch_to_fallback():
                     continue
                 raise
+            except ValueError as error:
+                # Risposta tagliata a metà o argomenti non validi (capita con i
+                # modelli locali quando lo spazio di risposta finisce): si
+                # riprova la stessa richiesta.
+                if empty_replies + 1 >= runtime.PROVIDER_RETRY_ATTEMPTS:
+                    raise
+                empty_replies += 1
+                if not runtime._wait_for_provider_retry(
+                    job_id, empty_replies,
+                    f"Risposta del provider non valida: {error}",
+                ):
+                    return
+                continue
             usage_data = assistant_message.pop("_usage", None)
             if not usage_data:
                 usage_data = runtime.estimate_token_usage(
@@ -356,7 +406,18 @@ def run_chat_job(runtime, job_id, messages, active_config, mode=None):
             if not tool_calls:
                 reply = assistant_message["content"]
                 if not isinstance(reply, str) or not reply.strip():
-                    raise ValueError("Il provider ha restituito una risposta vuota.")
+                    # Modello locale senza spazio per rispondere: si riprova.
+                    if empty_replies + 1 >= runtime.PROVIDER_RETRY_ATTEMPTS:
+                        raise ValueError(
+                            "Il provider ha restituito una risposta vuota."
+                        )
+                    empty_replies += 1
+                    if not runtime._wait_for_provider_retry(
+                        job_id, empty_replies,
+                        "Il provider ha restituito una risposta vuota.",
+                    ):
+                        return
+                    continue
                 runtime._finish_job(
                     job_id,
                     "complete",

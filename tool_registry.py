@@ -51,6 +51,7 @@ CHOICES = {
     "generate_image": {
         "size": ("1024x1024", "1024x1536", "1536x1024", "auto"),
     },
+    "manage_user_memory": {"action": ("list", "add", "replace", "remove")},
 }
 
 
@@ -431,6 +432,11 @@ def _tool_ask_bot(runtime, arguments, user_text):
 @_tool("local_apps")
 def _tool_local_apps(runtime, arguments, user_text):
     return local_apps_service.run_action(runtime, arguments, user_text)
+
+
+@_tool("manage_user_memory")
+def _tool_manage_user_memory(runtime, arguments, user_text):
+    return runtime.manage_user_memory(arguments)
 
 
 def execute_app_tool(runtime, name, arguments, user_text=None):

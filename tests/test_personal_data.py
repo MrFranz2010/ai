@@ -134,13 +134,13 @@ class TwoUserIsolationTests(unittest.TestCase):
         user_state._admin_snapshot = None
         with mock.patch.object(updater, "auto_update"):
             self.local = importlib.import_module("linux_start")
-        self.memory_file = self.local.MEMORY_FILE
-        self.local.MEMORY_FILE = root / "memories.json"
+        self.memory_file = self.local.SHARED_MEMORY_FILE
+        self.local.SHARED_MEMORY_FILE = root / "shared_memory.json"
 
     def tearDown(self):
         for name, value in self.original.items():
             setattr(app_module, name, value)
-        self.local.MEMORY_FILE = self.memory_file
+        self.local.SHARED_MEMORY_FILE = self.memory_file
         personal_data.set_current_user("")
         personal_data.reset_cache()
         user_state.last_user = ""
@@ -187,7 +187,7 @@ class TwoUserIsolationTests(unittest.TestCase):
         self.assertEqual(self.local.load_memories(), ["Anna studia medicina"])
 
     def test_memories_from_a_file_stay_with_their_user(self):
-        from user_memory import merge_memory_file
+        from shared_memory import merge_memory_file
         self._as("anna")
         self.local.save_memories(
             merge_memory_file([], "storia.txt", "Esame il 20 novembre")

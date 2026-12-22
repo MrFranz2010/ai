@@ -5,6 +5,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -202,7 +203,36 @@ class ApiTests(unittest.TestCase):
         finally:
             app.api_rate_limiter = original
 
-    # -- uso dell'API ----------------------------------------------------
+    def test_job_status_polling_does_not_consume_the_rate_limit(self):
+        key = self.create_key()
+        job_id = "b" * 32
+        with app.chat_jobs_lock:
+            app.chat_jobs[job_id] = {
+                "status": "running",
+                "created_at": time.time(),
+                "updated_at": time.time(),
+                "user": "",
+            }
+        original = app.api_rate_limiter
+        app.api_rate_limiter = api_access.RateLimiter(limit=2, window=60)
+        try:
+            # Il dock interroga /api/v1/jobs/<id> ogni 700 ms durante una
+            # risposta lenta: molti poll non devono dare 429.
+            for _ in range(8):
+                status, data, _ = self.send(
+                    f"/api/v1/jobs/{job_id}", method="GET", key=key
+                )
+                self.assertEqual(status, 200, data)
+                self.assertEqual(data["status"], "running")
+            # Le altre rotte restano limitate come prima.
+            for _ in range(2):
+                status, _, _ = self.send("/api/v1/planner", method="GET", key=key)
+                self.assertEqual(status, 200)
+            status, data, _ = self.send("/api/v1/planner", method="GET", key=key)
+            self.assertEqual(status, 429)
+            self.assertIn("Troppe richieste", data["error"])
+        finally:
+            app.api_rate_limiter = original
 
     def test_a_reminder_can_be_created_through_the_api(self):
         key = self.create_key()

@@ -2,6 +2,7 @@ import json
 import re
 import threading
 import time
+import uuid
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -16,28 +17,32 @@ apply_environment(load_env_file(default_env_file()))
 import app
 import daily_briefing
 import shared_memory
-from user_memory import install, validate_memories
+from shared_memory import validate_memories
 
 
-MEMORY_FILE = app.CONFIG_FILE.with_name("memories.json")
 SHARED_MEMORY_FILE = app.CONFIG_FILE.with_name("shared_memory.json")
 
 
-def _memory_path():
-    return app.user_state.path("memories.json", MEMORY_FILE)
-
-
 def load_memories():
-    try:
-        with _memory_path().open("r", encoding="utf-8") as memory_file:
-            saved = json.load(memory_file)
-    except FileNotFoundError:
-        return []
-    return validate_memories(saved)
+    """Una sola memoria: gli appunti del Profilo sono i ricordi condivisi."""
+    return [record["text"] for record in load_shared_memory()]
 
 
 def save_memories(memories):
-    app.save_json_file(_memory_path(), validate_memories(memories))
+    """Scrive gli appunti del Profilo nello stesso shared_memory.json."""
+    now = time.time()
+    existing = {record["text"].casefold(): record for record in load_shared_memory()}
+    updated = []
+    for text in validate_memories(memories):
+        record = existing.get(text.casefold())
+        updated.append(record or {
+            "id": uuid.uuid4().hex,
+            "text": text,
+            "created_at": now,
+            "updated_at": now,
+        })
+    save_shared_memory(updated)
+    return validate_memories(memories)
 
 
 def _shared_memory_path():
@@ -248,7 +253,7 @@ def collect_chat_search_documents():
 
 
 app.search_extra_provider = collect_chat_search_documents
-install(app, app.AppHandler, load_memories, save_memories)
+shared_memory.install_user_memory(app, app.AppHandler, load_memories, save_memories)
 shared_memory.install(
     app, app.AppHandler, load_shared_memory, save_shared_memory
 )
@@ -393,6 +398,8 @@ class LocalAppHandler(app.AppHandler):
 if __name__ == "__main__":
     daily_briefing.start_refresh(app)
     daily_briefing.start_scheduler(app)
+    app.prepare_local_model()
+    app.start_power_manager()
     app.start_telegram_polling()
     app.start_workflow_scheduler()
     print(f"Apri http://{app.HOST}:{app.PORT} nel browser.")
