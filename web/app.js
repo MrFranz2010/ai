@@ -1299,8 +1299,14 @@ const appIconNames = {
   functions: "sparkle",
 };
 
+// Il server rifà il riepilogo ogni ora: la scheda si aggiorna da sola.
+const DAILY_BRIEFING_POLL_MS = 5 * 60 * 1000;
+let dailyBriefingDismissed = false;
+let dailyBriefingTextShown = "";
+
 async function loadDailyBriefing() {
   if (!dailyBriefingCard || !dailyBriefingText) return;
+  if (dailyBriefingDismissed) return;
   try {
     const response = await fetch("/api/daily-briefing");
     const result = await response.json();
@@ -1308,14 +1314,31 @@ async function loadDailyBriefing() {
       dailyBriefingCard.hidden = true;
       return;
     }
-    dailyBriefingText.textContent = result.text;
+    if (result.text !== dailyBriefingTextShown) {
+      dailyBriefingText.textContent = result.text;
+      dailyBriefingTextShown = result.text;
+    }
     dailyBriefingCard.hidden = false;
   } catch {
-    dailyBriefingCard.hidden = true;
+    if (!dailyBriefingTextShown) dailyBriefingCard.hidden = true;
   }
 }
 
+function scheduleDailyBriefingRefresh() {
+  window.setInterval(() => {
+    if (document.visibilityState === "visible") {
+      loadDailyBriefing().catch(() => {});
+    }
+  }, DAILY_BRIEFING_POLL_MS);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      loadDailyBriefing().catch(() => {});
+    }
+  });
+}
+
 dailyBriefingClose?.addEventListener("click", () => {
+  dailyBriefingDismissed = true;
   dailyBriefingCard.hidden = true;
 });
 
@@ -6068,6 +6091,7 @@ loadConfig().catch((error) => {
   connectionLabel.textContent = error.message;
 });
 loadDailyBriefing().catch(() => {});
+scheduleDailyBriefingRefresh();
 refreshUpdateButton();
 loadTelegramStatus().catch((error) => {
   telegramStatus.textContent = `Errore: ${error.message}`;

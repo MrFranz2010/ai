@@ -185,6 +185,101 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(result["text"], "")
 
 
+class SchedulerTests(unittest.TestCase):
+    def test_should_refresh_cases(self):
+        fresh = {
+            "date": "2026-12-22",
+            "text": "Buongiorno",
+            "generated_at": NOW.timestamp(),
+        }
+        later = NOW + datetime.timedelta(minutes=10)
+        self.assertFalse(daily_briefing.should_refresh(fresh, later))
+        self.assertTrue(
+            daily_briefing.should_refresh(fresh, NOW + datetime.timedelta(hours=1))
+        )
+        self.assertTrue(
+            daily_briefing.should_refresh(fresh, NOW + datetime.timedelta(days=1))
+        )
+        self.assertTrue(daily_briefing.should_refresh({}, NOW))
+        self.assertTrue(
+            daily_briefing.should_refresh(
+                {"date": "2026-12-22", "text": "  ", "generated_at": 0}, NOW
+            )
+        )
+
+    def test_scheduler_refreshes_yesterday_summary_once(self):
+        with tempfile.TemporaryDirectory() as folder:
+            runtime = make_runtime(folder)
+            path = Path(folder) / "daily_briefing.json"
+            path.write_text(
+                json.dumps({"date": "2026-12-21", "text": "Vecchio", "generated_at": 0}),
+                encoding="utf-8",
+            )
+            stop = threading.Event()
+            calls = []
+
+            def fake_refresh(runtime_arg, now=None):
+                calls.append(now)
+                path.write_text(
+                    json.dumps({
+                        "date": "2026-12-22",
+                        "text": "Nuovo",
+                        "generated_at": NOW.timestamp(),
+                    }),
+                    encoding="utf-8",
+                )
+                stop.set()
+                return {}
+
+            with patch.object(daily_briefing, "refresh", side_effect=fake_refresh):
+                daily_briefing.run_scheduler(
+                    runtime, stop=stop, check=0.01, clock=lambda: NOW
+                )
+            self.assertEqual(len(calls), 1)
+
+    def test_scheduler_keeps_fresh_summary(self):
+        with tempfile.TemporaryDirectory() as folder:
+            runtime = make_runtime(folder)
+            (Path(folder) / "daily_briefing.json").write_text(
+                json.dumps({
+                    "date": "2026-12-22",
+                    "text": "Buongiorno",
+                    "generated_at": NOW.timestamp(),
+                }),
+                encoding="utf-8",
+            )
+            stop = threading.Event()
+            with patch.object(daily_briefing, "refresh") as refresh:
+                thread = threading.Thread(
+                    target=daily_briefing.run_scheduler,
+                    args=(runtime,),
+                    kwargs={"stop": stop, "check": 0.01, "clock": lambda: NOW},
+                )
+                thread.start()
+                threading.Event().wait(0.05)
+                stop.set()
+                thread.join(timeout=2)
+            refresh.assert_not_called()
+
+    def test_scheduler_survives_source_errors(self):
+        with tempfile.TemporaryDirectory() as folder:
+            runtime = make_runtime(folder)
+            stop = threading.Event()
+            calls = []
+
+            def failing_refresh(runtime_arg, now=None):
+                calls.append(now)
+                if len(calls) >= 2:
+                    stop.set()
+                raise RuntimeError("rete assente")
+
+            with patch.object(daily_briefing, "refresh", side_effect=failing_refresh):
+                daily_briefing.run_scheduler(
+                    runtime, stop=stop, check=0.01, clock=lambda: NOW
+                )
+            self.assertEqual(len(calls), 2)
+
+
 class StateTests(unittest.TestCase):
     def test_refresh_saves_today_and_payload_reuses_it(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -201,6 +296,26 @@ class StateTests(unittest.TestCase):
             commits.assert_not_called()
             self.assertEqual(result["text"], saved["text"])
             self.assertEqual(result["date"], "2026-12-22")
+
+    def test_payload_rebuilds_when_day_changes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            runtime = make_runtime(folder)
+            (Path(folder) / "daily_briefing.json").write_text(
+                json.dumps({
+                    "date": "2026-12-21",
+                    "text": "Riepilogo di ieri",
+                    "generated_at": 0,
+                }),
+                encoding="utf-8",
+            )
+            tomorrow = NOW + datetime.timedelta(days=1)
+            with patch.object(daily_briefing, "fetch_weather", return_value=None), \
+                    patch.object(daily_briefing, "fetch_calendar", return_value=[]), \
+                    patch.object(daily_briefing, "fetch_commits", return_value=COMMITS):
+                result = daily_briefing.payload(runtime, tomorrow)
+            self.assertEqual(result["date"], "2026-12-23")
+            self.assertIn("Commit di oggi", result["text"])
+            self.assertNotEqual(result["text"], "Riepilogo di ieri")
 
 
 if __name__ == "__main__":

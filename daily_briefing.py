@@ -7,6 +7,9 @@ non risponde, la sezione viene saltata senza errori.
 
 Il testo resta in ``daily_briefing.json`` accanto alla configurazione e si legge
 con ``GET /api/daily-briefing``, così è disponibile anche dal telefono.
+
+Un thread in background aggiorna il riepilogo durante la giornata: ogni ora
+(``REFRESH_INTERVAL``) e subito dopo la mezzanotte, quando il giorno cambia.
 """
 
 import datetime
@@ -29,6 +32,9 @@ MAX_EVENTS = 20
 MAX_COMMITS = 8
 MAX_COMMIT_MESSAGE = 70
 MAX_REPO_NAME = 60
+# Ogni quanto rifare il riepilogo e ogni quanto controllare l'orologio.
+REFRESH_INTERVAL = 3600
+CHECK_INTERVAL = 60
 WEEKDAYS = (
     "lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica",
 )
@@ -365,6 +371,46 @@ def start_refresh(runtime):
         refresh(runtime)
 
     thread = threading.Thread(target=work, name="daily-briefing", daemon=True)
+    thread.start()
+    return thread
+
+
+def should_refresh(state, now=None, interval=REFRESH_INTERVAL):
+    """Vero se il riepilogo salvato è di un altro giorno o troppo vecchio."""
+    now = now or datetime.datetime.now()
+    if not isinstance(state, dict) or not str(state.get("text") or "").strip():
+        return True
+    if state.get("date") != now.date().isoformat():
+        return True
+    try:
+        generated = float(state.get("generated_at") or 0)
+    except (TypeError, ValueError):
+        return True
+    return float(now.timestamp()) - generated >= interval
+
+
+def run_scheduler(
+    runtime, stop=None, interval=REFRESH_INTERVAL, check=CHECK_INTERVAL,
+    clock=datetime.datetime.now,
+):
+    """Aggiorna il riepilogo durante la giornata, finché il server è acceso."""
+    stop = stop or threading.Event()
+    while not stop.is_set():
+        try:
+            if should_refresh(load_state(runtime), clock(), interval):
+                refresh(runtime)
+        except Exception as error:  # noqa: BLE001 - il thread non deve morire
+            print(f"Riepilogo del giorno non aggiornato: {error}")
+        stop.wait(check)
+    return stop
+
+
+def start_scheduler(runtime):
+    """Avvia l'aggiornamento periodico del riepilogo in un thread daemon."""
+    thread = threading.Thread(
+        target=run_scheduler, args=(runtime,), name="daily-briefing-loop",
+        daemon=True,
+    )
     thread.start()
     return thread
 

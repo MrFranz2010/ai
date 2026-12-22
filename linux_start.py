@@ -392,6 +392,7 @@ class LocalAppHandler(app.AppHandler):
 
 if __name__ == "__main__":
     daily_briefing.start_refresh(app)
+    daily_briefing.start_scheduler(app)
     app.start_telegram_polling()
     app.start_workflow_scheduler()
     print(f"Apri http://{app.HOST}:{app.PORT} nel browser.")

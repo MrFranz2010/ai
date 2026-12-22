@@ -9,6 +9,15 @@ del modello. Gli endpoint remoti richiedono `https://`; `http://` è accettato s
 per `localhost`, così il backend non può essere usato per raggiungere altri host
 della rete.
 
+## Documentazione
+
+Le guide pratiche stanno in `docs/`:
+
+- [Installare e avviare NOKK](docs/INSTALLAZIONE.md): server sul PC, NOKK Dock
+  su Windows, NOKK Mobile su Android, NOKK CLI/TUI.
+- [Cosa sa fare NOKK oggi](docs/FUNZIONI.md): le funzioni, con una riga su
+  cosa serve a ciascuna.
+
 ## Linux e avvio locale
 
 1. Installa Python 3.10 o successivo.
