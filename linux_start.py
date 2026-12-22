@@ -14,6 +14,7 @@ from env_service import apply_environment, default_env_file, load_env_file
 apply_environment(load_env_file(default_env_file()))
 
 import app
+import daily_briefing
 import shared_memory
 from user_memory import install, validate_memories
 
@@ -252,6 +253,7 @@ shared_memory.install(
     app, app.AppHandler, load_shared_memory, save_shared_memory
 )
 app.fcm_push.install(app, app.AppHandler)
+daily_briefing.install(app, app.AppHandler)
 
 
 class LocalAppHandler(app.AppHandler):
@@ -389,6 +391,7 @@ class LocalAppHandler(app.AppHandler):
 
 
 if __name__ == "__main__":
+    daily_briefing.start_refresh(app)
     app.start_telegram_polling()
     app.start_workflow_scheduler()
     print(f"Apri http://{app.HOST}:{app.PORT} nel browser.")

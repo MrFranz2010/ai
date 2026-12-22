@@ -2438,6 +2438,7 @@ class AppRouteTests(unittest.TestCase):
             "auto_compact_threshold": 70,
             "briefing_enabled": False,
             "briefing_time": "07:00",
+            "daily_briefing_enabled": True,
             "home_assistant_url": "",
             "home_assistant_token": "",
             "cicada_url": "",

@@ -131,6 +131,7 @@ def validate_config(
     auto_compact_threshold=None,
     briefing_enabled=False,
     briefing_time="07:00",
+    daily_briefing_enabled=True,
     home_assistant_url="",
     home_assistant_token="",
     cicada_url="",
@@ -318,6 +319,8 @@ def validate_config(
         or not runtime.BRIEFING_TIME_PATTERN.fullmatch(briefing_time)
     ):
         raise ValueError("Orario del briefing non valido.")
+    if not isinstance(daily_briefing_enabled, bool):
+        raise ValueError("Impostazione del riepilogo del giorno non valida.")
     if auto_compact_threshold is None:
         auto_compact_threshold = runtime.AUTO_COMPACT_THRESHOLD_DEFAULT
     if not isinstance(provider, str) or provider not in runtime.PROVIDERS:
@@ -492,6 +495,7 @@ def validate_config(
         "auto_compact_threshold": auto_compact_threshold,
         "briefing_enabled": briefing_enabled,
         "briefing_time": briefing_time,
+        "daily_briefing_enabled": daily_briefing_enabled,
         "home_assistant_url": home_assistant_url,
         "home_assistant_token": home_assistant_token,
         "cicada_url": cicada_url,
@@ -546,6 +550,7 @@ def default_config():
         "auto_compact_threshold": runtime.AUTO_COMPACT_THRESHOLD_DEFAULT,
         "briefing_enabled": False,
         "briefing_time": runtime.BRIEFING_DEFAULT_TIME,
+        "daily_briefing_enabled": True,
         "home_assistant_url": "",
         "home_assistant_token": "",
         "cicada_url": "",
@@ -622,6 +627,7 @@ def load_config_file():
             ),
             briefing_enabled=saved.get("briefing_enabled", False),
             briefing_time=saved.get("briefing_time", runtime.BRIEFING_DEFAULT_TIME),
+            daily_briefing_enabled=saved.get("daily_briefing_enabled", True),
             home_assistant_url=saved.get("home_assistant_url", ""),
             home_assistant_token=saved.get("home_assistant_token", ""),
             cicada_url=saved.get("cicada_url", ""),

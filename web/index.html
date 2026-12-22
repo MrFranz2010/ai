@@ -154,6 +154,13 @@
       </section>
 
       <section class="conversation" id="conversation" aria-live="polite">
+        <aside class="daily-briefing" id="daily-briefing" aria-label="Riepilogo del giorno" hidden>
+          <div class="daily-briefing-heading">
+            <strong>Il tuo riepilogo di oggi</strong>
+            <button class="daily-briefing-close" id="daily-briefing-close" type="button" aria-label="Chiudi il riepilogo">×</button>
+          </div>
+          <p class="daily-briefing-text" id="daily-briefing-text"></p>
+        </aside>
         <div class="welcome" id="welcome">
           <div class="welcome-mark" aria-hidden="true"><span>N</span><i></i></div>
           <h2>Nuova conversazione</h2>
@@ -606,6 +613,11 @@
                   <label for="briefing-time">Ora del briefing</label>
                   <input id="briefing-time" name="briefing_time" type="time" value="07:00" step="60">
                   <p class="field-help">Un unico messaggio con materie, attività, prossimi eventi e meteo. Richiedilo quando vuoi anche con <code>/briefing</code>.</p>
+                  <label class="toggle-label" for="daily-briefing-enabled">
+                    <input id="daily-briefing-enabled" name="daily_briefing_enabled" type="checkbox" checked>
+                    <span>Prepara il riepilogo del giorno all'avvio</span>
+                  </label>
+                  <p class="field-help">Meteo, impegni di oggi e domani dal calendario Google e i commit GitHub di oggi, in un messaggio breve. Si vede all'apertura della chat e con <code>/api/daily-briefing</code>. La città è quella del meteo; se è vuota NOKK usa Roma.</p>
                   <label for="home-assistant-url">Home Assistant · indirizzo</label>
                   <input id="home-assistant-url" name="home_assistant_url" type="url" placeholder="https://homeassistant.local:8123">
                   <label for="home-assistant-token">Home Assistant · token</label>

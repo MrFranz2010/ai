@@ -213,6 +213,10 @@ const notificationsInput = document.querySelector("#notifications-enabled");
 const alertsEnabledInput = document.querySelector("#alerts-enabled");
 const briefingEnabledInput = document.querySelector("#briefing-enabled");
 const briefingTimeInput = document.querySelector("#briefing-time");
+const dailyBriefingEnabledInput = document.querySelector("#daily-briefing-enabled");
+const dailyBriefingCard = document.querySelector("#daily-briefing");
+const dailyBriefingText = document.querySelector("#daily-briefing-text");
+const dailyBriefingClose = document.querySelector("#daily-briefing-close");
 const homeAssistantUrlInput = document.querySelector("#home-assistant-url");
 const homeAssistantTokenInput = document.querySelector("#home-assistant-token");
 const cicadaUrlInput = document.querySelector("#cicada-url");
@@ -1294,6 +1298,26 @@ const appIconNames = {
   settings: "settings",
   functions: "sparkle",
 };
+
+async function loadDailyBriefing() {
+  if (!dailyBriefingCard || !dailyBriefingText) return;
+  try {
+    const response = await fetch("/api/daily-briefing");
+    const result = await response.json();
+    if (!response.ok || !result.enabled || !result.text) {
+      dailyBriefingCard.hidden = true;
+      return;
+    }
+    dailyBriefingText.textContent = result.text;
+    dailyBriefingCard.hidden = false;
+  } catch {
+    dailyBriefingCard.hidden = true;
+  }
+}
+
+dailyBriefingClose?.addEventListener("click", () => {
+  dailyBriefingCard.hidden = true;
+});
 
 async function showBriefing() {
   try {
@@ -4211,6 +4235,7 @@ async function loadConfig() {
   alertsEnabledInput.checked = saved.alerts_enabled === true;
   briefingEnabledInput.checked = saved.briefing_enabled === true;
   briefingTimeInput.value = saved.briefing_time || "07:00";
+  dailyBriefingEnabledInput.checked = saved.daily_briefing_enabled !== false;
   homeAssistantUrlInput.value = saved.home_assistant_url || "";
   homeAssistantTokenInput.value = "";
   homeAssistantTokenInput.placeholder = saved.home_assistant_configured
@@ -5351,6 +5376,7 @@ settingsForm.addEventListener("submit", async (event) => {
         alerts_enabled: alertsEnabledInput.checked,
         briefing_enabled: briefingEnabledInput.checked,
         briefing_time: briefingTimeInput.value || "07:00",
+        daily_briefing_enabled: dailyBriefingEnabledInput.checked,
         home_assistant_url: homeAssistantUrlInput.value.trim(),
         home_assistant_token: homeAssistantTokenInput.value.trim(),
         cicada_url: cicadaUrlInput.value.trim(),
@@ -6041,6 +6067,7 @@ initVoiceSettings();
 loadConfig().catch((error) => {
   connectionLabel.textContent = error.message;
 });
+loadDailyBriefing().catch(() => {});
 refreshUpdateButton();
 loadTelegramStatus().catch((error) => {
   telegramStatus.textContent = `Errore: ${error.message}`;

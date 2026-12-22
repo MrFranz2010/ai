@@ -6319,6 +6319,10 @@ class AppHandler(BaseHTTPRequestHandler):
                 "briefing_time",
                 current_config.get("briefing_time", BRIEFING_DEFAULT_TIME),
             ),
+            daily_briefing_enabled=data.get(
+                "daily_briefing_enabled",
+                current_config.get("daily_briefing_enabled", True),
+            ),
             home_assistant_url=data.get(
                 "home_assistant_url",
                 current_config.get("home_assistant_url", ""),

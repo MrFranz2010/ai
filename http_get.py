@@ -155,6 +155,9 @@ def dispatch_get(self, runtime):
                 "briefing_time": runtime.config.get(
                     "briefing_time", runtime.BRIEFING_DEFAULT_TIME
                 ),
+                "daily_briefing_enabled": runtime.config.get(
+                    "daily_briefing_enabled", True
+                ),
                 "home_assistant_url": runtime.config.get(
                     "home_assistant_url", ""
                 ),
