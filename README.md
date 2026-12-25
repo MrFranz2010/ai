@@ -598,6 +598,80 @@ Il dock, il servizio voce e la pagina web segnalano lo stato con
   compatibile OpenAI» con indirizzo `localhost`), non solo con quelli proposti
   da NOKK; con provider cloud non c'è nulla da scaricare.
 
+## App locali e proxy
+
+NOKK può installare e avviare un'app (da GitHub o da una cartella locale) e
+renderla raggiungibile dal browser e dal telefono. La strada principale è il
+percorso:
+
+```
+https://<indirizzo-pubblico-di-NOKK>/proxy/<porta>/
+```
+
+Serve il login di NOKK. Il proxy inoltra solo verso `127.0.0.1` e non espone
+altro. All'indirizzo `<nome>.<dominio-pubblico>` esiste anche un accesso per
+sottodominio, ma è **opzionale**: richiede la regola wildcard nel tunnel
+Cloudflare e con `*.dpdns.org` non funziona, quindi per ora si usa `/proxy/`.
+
+Cosa fa il proxy sulle pagine dell'app:
+
+- inserisce `<base href="/proxy/<porta>/">` e un piccolo script che corregge
+  `fetch`, `XMLHttpRequest`, `EventSource`, `WebSocket`, `sendBeacon` e
+  `history.pushState`;
+- riscrive link e risorse assoluti (`src`, `href`, `action`, `poster`, `srcset`,
+  `url()` nei CSS), gli script inline e gli `import` dei file JavaScript, anche
+  quelli esterni ai moduli (per esempio `/node_modules/.vite/deps/...`);
+- riscrive `window.BASE_PATH`, che n8n usa per costruire ogni indirizzo;
+- riscrive `Location` e `Content-Location` dei redirect, anche se l'app risponde
+  con `http://localhost:<porta>/...`;
+- limita i cookie dell'app al prefisso: `Path=/` diventa
+  `Path=/proxy/<porta>`, e su `http` locale toglie `Secure` e `SameSite=None`
+  (il browser li scarterebbe);
+- toglie la `Content-Security-Policy` dell'app, che bloccherebbe `<base>` e lo
+  script del proxy.
+
+Compressione, streaming e websocket:
+
+- il proxy chiede le risposte non compresse (`Accept-Encoding: identity`); se
+  l'app usa comunque gzip o deflate, il corpo viene decompresso prima di essere
+  riscritto e l'header `Content-Encoding` viene tolto, con `Content-Length`
+  ricalcolato. Per **brotli** serve il pacchetto facoltativo `brotli`: senza,
+  la risposta passa intatta e non viene riscritta;
+- le risposte chunked vengono lette per intero e rimandate con
+  `Content-Length` corretto, quindi non si troncano;
+- `text/event-stream` (SSE) passa in streaming, senza bufferizzare;
+- i websocket vengono inoltrati sotto lo stesso prefisso, e lo script del proxy
+  tiene `ws://` o `wss://` in base al protocollo della pagina.
+
+n8n: il proxy toglie il prefisso prima di inoltrare, quindi NOKK avvia n8n con
+`N8N_PATH=/` (l'app serve dalla radice) e imposta
+`N8N_EDITOR_BASE_URL=<indirizzo-pubblico>/proxy/<porta>` quando l'indirizzo
+pubblico è configurato. Il browser lavora sotto il prefisso: `window.BASE_PATH`
+viene riscritto e il websocket di push passa dal proxy. Gli indirizzi dei webhook
+generati da n8n con l'indirizzo pubblico restano validi.
+
+### Come provare
+
+1. Chiedi a NOKK in chat di installare l'app, oppure registra un'app già avviata:
+   compare in **Impostazioni → Servizi**.
+2. Apri `http://127.0.0.1:8000/proxy/<porta>/` sul PC, oppure
+   `https://<indirizzo-pubblico>/proxy/<porta>/` dal telefono (chiede il login di
+   NOKK).
+3. Se la pagina resta vuota, apri gli strumenti del browser: un file JS o CSS in
+   404 indica un percorso non riscritto; un redirect verso `localhost` indica un
+   `Location` fuori dal prefisso. Il log dell'app è in `local_apps/<nome>/.nokk.log`.
+
+Limiti noti:
+
+- Vercel dev (Vite) si carica dal proxy, ma l'hot reload può non funzionare: il
+  websocket HMR usa un percorso suo. In quel caso ricarica la pagina: i file
+  aggiornati arrivano comunque.
+- Un'app che genera indirizzi assoluti dentro il codice compilato (per esempio
+  `https://app.example.com/api`) non può essere corretta dal proxy: configura in
+  quell'app il percorso `/proxy/<porta>/` o l'indirizzo pubblico corretto.
+- Il sottodominio `<nome>.<dominio>` resta opzionale e non è una strada
+  praticabile con `*.dpdns.org`.
+
 ## Attività persistenti
 
 I metadati delle richieste vengono salvati in `jobs.json` accanto alla

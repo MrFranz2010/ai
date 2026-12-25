@@ -1,5 +1,6 @@
 """Test delle app locali: installazione, proxy, README e server MCP."""
 
+import gzip
 import http.client
 import json
 import sys
@@ -50,11 +51,76 @@ for line in sys.stdin:
 '''
 
 
+APP_HTML = (
+    b'<!doctype html><html><head><meta charset="utf-8">'
+    b'<script>window.BASE_PATH = "/";</script>'
+    b'<script type="module" src="/assets/index.js"></script>'
+    b'<link rel="stylesheet" href="/assets/index.css"></head>'
+    b'<body><a href="/login">entra</a>'
+    b'<img srcset="/assets/a.png 1x, /assets/b.png 2x"></body></html>'
+)
+APP_JS = (
+    b'import "/node_modules/.vite/deps/react.js?v=1";'
+    b'const api = new URL("/api/data", import.meta.url);'
+)
+
+
 class FakeUpstreamHandler(BaseHTTPRequestHandler):
     def log_message(self, *_args):
         pass
 
+    def _send(self, body, content_type, extra=()):
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        for key, value in extra:
+            self.send_header(key, value)
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
+        if self.path == "/app":
+            self._send(APP_HTML, "text/html; charset=utf-8")
+            return
+        if self.path == "/app.js":
+            self._send(APP_JS, "text/javascript; charset=utf-8")
+            return
+        if self.path == "/gzip":
+            self._send(
+                gzip.compress(APP_HTML), "text/html; charset=utf-8",
+                [("Content-Encoding", "gzip")],
+            )
+            return
+        if self.path == "/gzip-js":
+            self._send(
+                gzip.compress(APP_JS), "text/javascript; charset=utf-8",
+                [("Content-Encoding", "gzip")],
+            )
+            return
+        if self.path == "/chunked":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            for part in (APP_HTML[:20], APP_HTML[20:]):
+                self.wfile.write(b"%x\r\n" % len(part) + part + b"\r\n")
+            self.wfile.write(b"0\r\n\r\n")
+            return
+        if self.path == "/abs-redirect":
+            self.send_response(302)
+            self.send_header(
+                "Location",
+                f"http://localhost:{self.server.server_port}/landing",
+            )
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if self.path == "/cookie":
+            self._send(
+                APP_HTML, "text/html; charset=utf-8",
+                [("Set-Cookie", "sid=abc; Path=/; HttpOnly; SameSite=Lax")],
+            )
+            return
         if self.path == "/go":
             self.send_response(302)
             self.send_header("Location", "/landing")
@@ -258,6 +324,67 @@ class LocalAppsProxyTests(unittest.TestCase):
         self.assertEqual(status, 200, raw)
         self.assertIn(b"App locali", raw)
         self.assertIn(b"127.0.0.1", raw)
+
+    def proxy(self, path, method="GET"):
+        return self.request(method, f"/proxy/{self.upstream_port}{path}")
+
+    def test_proxy_rewrites_html_scripts_srcset_and_base_path(self):
+        status, raw, headers = self.proxy("/app")
+        self.assertEqual(status, 200, raw)
+        page = raw.decode("utf-8")
+        prefix = f"/proxy/{self.upstream_port}"
+        self.assertIn(f'<base href="{prefix}/">', page)
+        self.assertIn(f'<script src="{prefix}/__nokk_proxy.js"></script>', page)
+        self.assertIn(f'src="{prefix}/assets/index.js"', page)
+        self.assertIn(f'href="{prefix}/assets/index.css"', page)
+        self.assertIn(f'href="{prefix}/login"', page)
+        self.assertIn(f'srcset="{prefix}/assets/a.png 1x, {prefix}/assets/b.png 2x"', page)
+        self.assertIn(f'window.BASE_PATH = "{prefix}/";', page)
+        self.assertNotIn('src="/assets/index.js"', page)
+        self.assertNotIn('window.BASE_PATH = "/";', page)
+        self.assertEqual(int(headers.get("Content-Length")), len(raw))
+
+    def test_proxy_rewrites_javascript_imports(self):
+        status, raw, headers = self.proxy("/app.js")
+        self.assertEqual(status, 200, raw)
+        script = raw.decode("utf-8")
+        prefix = f"/proxy/{self.upstream_port}"
+        self.assertIn(f'import "{prefix}/node_modules/.vite/deps/react.js?v=1"', script)
+        self.assertIn(f'new URL("{prefix}/api/data", import.meta.url)', script)
+        self.assertIn("javascript", headers.get("Content-Type", ""))
+
+    def test_proxy_decompresses_gzip_before_rewriting(self):
+        status, raw, headers = self.proxy("/gzip")
+        self.assertEqual(status, 200, raw)
+        self.assertIsNone(headers.get("Content-Encoding"))
+        self.assertEqual(int(headers.get("Content-Length")), len(raw))
+        self.assertTrue(raw.startswith(b"<!doctype html"))
+        self.assertIn(f'/proxy/{self.upstream_port}/assets/index.js'.encode(), raw)
+
+        status, raw, headers = self.proxy("/gzip-js")
+        self.assertEqual(status, 200, raw)
+        self.assertIsNone(headers.get("Content-Encoding"))
+        self.assertIn(f'/proxy/{self.upstream_port}/api/data'.encode(), raw)
+
+    def test_proxy_completes_chunked_responses(self):
+        status, raw, headers = self.proxy("/chunked")
+        self.assertEqual(status, 200, raw)
+        self.assertTrue(raw.startswith(b"<!doctype html"))
+        self.assertTrue(raw.endswith(b"</html>"))
+        self.assertEqual(int(headers.get("Content-Length")), len(raw))
+        self.assertIn(f'/proxy/{self.upstream_port}/assets/a.png'.encode(), raw)
+
+    def test_proxy_keeps_redirects_and_cookies_inside_the_prefix(self):
+        status, _raw, headers = self.proxy("/abs-redirect")
+        self.assertEqual(status, 302)
+        self.assertEqual(
+            headers.get("Location"), f"/proxy/{self.upstream_port}/landing"
+        )
+        status, _raw, headers = self.proxy("/cookie")
+        self.assertEqual(status, 200)
+        cookie = headers.get("Set-Cookie", "")
+        self.assertIn(f"Path=/proxy/{self.upstream_port}", cookie)
+        self.assertNotIn("Path=/;", cookie)
 
     def test_host_proxy_uses_token_cookie(self):
         result = local_apps_service.register_existing(app, {
@@ -483,6 +610,9 @@ class LocalAppsDetectionTests(unittest.TestCase):
         self.assertIn('"/proxy/8123"', script)
         self.assertIn('"localhost:" + PORT', script)
         self.assertIn('"8123"', script)
+        # I websocket devono restare ws:// o wss://, non http://.
+        self.assertIn('wss:', script)
+        self.assertIn('schemeFor', script)
         self.assertIn('src="/proxy/8123/assets/app.js"', out)
         self.assertIn('href="/proxy/8123/assets/app.css"', out)
         self.assertIn('href="/proxy/8123/login"', out)
@@ -491,6 +621,18 @@ class LocalAppsDetectionTests(unittest.TestCase):
         ).decode()
         self.assertEqual(again.count("<base "), 1)
         self.assertNotIn("/proxy/8123//proxy/8123", again)
+
+    def test_n8n_environment_matches_the_proxy_prefix(self):
+        env = local_apps_service._env_for(5678, "https://nokk.dpdns.org")
+        self.assertEqual(env["N8N_PATH"], "/")
+        self.assertEqual(
+            env["N8N_EDITOR_BASE_URL"],
+            "https://nokk.dpdns.org/proxy/5678",
+        )
+        self.assertEqual(env["PORT"], "5678")
+        self.assertNotIn(
+            "N8N_EDITOR_BASE_URL", local_apps_service._env_for(5678)
+        )
 
     def test_vite_dev_and_start_scripts_get_host_and_port(self):
         self.write("package.json", json.dumps({

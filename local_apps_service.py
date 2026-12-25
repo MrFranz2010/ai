@@ -15,9 +15,11 @@ Il proxy inoltra solo verso 127.0.0.1. Lo stato (app, porte, token) vive in
 
 from __future__ import annotations
 
+import gzip
 import html
 import http.client
 import json
+import zlib
 import os
 import re
 import secrets
@@ -366,18 +368,27 @@ def _venv_python():
     )
 
 
-def _env_for(port):
+def _env_for(port, public_base_url=""):
     env = os.environ.copy()
     env["PORT"] = str(port)
     env["HOST"] = "127.0.0.1"
     env["BROWSER"] = "none"
     env["GRADIO_SERVER_PORT"] = str(port)
     env["GRADIO_SERVER_NAME"] = "127.0.0.1"
+    # n8n: il proxy toglie il prefisso /proxy/<porta> prima di inoltrare, quindi
+    # l'app serve dalla radice (N8N_PATH=/). Il browser però lavora sotto il
+    # prefisso: la pagina viene riscritta (window.BASE_PATH) e i link condivisi
+    # usano l'indirizzo pubblico con il prefisso.
+    env["N8N_PATH"] = "/"
+    if public_base_url:
+        env["N8N_EDITOR_BASE_URL"] = (
+            f"{public_base_url.rstrip('/')}/proxy/{int(port)}"
+        )
     env.setdefault("PYTHONUNBUFFERED", "1")
     return env
 
 
-def _launch(root, command, port, log_file):
+def _launch(root, command, port, log_file, public_base_url=""):
     command = tool_text.strip_tags(command)
     log_path = Path(log_file)
     log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -387,7 +398,7 @@ def _launch(root, command, port, log_file):
             "stdin": subprocess.DEVNULL,
             "stdout": log,
             "stderr": subprocess.STDOUT,
-            "env": _env_for(port),
+            "env": _env_for(port, public_base_url),
             "shell": True,
             "close_fds": True,
         }
@@ -1038,7 +1049,9 @@ def install_app(runtime, arguments):
             _run_setup(setup_command, root)
         log_file = root / ".nokk.log"
         log_file.write_text("", encoding="utf-8")
-        pid = _launch(root, command, port, log_file)
+        pid = _launch(
+            root, command, port, log_file, public_base(runtime),
+        )
         test = _wait_ready(pid, port, wait_seconds)
         if test is None:
             tail = _tail_log(log_file, 800)
@@ -1129,7 +1142,9 @@ def start_app(runtime, arguments):
     if not root.is_dir():
         raise ValueError(f"La cartella dell'app {name} non esiste più: reinstalla l'app.")
     log_file = Path(app.get("log_file") or (root / ".nokk.log"))
-    pid = _launch(root, command, port, log_file)
+    pid = _launch(
+        root, command, port, log_file, public_base(runtime),
+    )
     app["pid"] = pid
     wait_seconds = _wait_seconds(arguments.get("wait"))
     test = _wait_ready(pid, port, wait_seconds)
@@ -1214,7 +1229,9 @@ def start_all(runtime):
             if not command.strip() or not root.is_dir():
                 continue
             log_file = Path(app.get("log_file") or (root / ".nokk.log"))
-            app["pid"] = _launch(root, command, port, log_file)
+            app["pid"] = _launch(
+                root, command, port, log_file, public_base(runtime),
+            )
             changed = True
         except Exception:
             continue
@@ -1533,6 +1550,9 @@ def _send_listing(handler, runtime):
         "<h1>App locali</h1>"
         "<p>App su localhost raggiungibili attraverso NOKK. Il proxy inoltra solo "
         "verso 127.0.0.1.</p>"
+        "<p class='muted'>Il percorso <code>/proxy/&lt;porta&gt;/</code> è la "
+        "strada principale. Il sottodominio <code>&lt;nome&gt;.&lt;dominio&gt;</code> "
+        "è opzionale e richiede la regola wildcard nel tunnel Cloudflare.</p>"
         f"{note}<ul>{''.join(rows)}</ul></html>"
     ).encode("utf-8")
     handler.send_response(200)
@@ -1602,6 +1622,14 @@ PROXY_SCRIPT = r'''
   var PORT = __PORT__;
   var BASE = PREFIX.replace(/\/$/, "") + "/";
   var UPSTREAM = ["localhost:" + PORT, "127.0.0.1:" + PORT];
+  function schemeFor(parsed, url) {
+    if (parsed.protocol === "wss:" || parsed.protocol === "ws:") {
+      return location.protocol === "https:" ? "wss:" : "ws:";
+    }
+    if (/^wss:/i.test(url)) return location.protocol === "https:" ? "wss:" : "ws:";
+    if (/^ws:/i.test(url)) return location.protocol === "https:" ? "wss:" : "ws:";
+    return location.protocol;
+  }
   function fix(value) {
     if (value === null || value === undefined) return value;
     var url = String(value);
@@ -1626,7 +1654,7 @@ PROXY_SCRIPT = r'''
     if (parsed.pathname.indexOf(BASE) === 0) {
       path = parsed.pathname.slice(BASE.length);
     }
-    return location.origin + BASE + path + parsed.search + parsed.hash;
+    return schemeFor(parsed, url) + "//" + location.host + BASE + path + parsed.search + parsed.hash;
   }
   var nativeFetch = window.fetch;
   if (nativeFetch) {
@@ -1690,52 +1718,86 @@ def _proxy_script(prefix, port):
     )
 
 
-def _rewrite_js(data, prefix):
-    """Riscrive solo import dinamici e new URL in JS."""
+_JS_FROM = re.compile(r"(\bfrom\s*)([\"'])(/(?!/)[^\"']*)\2")
+_JS_IMPORT = re.compile(r"(\bimport\s*)([\"'])(/(?!/)[^\"']*)\2")
+_JS_DYNAMIC = re.compile(r"(\bimport\s*\(\s*)([\"'])(/(?!/)[^\"']*)\2")
+_JS_NEW_URL = re.compile(
+    r"(new URL\(\s*)([\"'])(/(?!/)[^\"']*)\2(\s*,\s*)([^)]*)\)"
+)
+_JS_BASE_PATH = re.compile(r"(window\.BASE_PATH\s*=\s*)([\"'])/?\2")
+_JS_LOCAL_BASE = ("import.meta", "location.origin", "location.href", "document.baseURI")
+_HTML_SCRIPT = re.compile(r"(<script\b(?![^>]*\bsrc\s*=)[^>]*>)(.*?)(</script>)", re.IGNORECASE | re.DOTALL)
+_HTML_SRCSET = re.compile(r"(\bsrcset\s*=\s*)([\"'])([^\"']*)\2", re.IGNORECASE)
+
+
+def _is_app_absolute(path):
+    return (
+        isinstance(path, str)
+        and path.startswith("/")
+        and not path.startswith("//")
+        and not path.startswith(PROXY_PATH_PREFIX)
+    )
+
+
+def _rewrite_js_text(text, prefix):
+    """Riscrive i path assoluti JS e window.BASE_PATH sotto il prefisso."""
     base = prefix.rstrip("/") + "/"
+
+    def with_path(match):
+        path = match.group(3)
+        if not _is_app_absolute(path):
+            return match.group(0)
+        return f"{match.group(1)}{match.group(2)}{base}{path.lstrip('/')}{match.group(2)}"
+
+    text = _JS_FROM.sub(with_path, text)
+    text = _JS_IMPORT.sub(with_path, text)
+    text = _JS_DYNAMIC.sub(with_path, text)
+
+    def with_new_url(match):
+        path = match.group(3)
+        second = match.group(5)
+        if not _is_app_absolute(path):
+            return match.group(0)
+        if not any(marker in second for marker in _JS_LOCAL_BASE):
+            return match.group(0)
+        return (
+            f"{match.group(1)}{match.group(2)}{base}{path.lstrip('/')}"
+            f"{match.group(2)}{match.group(4)}{second})"
+        )
+
+    text = _JS_NEW_URL.sub(with_new_url, text)
+    # n8n costruisce ogni indirizzo da window.BASE_PATH: deve puntare al proxy.
+    text = _JS_BASE_PATH.sub(
+        lambda match: f"{match.group(1)}{match.group(2)}{base}{match.group(2)}",
+        text,
+    )
+    return text
+
+
+def _rewrite_js(data, prefix):
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
         return data
-    proxy_prefix = PROXY_PATH_PREFIX.lstrip("/").rstrip("/") + "/"
+    return _rewrite_js_text(text, prefix).encode("utf-8")
 
-    def _rewrite_import(match):
-        quote = match.group(1)
-        path = match.group(2).lstrip("/")
-        if path.startswith(proxy_prefix) or not (
-            path.startswith("assets/") or path.startswith("static/")
-        ):
-            return match.group(0)
-        return 'import(' + quote + base + path + quote
 
-    text = re.sub(
-        r'import\(\s*(["\'`])/(?!/)([^"\'`]*)\1',
-        _rewrite_import, text,
-    )
-
-    def _rewrite_url(match):
-        quote = match.group(1)
-        path = match.group(2).lstrip("/")
-        if path.startswith(proxy_prefix) or not (
-            path.startswith("assets/") or path.startswith("static/")
-        ):
-            return match.group(0)
-        return 'new URL(' + quote + base + path + quote
-
-    text = re.sub(
-        r'new URL\(\s*(["\'`])/(?!/)([^"\'`]*)\1',
-        _rewrite_url, text,
-    )
-    # n8n usa window.BASE_PATH per costruire URL: punta al proxy.
-    text = re.sub(
-        r"window\.BASE_PATH\s*=\s*['\"]/?['\"]",
-        "window.BASE_PATH = '" + base + "'", text,
-    )
-    return text.encode("utf-8")
+def _rewrite_srcset(value, base):
+    parts = []
+    for piece in str(value or "").split(","):
+        item = piece.strip()
+        if not item:
+            continue
+        bits = item.split(None, 1)
+        url = bits[0]
+        if _is_app_absolute(url):
+            url = base + url.lstrip("/")
+        parts.append(" ".join([url] + bits[1:]))
+    return ", ".join(parts)
 
 
 def _rewrite_html(data, prefix, port=0):
-    """Riscrive i link assoluti della pagina sotto il prefisso del proxy."""
+    """Riscrive link, script, srcset e BASE_PATH della pagina sotto il prefisso."""
     base = prefix.rstrip("/") + "/"
     try:
         text = data.decode("utf-8")
@@ -1754,8 +1816,17 @@ def _rewrite_html(data, prefix, port=0):
             return match.group(0)
         return f"{match.group(1)}{base}{value.lstrip('/')}"
 
+    def fix_script(match):
+        body = _rewrite_js_text(match.group(2), prefix)
+        return f"{match.group(1)}{body}{match.group(3)}"
+
+    def fix_srcset(match):
+        return f"{match.group(1)}{match.group(2)}{_rewrite_srcset(match.group(3), base)}{match.group(2)}"
+
     text = _HTML_ATTR.sub(fix_attr, text)
     text = _HTML_CSS_URL.sub(fix_css, text)
+    text = _HTML_SRCSET.sub(fix_srcset, text)
+    text = _HTML_SCRIPT.sub(fix_script, text)
     base_tag = f'<base href="{html.escape(base)}">'
     script_tag = (
         f'<script src="{html.escape(base)}{PROXY_SCRIPT_NAME}"></script>'
@@ -1770,6 +1841,92 @@ def _rewrite_html(data, prefix, port=0):
     elif PROXY_SCRIPT_NAME not in text:
         text = text[:head.end()] + script_tag + text[head.end():]
     return text.encode("utf-8")
+
+
+def _decode_body(data, encoding):
+    """Decomprime gzip/deflate/br; se non riesce lascia i byte e l'header."""
+    encoding = str(encoding or "").strip().lower()
+    if not encoding or encoding == "identity":
+        return data, ""
+    try:
+        if encoding in ("gzip", "x-gzip"):
+            return gzip.decompress(data), ""
+        if encoding == "deflate":
+            try:
+                return zlib.decompress(data), ""
+            except zlib.error:
+                return zlib.decompress(data, -zlib.MAX_WBITS), ""
+        if encoding == "br":
+            import brotli  # dipendenza facoltativa
+            return brotli.decompress(data), ""
+    except Exception:  # noqa: BLE001 - meglio i byte originali che una pagina rotta
+        return data, encoding
+    return data, encoding
+
+
+def _rewrite_location(value, prefix, port):
+    """Redirect dentro il prefisso: path assoluti e indirizzi dell'app locale."""
+    if not isinstance(value, str) or not value:
+        return value
+    base = prefix.rstrip("/")
+    if value.startswith("/"):
+        if value.startswith("//") or value.startswith(PROXY_PATH_PREFIX):
+            return value
+        return base + value
+    try:
+        parts = urlsplit(value)
+        target_port = parts.port
+    except ValueError:
+        return value
+    if parts.scheme not in ("http", "https"):
+        return value
+    host = (parts.hostname or "").lower()
+    if host not in ("localhost", "127.0.0.1") or target_port != int(port):
+        return value
+    path = parts.path or "/"
+    if path.startswith(PROXY_PATH_PREFIX):
+        return value
+    return (
+        base + path
+        + (("?" + parts.query) if parts.query else "")
+        + (("#" + parts.fragment) if parts.fragment else "")
+    )
+
+
+def _rewrite_set_cookie(value, prefix, secure):
+    """Cookie limitato al prefisso dell'app, senza Secure su http locale."""
+    if not isinstance(value, str) or not value or ";" not in value:
+        return value
+    base = prefix.rstrip("/")
+    parts = [part.strip() for part in value.split(";")]
+    out = [parts[0]]
+    same_site_none = False
+    has_secure = any(part.lower() == "secure" for part in parts[1:])
+    for attr in parts[1:]:
+        if not attr:
+            continue
+        key, _, raw = attr.partition("=")
+        name = key.strip().lower()
+        if name == "path":
+            path = raw.strip() or "/"
+            if path == base or path.startswith(base + "/"):
+                out.append(f"Path={path}")
+            elif path.startswith("/"):
+                out.append("Path=" + (base if path == "/" else base + path))
+            else:
+                out.append(attr)
+        elif name == "samesite":
+            same_site_none = raw.strip().lower() == "none"
+            out.append(attr)
+        elif name == "secure":
+            if secure:
+                out.append(attr)
+        else:
+            out.append(attr)
+    if same_site_none and not (has_secure and secure):
+        out = [part for part in out if not part.lower().startswith("samesite=")]
+        out.append("SameSite=Lax")
+    return "; ".join(out)
 
 
 def _forward_websocket(handler, runtime, method, port, upstream_path):
@@ -1928,17 +2085,21 @@ def _forward(handler, runtime, method, port, upstream_path, prefix=""):
                     content_type = str(value).lower()
                 elif lowered == "content-encoding":
                     content_encoding = str(value).strip().lower()
+            event_stream = content_type.startswith("text/event-stream")
             rewrite_html = (
                 bool(prefix)
-                and content_type.startswith("text/html")
-                and content_encoding in ("", "identity")
+                and "text/html" in content_type
                 and method != "HEAD"
+                and not event_stream
             )
             rewrite_js = (
                 bool(prefix)
                 and "javascript" in content_type
-                and content_encoding in ("", "identity")
                 and method != "HEAD"
+                and not event_stream
+            )
+            secure_request = bool(
+                getattr(handler, "_request_is_secure", lambda: False)()
             )
             for key, value in response.getheaders():
                 lowered = key.lower()
@@ -1954,14 +2115,10 @@ def _forward(handler, runtime, method, port, upstream_path, prefix=""):
                     "content-length", "etag",
                 ):
                     continue
-                if (
-                    lowered == "location"
-                    and prefix
-                    and isinstance(value, str)
-                    and value.startswith("/")
-                    and not value.startswith("//")
-                ):
-                    value = prefix.rstrip("/") + value
+                if prefix and lowered in ("location", "content-location"):
+                    value = _rewrite_location(value, prefix, port)
+                if prefix and lowered == "set-cookie":
+                    value = _rewrite_set_cookie(value, prefix, secure_request)
                 if (
                     lowered == "access-control-allow-origin"
                     and isinstance(value, str)
@@ -1973,7 +2130,9 @@ def _forward(handler, runtime, method, port, upstream_path, prefix=""):
                 ):
                     value = str(original_origin)
                 handler.send_header(key, value)
-            if content_type.startswith("text/event-stream"):
+            if event_stream:
+                if content_encoding and content_encoding != "identity":
+                    handler.send_header("Content-Encoding", content_encoding)
                 handler.send_header("Cache-Control", "no-cache")
                 handler.send_header("Connection", "close")
                 handler.close_connection = True
@@ -1986,9 +2145,14 @@ def _forward(handler, runtime, method, port, upstream_path, prefix=""):
                     handler.wfile.flush()
             else:
                 data = response.read(MAX_BODY_BYTES)
-                if rewrite_html:
+                # Il corpo va decompresso prima di riscriverlo: altrimenti il
+                # browser riceve byte gzip senza header e la pagina resta vuota.
+                data, remaining_encoding = _decode_body(data, content_encoding)
+                if remaining_encoding:
+                    handler.send_header("Content-Encoding", remaining_encoding)
+                if rewrite_html and not remaining_encoding:
                     data = _rewrite_html(data, prefix, port)
-                if rewrite_js:
+                elif rewrite_js and not remaining_encoding:
                     data = _rewrite_js(data, prefix)
                 handler.send_header("Content-Length", str(len(data)))
                 handler.end_headers()
