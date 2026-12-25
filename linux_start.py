@@ -16,6 +16,7 @@ apply_environment(load_env_file(default_env_file()))
 
 import app
 import daily_briefing
+import sentinel
 import shared_memory
 from shared_memory import validate_memories
 
@@ -259,6 +260,7 @@ shared_memory.install(
 )
 app.fcm_push.install(app, app.AppHandler)
 daily_briefing.install(app, app.AppHandler)
+sentinel.install(app, app.AppHandler)
 
 
 class LocalAppHandler(app.AppHandler):
@@ -401,6 +403,7 @@ if __name__ == "__main__":
     app.prepare_local_model()
     app.start_power_manager()
     app.start_telegram_polling()
+    sentinel.start()
     app.start_workflow_scheduler()
     print(f"Apri http://{app.HOST}:{app.PORT} nel browser.")
     ThreadingHTTPServer((app.HOST, app.PORT), LocalAppHandler).serve_forever()

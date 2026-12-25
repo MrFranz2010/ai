@@ -83,6 +83,7 @@ from mcp_client import (
 from claude_plugins import PluginError, load_claude_plugins, normalize_claude_plugins
 import plugin_store
 import repository_reader
+import sentinel
 from plugin_store import (
     PluginStoreError,
     install_plugin,
@@ -428,6 +429,10 @@ TELEGRAM_BOT_COMMANDS = (
     {"command": "nota", "description": "Salva una nota rapida"},
     {"command": "focus", "description": "Avvia o ferma la concentrazione"},
     {"command": "digest", "description": "Riepilogo di oggi"}, {"command": "musica", "description": "Musica in Cicada: /musica playlist, pausa, statistiche"}, {"command": "circolari", "description": "Circolari della scuola su Telegram"}, {"command": "github", "description": "Report settimanale di repo GitHub interessanti"},
+    {"command": "stato", "description": "Stato di NOKK e della Sentinella"},
+    {"command": "sentinelle", "description": "Elenco dei controlli Sentinella"},
+    {"command": "sentinella", "description": "Aggiungi, rimuovi o ferma una sentinella"},
+    {"command": "prova", "description": "Messaggio di prova dal bot"},
 )
 TELEGRAM_WEEKDAYS = (
     "lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato",
@@ -1589,6 +1594,27 @@ def normalize_telegram_reminder(saved):
     }
 
 
+def _env_telegram_token():
+    """Token del bot dalla variabile d'ambiente, mai scritto nel codice."""
+    token = str(os.environ.get("NOKK_TELEGRAM_TOKEN") or "").strip()
+    if not token or not TELEGRAM_TOKEN_PATTERN.fullmatch(token):
+        return None
+    return token
+
+
+def _with_env_telegram_token(config):
+    """La variabile d'ambiente, quando c'è, ha la precedenza sul file."""
+    token = _env_telegram_token()
+    if token is None:
+        return config
+    updated = dict(config)
+    updated["token"] = token
+    username = str(os.environ.get("NOKK_TELEGRAM_BOT") or "").strip()
+    if username:
+        updated["bot_username"] = username
+    return updated
+
+
 def load_telegram_file():
     try:
         telegram_path = user_state.path("telegram.json", TELEGRAM_FILE)
@@ -1597,13 +1623,13 @@ def load_telegram_file():
         with telegram_path.open("r", encoding="utf-8") as telegram_file:
             saved = json.load(telegram_file)
     except FileNotFoundError:
-        return {
+        return _with_env_telegram_token({
             "token": None,
             "bot_username": None,
             "authorized_chats": [],
             "offset": 0,
             **default_telegram_reminder(),
-        }
+        })
     except (OSError, json.JSONDecodeError) as error:
         raise RuntimeError(
             f"Impossibile leggere la configurazione Telegram {TELEGRAM_FILE}: {error}"
@@ -1623,13 +1649,13 @@ def load_telegram_file():
             raise RuntimeError(
                 "Il file di configurazione Telegram non è valido."
             ) from error
-        return {
+        return _with_env_telegram_token({
             "token": None,
             "bot_username": None,
             "authorized_chats": [],
             "offset": 0,
             **reminder,
-        }
+        })
     if (
         not isinstance(saved.get("token"), str)
         or not TELEGRAM_TOKEN_PATTERN.fullmatch(saved["token"])
@@ -1650,13 +1676,13 @@ def load_telegram_file():
         raise RuntimeError(
             "Il file di configurazione Telegram non è valido."
         ) from error
-    return {
+    return _with_env_telegram_token({
         "token": saved["token"],
         "bot_username": saved["bot_username"],
         "authorized_chats": list(dict.fromkeys(saved["authorized_chats"])),
         "offset": saved.get("offset", 0),
         **reminder,
-    }
+    })
 
 
 def save_telegram_file(new_config):
@@ -4444,6 +4470,10 @@ def _handle_telegram_update(update):
     workspace_reply = nokk_workspace.telegram_reply(text)
     if workspace_reply is not None:
         _send_telegram_message(bot["token"], chat["id"], workspace_reply)
+        return
+    sentinel_reply = sentinel.telegram_reply(text)
+    if sentinel_reply is not None:
+        _send_telegram_message(bot["token"], chat["id"], sentinel_reply)
         return
 
     command = text.strip().split(maxsplit=1)[0].split("@", 1)[0].casefold()

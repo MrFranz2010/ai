@@ -649,6 +649,88 @@ Configurazione Firebase sul server:
 Il service account deve avere `client_email`, `private_key` e `project_id`. Il
 server firma da solo il token OAuth e non richiede altre dipendenze.
 
+## Bot Telegram e NOKK Sentinella
+
+NOKK può scriverti su Telegram con un bot gratuito e senza server pubblico: il
+bot usa il polling (`getUpdates`) e parte insieme a `python linux_start.py`.
+
+### Creare il bot e collegarlo
+
+1. Su Telegram apri **@BotFather**, scrivi `/newbot` e rispondi alle due domande.
+   BotFather restituisce un token come `123456789:AA...`. Il bot è gratis e non
+   servono altri account.
+2. Metti il token in uno dei due posti, mai nel repository:
+   - **Impostazioni → Telegram** dell'app web, oppure
+   - la variabile d'ambiente `NOKK_TELEGRAM_TOKEN` (anche da **Impostazioni →
+     Ambiente**, che la salva in `env.json`). Se c'è, la variabile ha la
+     precedenza sul file.
+3. Avvia NOKK con `python linux_start.py`.
+4. Apri la chat del bot, premi **Avvia** e scrivi `/pair <codice>` con il codice
+   di sei cifre che trovi in **Impostazioni → Telegram**. Il tuo chat id viene
+   salvato in `telegram.json` (permessi 600): da quel momento il bot sa a chi
+   scrivere.
+
+In alternativa al codice, il token può stare solo nella variabile d'ambiente:
+in quel caso non finisce in nessun file di configurazione. NOKK lo usa solo per
+chiamare `api.telegram.org`; il token non passa dal browser e non va mai
+committato. Telegram non è obbligatorio: se manca il token il server funziona
+come prima e scrive solo una riga nel log.
+
+### Comandi del bot
+
+| Comando | Cosa fa |
+| --- | --- |
+| `/stato` | Stato di NOKK, della Sentinella e del collegamento Telegram |
+| `/sentinelle` | Elenco dei controlli con ultimo valore e ultimo cambio |
+| `/sentinella aggiungi Nome \| indirizzo \| testo \| minuti` | Salva un controllo |
+| `/sentinella rimuovi <numero>` | Toglie un controllo |
+| `/sentinella controlla` | Controlla subito tutte le sentinelle |
+| `/sentinella accendi` / `spegni` | Accende o ferma i controlli periodici |
+| `/prova` | Manda un messaggio di prova dal bot |
+
+Restano attivi anche i comandi già presenti (`/briefing`, `/oggi`, `/compiti`,
+`/pipeline`, `/nota`, `/github` e gli altri).
+
+### NOKK Sentinella
+
+Una sentinella è un controllo salvato in `sentinels.json` accanto alla
+configurazione:
+
+- **indirizzo**: la pagina da leggere (`http://` o `https://`);
+- **testo o numero da cercare**: per esempio `Prezzo`. NOKK prende il primo
+  numero che segue quel testo (`Prezzo: 19,99 €` dà `19,99`); se non c'è un
+  numero confronta il testo che segue. Lasciandolo vuoto confronta l'intera
+  pagina;
+- **ogni quanti minuti**: da 5 minuti a 7 giorni, valore predefinito 60 minuti.
+
+Un thread controlla le pagine scadute ogni 30 secondi. Il primo giro salva il
+valore di partenza senza avvisare; poi NOKK manda **un messaggio solo quando il
+valore cambia**, mai a ogni giro. Timeout, pagina irraggiungibile o testo non
+trovato finiscono in `last_error` senza messaggi. La Sentinella si può spegnere
+e riaccendere con `/sentinella spegni` e `/sentinella accendi`.
+
+Esempio:
+
+```
+/sentinella aggiungi Prezzo cuffie | https://example.com/cuffie | Prezzo | 120
+```
+
+Le stesse azioni sono disponibili via HTTP, con la sessione dell'app web:
+
+| Metodo | Percorso | Corpo |
+| --- | --- | --- |
+| GET | `/api/sentinels` | — (elenco, stato e limiti) |
+| POST | `/api/sentinels` | `{"action": "add", "name": "...", "url": "https://...", "match": "Prezzo", "interval_minutes": 60}` |
+| POST | `/api/sentinels` | `{"action": "remove", "id": "<numero o id>"}` |
+| POST | `/api/sentinels` | `{"action": "toggle", "enabled": false}` |
+| POST | `/api/sentinels` | `{"action": "check", "id": "<numero o id>"}` |
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/sentinels \
+  -H "Content-Type: application/json" \
+  -d '{"action":"add","name":"Prezzo","url":"https://example.com","match":"Prezzo","interval_minutes":60}'
+```
+
 ## Note sulla cronologia chat
 
 Sono supportate fino a 100 chat, con fino a 500 messaggi testuali per chat. Gli

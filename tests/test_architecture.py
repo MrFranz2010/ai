@@ -34,6 +34,7 @@ LEAF_MODULES = (
     "planner_model.py",
     "provider_service.py",
     "search_service.py",
+    "sentinel.py",
     "telegram_service.py",
     "tool_registry.py",
     "weather_service.py",

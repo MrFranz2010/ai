@@ -67,4 +67,11 @@ restituiscono `{"text": "..."}` e devono essere più piccoli di 4 MB.
 `GET /jobs/{id}` non consuma il limite di richieste della chiave API: il client
 può chiedere lo stato ogni 700 ms senza prendere 429 prima della fine del job.
 
+## Sentinelle (sessione web)
+
+Le sentinelle si gestiscono con la sessione dell'app web, non con la chiave API:
+`GET /api/sentinels` restituisce elenco, stato e limiti; `POST /api/sentinels`
+accetta `{"action": "add"}`, `remove`, `toggle` o `check`. Gli stessi comandi
+sono disponibili sul bot Telegram con `/sentinelle` e `/sentinella`.
+
 Il controllo del desktop non fa parte del server: vive nella dock.
