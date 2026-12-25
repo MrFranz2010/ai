@@ -6,6 +6,11 @@ ogni quanti minuti controllare. Un thread in background apre le pagine, ricava
 il valore, lo confronta con quello del giro precedente e, solo se è cambiato,
 manda un messaggio alle chat Telegram collegate a NOKK.
 
+Sui link Amazon la sentinella diventa una sentinella dei prezzi: legge il
+prezzo italiano (``1.299,99 €``), lo salva e avvisa **solo quando scende**. Un
+captcha, una pagina di errore o un prezzo assente non cambiano il prezzo
+salvato; dopo tre letture fallite di fila arriva un solo avviso.
+
 Il token del bot non è scritto qui: arriva dalla configurazione di NOKK o dalla
 variabile d'ambiente ``NOKK_TELEGRAM_TOKEN``.
 
@@ -37,8 +42,63 @@ DEFAULT_INTERVAL_MINUTES = 60
 MAX_PAGE_BYTES = 512 * 1024
 REQUEST_TIMEOUT = 15
 CHECK_TICK_SECONDS = 30
-USER_AGENT = "NOKK-Sentinel/1.0"
 MISSING_TEXT = "Testo da cercare non trovato nella pagina."
+MISSING_PRICE_TEXT = "Non riesco a leggere il prezzo in questa pagina."
+FAILURE_ALERT_THRESHOLD = 3
+PAUSE_BETWEEN_PAGES = 2.0
+PRICE_CURRENCY = "€"
+BROWSER_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    ),
+    "Accept": (
+        "text/html,application/xhtml+xml,application/xml;q=0.9,"
+        "image/avif,image/webp,*/*;q=0.8"
+    ),
+    "Accept-Language": "it-IT,it;q=0.9,en-US;q=0.7,en;q=0.6",
+    "Accept-Encoding": "identity",
+    "Cache-Control": "no-cache",
+    "Pragma": "no-cache",
+    "Connection": "close",
+}
+AMAZON_HOST = re.compile(r"(?i)(^|\.)amazon\.[a-z.]{2,}$")
+
+_STRUCK_CLASSES = ("a-text-price", "a-text-strike", "basisprice", "listprice")
+_PRICE_CONTAINER_IDS = (
+    "corePriceDisplay_desktop_feature_div",
+    "corePriceDisplay_mobile_feature_div",
+    "corePrice_feature_div",
+    "priceblock_dealprice",
+    "priceblock_saleprice",
+    "priceblock_ourprice",
+    "price_inside_buybox",
+    "newBuyBoxPrice",
+    "tp_price_block_total_price_ww",
+)
+_CAPTCHA_TEXT = (
+    "inserisci i caratteri che vedi",
+    "inserisci i caratteri",
+    "digita i caratteri",
+    "type the characters you see",
+    "enter the characters you see",
+    "non siamo un robot",
+)
+_ERROR_TEXT = (
+    "qualcosa è andato storto",
+    "si è verificato un problema",
+    "something went wrong",
+    "ci scusiamo per l'inconveniente",
+    "sorry! something went wrong",
+)
+_SPAN_OPEN = re.compile(r"(?is)<span\b[^>]*class=\"([^\"]*)\"[^>]*>")
+_ELEMENT_NAME = re.compile(r"(?is)<([a-zA-Z][a-zA-Z0-9]*)")
+_META_PRICE = re.compile(
+    r"(?is)<meta[^>]+itemprop=[\"']price[\"'][^>]+content=[\"']([^\"']+)[\"']"
+)
+_JSON_PRICE = re.compile(r"(?is)\"price\"\s*:\s*\"?(\d+(?:[.,]\d+)?)")
+_PRICE_BODY = re.compile(r"\d+(?:[.,\s]\d{3})*(?:[.,]\d{1,2})?|\d+[.,]\d{1,2}")
+_ODD_SPACES = "\u00a0\u202f\u2009\u2007\u2002\u2003\u2060"
 ID_PATTERN = re.compile(r"^[a-f0-9]{32}$")
 
 _NUMBER = re.compile(r"-?\d+(?:[.,]\d+)?")
@@ -107,11 +167,24 @@ def _normalise(item):
     if not isinstance(interval, int) or isinstance(interval, bool):
         interval = DEFAULT_INTERVAL_MINUTES
     interval = min(max(interval, MIN_INTERVAL_MINUTES), MAX_INTERVAL_MINUTES)
+    kind = str(item.get("kind") or "").strip().casefold()
+    if kind not in {"price", "value"}:
+        kind = ""
+    price_cents = item.get("price_cents")
+    if not isinstance(price_cents, int) or isinstance(price_cents, bool):
+        price_cents = None
+    failed_reads = item.get("failed_reads")
+    if not isinstance(failed_reads, int) or isinstance(failed_reads, bool):
+        failed_reads = 0
     return {
         "id": item.get("id"),
         "name": str(item.get("name") or "Controllo")[:MAX_NAME_LENGTH],
         "url": str(item.get("url") or "")[:2000],
         "match": str(item.get("match") or "")[:MAX_MATCH_LENGTH],
+        "kind": kind,
+        "price_cents": price_cents,
+        "failed_reads": failed_reads,
+        "failure_notified": bool(item.get("failure_notified")),
         "interval_minutes": interval,
         "last_value": str(item.get("last_value") or "")[:MAX_VALUE_LENGTH],
         "previous_value": str(item.get("previous_value") or "")[:MAX_VALUE_LENGTH],
@@ -234,6 +307,228 @@ def extract_value(text, match):
     return tail if len(tail) > 1 else needle
 
 
+# -- prezzi (Amazon e negozi italiani) -----------------------------------
+
+class PageBlocked(RuntimeError):
+    """La pagina non mostra il prodotto: captcha, errore o pagina vuota."""
+
+
+def check_kind(check):
+    """``price`` per i prezzi (Amazon o scelta esplicita), ``value`` per il resto."""
+    kind = str((check or {}).get("kind") or "").strip().casefold()
+    if kind in {"price", "value"}:
+        return kind
+    netloc = urlsplit(str((check or {}).get("url") or "")).netloc.casefold()
+    return "price" if AMAZON_HOST.search(netloc) else "value"
+
+
+def normalise_price_text(value):
+    """Testo del prezzo con spazi normali (anche quelli stretti di Amazon)."""
+    text = str(value or "")
+    for char in _ODD_SPACES:
+        text = text.replace(char, " ")
+    return _SPACE.sub(" ", text).strip()
+
+
+def _price_cents(body):
+    """Centesimi da un numero italiano (``1.299,99``) o con punto decimale."""
+    raw = normalise_price_text(body).replace(" ", "")
+    if not raw:
+        return None
+    if "," in raw:
+        integer, _, decimals = raw.rpartition(",")
+        integer = integer.replace(".", "")
+        if not decimals.isdigit() or len(decimals) > 2:
+            return None
+        cents = int(decimals.ljust(2, "0"))
+    elif "." in raw:
+        if re.fullmatch(r"\d{1,3}(?:\.\d{3})+", raw):
+            integer, cents = raw.replace(".", ""), 0
+        elif re.fullmatch(r"\d+\.\d{1,2}", raw):
+            integer, _, decimals = raw.partition(".")
+            cents = int(decimals.ljust(2, "0"))
+        else:
+            return None
+    else:
+        integer, cents = raw, 0
+    if not integer.isdigit():
+        return None
+    return int(integer) * 100 + cents
+
+
+def parse_price(value):
+    """Prezzo italiano in centesimi: ``(1999, '€')`` o ``None``.
+
+    Legge ``19,99 €``, ``€ 19,99``, ``19,99€``, ``1.299,00 €``, ``7 €`` e
+    ``19.99`` (punto decimale usato da alcuni negozi).
+    """
+    clean = normalise_price_text(value)
+    if not clean:
+        return None
+    found = _PRICE_BODY.search(clean)
+    if found is None:
+        return None
+    cents = _price_cents(found.group(0))
+    if not cents or cents <= 0 or cents > 100_000_000:
+        return None
+    return cents, PRICE_CURRENCY
+
+
+def format_price(cents):
+    """Prezzo leggibile: ``1999`` diventa ``19,99 €``."""
+    if not isinstance(cents, int) or isinstance(cents, bool) or cents <= 0:
+        return ""
+    whole = f"{cents // 100:,}".replace(",", ".")
+    return f"{whole},{cents % 100:02d} {PRICE_CURRENCY}"
+
+
+def _element_bounds(source, begin):
+    """Inizio e fine del contenuto dell'elemento aperto alla posizione data."""
+    opener = _ELEMENT_NAME.match(source, begin)
+    if opener is None:
+        return None
+    name = opener.group(1).casefold()
+    open_end = source.find(">", begin)
+    if open_end < 0:
+        return None
+    open_end += 1
+    depth = 1
+    pattern = re.compile(rf"(?is)</?{name}\b[^>]*>")
+    for match in pattern.finditer(source, open_end):
+        token = match.group(0)
+        if token.endswith("/>") or token.rstrip().endswith("/>"):
+            continue
+        if token[1:2] == "/":
+            depth -= 1
+            if depth == 0:
+                return open_end, match.start()
+        else:
+            depth += 1
+    return None
+
+
+def _element_text(source, class_name):
+    """Testo del primo elemento con quella classe, tag interni compresi."""
+    for match in _SPAN_OPEN.finditer(source):
+        if class_name not in match.group(1).casefold().split():
+            continue
+        bounds = _element_bounds(source, match.start())
+        if bounds is None:
+            continue
+        return page_text(source[bounds[0]: bounds[1]])
+    return ""
+
+
+def _visible_price_text(block):
+    """Prezzo ricostruito da simbolo, intero e decimali (senza ``a-offscreen``)."""
+    whole = re.sub(r"[^\d.,]", "", _element_text(block, "a-price-whole"))
+    fraction = re.sub(r"\D", "", _element_text(block, "a-price-fraction"))
+    symbol = _element_text(block, "a-price-symbol")
+    whole = whole.rstrip(".,")
+    if not whole:
+        return ""
+    number = f"{whole},{fraction}" if fraction else whole
+    return normalise_price_text(f"{symbol} {number}")
+
+
+def _without_struck(source):
+    """Toglie dal frammento i prezzi barrati e i «Prezzo consigliato»."""
+    for marker in _STRUCK_CLASSES:
+        changed = True
+        while changed:
+            changed = False
+            for match in _SPAN_OPEN.finditer(source):
+                if marker not in match.group(1).casefold().split():
+                    continue
+                bounds = _element_bounds(source, match.start())
+                if bounds is None:
+                    continue
+                source = source[: match.start()] + " " + source[bounds[1]:]
+                changed = True
+                break
+    return source
+
+
+def _by_id(source, element_id):
+    """Contenuto dell'elemento con quell'id, o stringa vuota."""
+    pattern = re.compile(
+        rf"(?is)<[a-zA-Z][a-zA-Z0-9]*\b[^>]*\bid=[\"']{re.escape(element_id)}[\"'][^>]*>"
+    )
+    match = pattern.search(source)
+    if match is None:
+        return ""
+    bounds = _element_bounds(source, match.start())
+    if bounds is None:
+        return ""
+    return source[bounds[0]: bounds[1]]
+
+
+def _price_candidates(source):
+    """Testi candidati per il prezzo attuale, dal più affidabile."""
+    candidates = []
+    for match in _SPAN_OPEN.finditer(source):
+        classes = match.group(1).casefold().split()
+        if "a-price" not in classes:
+            continue
+        if any(marker in classes for marker in _STRUCK_CLASSES):
+            continue
+        bounds = _element_bounds(source, match.start())
+        if bounds is None:
+            continue
+        block = source[bounds[0]: bounds[1]]
+        text = _element_text(block, "a-offscreen") or _visible_price_text(block)
+        if text:
+            candidates.append(text)
+    for element_id in _PRICE_CONTAINER_IDS:
+        block = _by_id(source, element_id)
+        if not block:
+            continue
+        block = _without_struck(block)
+        text = _element_text(block, "a-offscreen")
+        if not text:
+            plain = page_text(block)[:60]
+            text = plain if parse_price(plain) else ""
+        if text:
+            candidates.append(text)
+    for match in _META_PRICE.finditer(source):
+        candidates.append(match.group(1))
+    for match in _JSON_PRICE.finditer(source):
+        candidates.append(match.group(1))
+    return candidates
+
+
+def blocked_reason(source):
+    """Motivo per cui la pagina non mostra il prodotto, o stringa vuota."""
+    if not isinstance(source, str) or not source.strip():
+        return ""
+    if "validatecaptcha" in source.casefold():
+        return "La pagina chiede di inserire un captcha."
+    lowered = page_text(source).casefold()
+    for marker in _CAPTCHA_TEXT:
+        if marker in lowered:
+            return "La pagina chiede di inserire un captcha."
+    for marker in _ERROR_TEXT:
+        if marker in lowered:
+            return "La pagina mostra un errore invece del prodotto."
+    return ""
+
+
+def amazon_price(source):
+    """Prezzo attuale della pagina come ``19,99 €``; ``None`` se non c'è.
+
+    Solleva ``PageBlocked`` per captcha e pagine di errore: così il prezzo
+    salvato non cambia e non partono falsi ribassi.
+    """
+    reason = blocked_reason(source)
+    if reason:
+        raise PageBlocked(reason)
+    for text in _price_candidates(source):
+        parsed = parse_price(text)
+        if parsed:
+            return format_price(parsed[0])
+    return None
+
+
 def evaluate(previous, current):
     """Esito del confronto tra il valore salvato e quello nuovo."""
     if current is None or str(current).strip() == "":
@@ -255,8 +550,8 @@ def _decode(raw, response):
 
 
 def fetch_page(url, opener=None):
-    """Scarica la pagina; solleva RuntimeError con un messaggio leggibile."""
-    request = Request(url, headers={"User-Agent": USER_AGENT})
+    """Scarica la pagina come farebbe un browser; errori con testo leggibile."""
+    request = Request(url, headers=dict(BROWSER_HEADERS))
     if opener is None:
         opener = getattr(runtime, "urlopen", None)
     if not callable(opener):
@@ -267,8 +562,20 @@ def fetch_page(url, opener=None):
             raw = response.read(MAX_PAGE_BYTES)
             return _decode(raw, response)
     except HTTPError as error:
-        error.close()
-        raise RuntimeError(f"La pagina ha risposto con un errore ({error.code}).") from None
+        code = error.code
+        try:
+            raw = error.read(MAX_PAGE_BYTES)
+        except (OSError, AttributeError):
+            raw = b""
+        finally:
+            try:
+                error.close()
+            except OSError:
+                pass
+        body = _decode(raw, error) if raw else ""
+        if blocked_reason(body):
+            raise PageBlocked(f"La pagina ha bloccato la richiesta ({code}).") from None
+        raise RuntimeError(f"La pagina ha risposto con un errore ({code}).") from None
     except URLError:
         raise RuntimeError("La pagina non è raggiungibile.") from None
     except (OSError, TimeoutError):
@@ -276,7 +583,10 @@ def fetch_page(url, opener=None):
 
 
 def read_value(check, opener=None):
+    """Valore della pagina: prezzo per le sentinelle dei prezzi, testo per le altre."""
     source = fetch_page(check["url"], opener)
+    if check_kind(check) == "price":
+        return amazon_price(source)
     return extract_value(page_text(source), check.get("match"))
 
 
@@ -325,11 +635,18 @@ def validate_check(data, existing=None):
     match = _collapse(data.get("match"))
     if len(match) > MAX_MATCH_LENGTH:
         raise ValueError("Il testo da cercare è troppo lungo.")
-    return {
+    kind = str(data.get("kind") or "").strip().casefold()
+    if kind not in {"", "price", "value"}:
+        raise ValueError("Tipo di sentinella non valido: usa price o value.")
+    clean = {
         "id": existing.get("id") or uuid.uuid4().hex,
         "name": name,
         "url": _validate_url(data.get("url")),
         "match": match,
+        "kind": kind,
+        "price_cents": existing.get("price_cents"),
+        "failed_reads": existing.get("failed_reads") or 0,
+        "failure_notified": bool(existing.get("failure_notified")),
         "interval_minutes": _validate_interval(data.get("interval_minutes")),
         "last_value": existing.get("last_value") or "",
         "previous_value": existing.get("previous_value") or "",
@@ -338,6 +655,9 @@ def validate_check(data, existing=None):
         "last_error": "",
         "created_at": existing.get("created_at") or _iso(_now()),
     }
+    if not clean["kind"]:
+        clean["kind"] = check_kind(clean)
+    return clean
 
 
 def add_check(data):
@@ -443,32 +763,160 @@ def notify(text):
     return sent
 
 
-def run_check(check, fetch=None, send=None, now=None):
-    """Controlla una sentinella e avvisa solo se il valore è cambiato.
+def _send(send, text):
+    """Manda un messaggio con il mittente indicato o con Telegram."""
+    if not text:
+        return 0
+    if send is not None:
+        send(text)
+        return 1
+    return notify(text)
 
-    Il primo controllo salva il valore di partenza senza mandare messaggi, e
-    un errore non manda niente: solo un cambiamento produce un messaggio.
+
+def format_baseline(check):
+    """Conferma del primo controllo di una sentinella dei prezzi."""
+    return (
+        f"🛡️ Sentinella aggiunta: {check.get('name') or 'Controllo'}, "
+        f"prezzo attuale {check.get('last_value') or '—'}.\n"
+        "Ti avviso solo quando il prezzo scende."
+    )
+
+
+def format_price_drop(check, previous_cents):
+    """Messaggio Telegram per un prezzo sceso."""
+    current = check.get("last_value") or "—"
+    lines = [
+        f"📉 {check.get('name') or 'Controllo'}",
+        f"Prezzo sceso: {format_price(previous_cents) or '—'} → {current}",
+    ]
+    now_cents = check.get("price_cents")
+    if isinstance(now_cents, int) and isinstance(previous_cents, int):
+        saved = previous_cents - now_cents
+        if saved > 0 and previous_cents > 0:
+            percent = round(saved * 100 / previous_cents)
+            lines.append(f"Risparmi: {format_price(saved)} (-{percent}%)")
+    if check.get("url"):
+        lines.append(check["url"])
+    lines.append(f"Controllato: {check.get('last_checked_at') or '—'}")
+    return "\n".join(lines)
+
+
+def format_read_failure(check, failures):
+    """Avviso unico dopo più letture fallite di fila."""
+    return (
+        f"⚠️ Sentinella {check.get('name') or 'Controllo'}: non riesco a "
+        f"leggere il prezzo da {failures} controlli.\n"
+        f"Il prezzo salvato resta {check.get('last_value') or '—'}. "
+        "Riprovo al prossimo giro."
+    )
+
+
+def format_recovery(check):
+    """Messaggio di ripresa quando la pagina torna leggibile."""
+    return (
+        f"✅ Sentinella {check.get('name') or 'Controllo'}: di nuovo leggo il "
+        f"prezzo, {check.get('last_value') or '—'}."
+    )
+
+
+def _read_failed(check, checked_at, message, kind, send=None, status="error"):
+    """Lettura non riuscita: il valore salvato resta e il fallimento si conta."""
+    failures = int(check.get("failed_reads") or 0) + 1
+    alert = (
+        kind == "price"
+        and failures >= FAILURE_ALERT_THRESHOLD
+        and not check.get("failure_notified")
+    )
+    fields = {
+        "last_checked_at": checked_at,
+        "last_error": str(message)[:200],
+        "failed_reads": failures,
+    }
+    if alert:
+        fields["failure_notified"] = True
+    saved = _update_check(check["id"], **fields)
+    text = format_read_failure(saved or check, failures) if alert else ""
+    _send(send, text)
+    return {"status": status, "check": saved, "message": text}
+
+
+def _run_price_check(check, checked_at, current, send=None):
+    """Confronto dei prezzi: avviso solo quando il prezzo scende."""
+    parsed = parse_price(current) if isinstance(current, str) else None
+    if not parsed:
+        return _read_failed(
+            check, checked_at, MISSING_PRICE_TEXT, "price", send, status="missing",
+        )
+    cents, _currency = parsed
+    display = format_price(cents)
+    previous = check.get("price_cents")
+    if not isinstance(previous, int) or isinstance(previous, bool):
+        previous = None
+    failures = int(check.get("failed_reads") or 0)
+    fields = {
+        "last_value": display,
+        "price_cents": cents,
+        "last_checked_at": checked_at,
+        "last_error": "",
+        "failed_reads": 0,
+        "failure_notified": False,
+    }
+    if previous is None:
+        saved = _update_check(check["id"], **fields)
+        text = format_baseline(saved or check)
+        _send(send, text)
+        return {"status": "baseline", "check": saved, "message": text}
+    if cents == previous:
+        saved = _update_check(check["id"], **fields)
+        text = ""
+        if failures:
+            text = format_recovery(saved or check)
+            _send(send, text)
+        return {"status": "same", "check": saved, "message": text}
+    fields["previous_value"] = str(check.get("last_value") or "")
+    fields["last_changed_at"] = checked_at
+    saved = _update_check(check["id"], **fields)
+    if failures:
+        _send(send, format_recovery(saved or check))
+    if cents < previous:
+        text = format_price_drop(saved or check, previous)
+        _send(send, text)
+        return {"status": "price_down", "check": saved, "message": text}
+    return {"status": "price_up", "check": saved, "message": ""}
+
+
+def run_check(check, fetch=None, send=None, now=None):
+    """Controlla una sentinella e avvisa solo quando serve.
+
+    Per le sentinelle dei prezzi il primo controllo salva il prezzo e manda la
+    conferma di aggiunta; poi un messaggio parte solo se il prezzo scende. Una
+    pagina bloccata non cambia il prezzo salvato e non crea falsi ribassi.
     """
     now = now or _now()
     checked_at = _iso(now)
+    kind = check_kind(check)
     fetcher = fetch or (lambda item: read_value(item))
     try:
         current = fetcher(check)
-    except Exception as error:  # noqa: BLE001 - una pagina rotta non ferma il giro
-        saved = _update_check(
-            check["id"], last_checked_at=checked_at,
-            last_error=str(error)[:200],
+    except PageBlocked as error:
+        return _read_failed(
+            check, checked_at, str(error), kind, send, status="blocked",
         )
-        return {"status": "error", "check": saved, "message": str(error)[:200]}
+    except Exception as error:  # noqa: BLE001 - una pagina rotta non ferma il giro
+        return _read_failed(
+            check, checked_at, str(error)[:200] or MISSING_TEXT, kind, send,
+        )
+    if kind == "price":
+        return _run_price_check(check, checked_at, current, send)
     outcome = evaluate(check.get("last_value"), current)
     if outcome == "missing":
-        saved = _update_check(
-            check["id"], last_checked_at=checked_at, last_error=MISSING_TEXT,
+        return _read_failed(
+            check, checked_at, MISSING_TEXT, kind, send, status="missing",
         )
-        return {"status": "missing", "check": saved, "message": MISSING_TEXT}
     if outcome == "same":
         saved = _update_check(
             check["id"], last_checked_at=checked_at, last_error="",
+            failed_reads=0, failure_notified=False,
         )
         return {"status": "same", "check": saved, "message": ""}
     previous = check.get("last_value") or ""
@@ -476,6 +924,8 @@ def run_check(check, fetch=None, send=None, now=None):
         "last_value": str(current)[:MAX_VALUE_LENGTH],
         "last_checked_at": checked_at,
         "last_error": "",
+        "failed_reads": 0,
+        "failure_notified": False,
     }
     if outcome == "changed":
         fields["previous_value"] = str(previous)[:MAX_VALUE_LENGTH]
@@ -484,22 +934,23 @@ def run_check(check, fetch=None, send=None, now=None):
     if outcome == "baseline":
         return {"status": "baseline", "check": saved, "message": ""}
     text = format_change(saved or check, previous)
-    if send is not None:
-        send(text)
-    else:
-        notify(text)
+    _send(send, text)
     return {"status": "changed", "check": saved, "message": text}
 
 
-def run_due(now=None, fetch=None, send=None):
-    """Controlla le sentinelle scadute; spento, non fa nulla."""
+def run_due(now=None, fetch=None, send=None, pause=None):
+    """Controlla le sentinelle scadute; spento, non fa nulla.
+
+    Tra una pagina e l'altra c'è una piccola pausa, per non martellare i siti.
+    """
     if not enabled():
         return []
     now = now or _now()
     results = []
-    for check in list_checks():
-        if not is_due(check, now):
-            continue
+    due = [item for item in list_checks() if is_due(item, now)]
+    for index, check in enumerate(due):
+        if index and fetch is None:
+            time.sleep(PAUSE_BETWEEN_PAGES if pause is None else pause)
         results.append(run_check(check, fetch=fetch, send=send, now=now))
     return results
 
@@ -560,7 +1011,9 @@ HELP_TEXT = (
     "/sentinella controlla — controllo subito\n"
     "/sentinella accendi — oppure spegni\n"
     "/stato — stato di NOKK\n"
-    "/prova — messaggio di prova"
+    "/prova — messaggio di prova\n"
+    "Con un link Amazon la sentinella legge il prezzo e avvisa solo "
+    "quando scende."
 )
 
 
@@ -601,7 +1054,11 @@ def list_text():
     lines = [head, ""]
     for index, check in enumerate(checks, start=1):
         value = check.get("last_value") or "—"
-        if check.get("match") and check.get("last_value"):
+        if check_kind(check) == "price" and check.get("last_value"):
+            label = f"prezzo: {value}"
+            if check.get("previous_value"):
+                label += f" (prima {check['previous_value']})"
+        elif check.get("match") and check.get("last_value"):
             label = f"{check['match']}: {value}"
         elif check.get("last_value"):
             label = "pagina diversa dall'ultima volta" if check.get(
@@ -679,6 +1136,13 @@ def telegram_reply(text):
     try:
         if action == "aggiungi" or action == "nuova":
             check = add_check(parse_add(rest))
+            if check_kind(check) == "price":
+                return (
+                    f"✅ Sentinella «{check['name']}» salvata: leggo il prezzo "
+                    f"ogni {check['interval_minutes']} minuti. Il primo "
+                    "controllo ti manda il prezzo attuale, poi ti avviso solo "
+                    "quando scende."
+                )
             return (
                 f"✅ Sentinella «{check['name']}» salvata: controllo ogni "
                 f"{check['interval_minutes']} minuti. Il primo giro salva il "

@@ -347,5 +347,274 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(fake.sent[1]["checks"][0]["name"], "Sito")
 
 
+# -- prezzi Amazon -------------------------------------------------------
+
+AMAZON_URL = "https://www.amazon.it/dp/B0C1234567"
+
+# Pezzi di HTML presi dalle pagine prodotto di Amazon.it.
+AMAZON_CORE = """
+<div id="corePriceDisplay_desktop_feature_div" class="celwidget">
+  <div class="a-section a-spacing-none aok-align-center aok-relative">
+    <span class="aok-relative">
+      <span class="a-price aok-align-center reinventPricePriceToPayMargin priceToPay" data-a-size="xl">
+        <span class="a-offscreen">19,99&euro;</span>
+        <span aria-hidden="true"><span class="a-price-symbol">&euro;</span><span class="a-price-whole">19<span class="a-price-decimal">,</span></span><span class="a-price-fraction">99</span></span>
+      </span>
+    </span>
+  </div>
+  <div class="a-section aok-inline-block aok-align-center">
+    <span class="a-size-small aok-align-center a-color-secondary">Prezzo consigliato:</span>
+    <span class="a-price a-text-price" data-a-strike="true"><span aria-hidden="true"><span class="a-price-symbol">&euro;</span><span class="a-price-whole">29<span class="a-price-decimal">,</span></span><span class="a-price-fraction">99</span></span><span class="a-offscreen">29,99&euro;</span></span>
+  </div>
+</div>
+"""
+
+AMAZON_STRUCK_FIRST = """
+<div id="corePriceDisplay_desktop_feature_div">
+  <span class="a-price a-text-price"><span class="a-offscreen">49,90&nbsp;&euro;</span></span>
+  <span class="a-price priceToPay"><span class="a-offscreen">39,90&nbsp;&euro;</span></span>
+</div>
+"""
+
+AMAZON_BUYBOX = (
+    '<span id="priceblock_ourprice" class="a-size-medium a-color-price">'
+    "1.299,00 &euro;</span>"
+)
+
+AMAZON_SPLIT = """
+<span class="a-price" data-a-color="base"><span class="a-offscreen"></span>
+<span aria-hidden="true"><span class="a-price-symbol">&euro;</span>
+<span class="a-price-whole">7<span class="a-price-decimal">,</span></span>
+<span class="a-price-fraction">49</span></span></span>
+"""
+
+AMAZON_META = """
+<html><head>
+<meta itemprop="price" content="24.90">
+<script type="application/ld+json">{"offers":{"price":"29.90","priceCurrency":"EUR"}}</script>
+</head><body><h1>Cuffie</h1></body></html>
+"""
+
+AMAZON_ONLY_RECOMMENDED = """
+<div id="corePriceDisplay_desktop_feature_div">
+  <span class="a-size-small">Prezzo consigliato:</span>
+  <span class="a-price a-text-price"><span class="a-offscreen">29,99 &euro;</span></span>
+</div>
+"""
+
+AMAZON_CAPTCHA = """
+<html><head><title>Amazon.it</title></head><body>
+<h4>Inserisci i caratteri che vedi sotto</h4>
+<form action="/errors/validateCaptcha" method="post">
+<input type="text" name="field-keywords"></form></body></html>
+"""
+
+AMAZON_ERROR = """
+<html><body><h1>Qualcosa è andato storto</h1>
+<p>Ci scusiamo per l'inconveniente. Riprova più tardi.</p></body></html>
+"""
+
+
+class PriceParsingTests(unittest.TestCase):
+    def test_italian_price_formats(self):
+        cases = {
+            "19,99 €": 1999,
+            "19,99€": 1999,
+            "€ 19,99": 1999,
+            "€19,99": 1999,
+            "19,99\u00a0€": 1999,
+            "19,99\u202f€": 1999,
+            "1.299,00 €": 129900,
+            "7 €": 700,
+            "7,5 €": 750,
+            "19.99 €": 1999,
+            "1.234,5 €": 123450,
+            "EUR 24,90": 2490,
+        }
+        for text, cents in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(sentinel.parse_price(text)[0], cents)
+
+    def test_not_a_price(self):
+        for value in ("", None, "Non disponibile", "---", "19,999"):
+            with self.subTest(value=value):
+                self.assertIsNone(sentinel.parse_price(value))
+
+    def test_format_price(self):
+        self.assertEqual(sentinel.format_price(1999), "19,99 €")
+        self.assertEqual(sentinel.format_price(129900), "1.299,00 €")
+        self.assertEqual(sentinel.format_price(700), "7,00 €")
+        self.assertEqual(sentinel.format_price(None), "")
+
+    def test_amazon_url_uses_price_mode(self):
+        check = sentinel.validate_check({"name": "Cuffie", "url": AMAZON_URL})
+        self.assertEqual(check["kind"], "price")
+        other = sentinel.validate_check({
+            "name": "Sito", "url": "https://example.com/prezzi",
+        })
+        self.assertEqual(other["kind"], "value")
+        chosen = sentinel.validate_check({
+            "name": "Negozio", "url": "https://shop.example/p", "kind": "price",
+        })
+        self.assertEqual(chosen["kind"], "price")
+
+
+class AmazonPageTests(unittest.TestCase):
+    def test_current_price_next_to_struck_price(self):
+        self.assertEqual(sentinel.amazon_price(AMAZON_CORE), "19,99 €")
+
+    def test_struck_price_before_the_current_one(self):
+        self.assertEqual(sentinel.amazon_price(AMAZON_STRUCK_FIRST), "39,90 €")
+
+    def test_old_priceblock_with_thousands(self):
+        self.assertEqual(sentinel.amazon_price(AMAZON_BUYBOX), "1.299,00 €")
+
+    def test_split_whole_and_fraction(self):
+        self.assertEqual(sentinel.amazon_price(AMAZON_SPLIT), "7,49 €")
+
+    def test_meta_and_json_fallback(self):
+        self.assertEqual(sentinel.amazon_price(AMAZON_META), "24,90 €")
+
+    def test_only_recommended_price_is_not_a_price(self):
+        self.assertIsNone(sentinel.amazon_price(AMAZON_ONLY_RECOMMENDED))
+
+    def test_captcha_is_a_block(self):
+        with self.assertRaises(sentinel.PageBlocked):
+            sentinel.amazon_price(AMAZON_CAPTCHA)
+
+    def test_error_page_is_a_block(self):
+        with self.assertRaises(sentinel.PageBlocked):
+            sentinel.amazon_price(AMAZON_ERROR)
+
+    def test_page_without_price(self):
+        self.assertIsNone(
+            sentinel.amazon_price("<html><body><h1>Cuffie</h1></body></html>")
+        )
+
+
+class PriceCheckTests(SentinelTestCase):
+    def add_price(self, name="Cuffie"):
+        return self.add(name=name, url=AMAZON_URL, match="")
+
+    def feed(self, value, hours=0):
+        return sentinel.run_check(
+            sentinel.list_checks()[0], fetch=lambda item: value,
+            now=NOW + timedelta(hours=hours),
+        )
+
+    def test_first_check_saves_price_and_confirms(self):
+        self.add_price()
+        result = self.feed("19,99 €")
+        self.assertEqual(result["status"], "baseline")
+        saved = sentinel.list_checks()[0]
+        self.assertEqual(saved["price_cents"], 1999)
+        self.assertEqual(saved["last_value"], "19,99 €")
+        self.assertEqual(len(self.messages), 2)  # due chat collegate
+        self.assertIn(
+            "Sentinella aggiunta: Cuffie, prezzo attuale 19,99 €",
+            self.messages[0][2],
+        )
+
+    def test_price_drop_sends_one_message(self):
+        self.add_price()
+        self.feed("24,99 €")
+        self.messages.clear()
+        result = self.feed("19,99 €", hours=1)
+        self.assertEqual(result["status"], "price_down")
+        self.assertEqual(len(self.messages), 2)
+        text = self.messages[0][2]
+        self.assertIn("19,99 €", text)
+        self.assertIn("24,99 €", text)
+        saved = sentinel.list_checks()[0]
+        self.assertEqual(saved["price_cents"], 1999)
+        self.assertEqual(saved["previous_value"], "24,99 €")
+
+    def test_price_rise_is_saved_without_message(self):
+        self.add_price()
+        self.feed("19,99 €")
+        self.messages.clear()
+        result = self.feed("21,50 €", hours=1)
+        self.assertEqual(result["status"], "price_up")
+        self.assertEqual(self.messages, [])
+        self.assertEqual(sentinel.list_checks()[0]["price_cents"], 2150)
+
+    def test_same_price_with_other_format_sends_nothing(self):
+        self.add_price()
+        self.feed("19,99 €")
+        self.messages.clear()
+        result = self.feed("19,99\u00a0€", hours=1)
+        self.assertEqual(result["status"], "same")
+        self.assertEqual(self.messages, [])
+
+    def test_captcha_keeps_the_saved_price(self):
+        self.add_price()
+        self.feed("19,99 €")
+        self.messages.clear()
+
+        def blocked(item):
+            raise sentinel.PageBlocked("La pagina chiede di inserire un captcha.")
+
+        result = sentinel.run_check(
+            sentinel.list_checks()[0], fetch=blocked,
+            now=NOW + timedelta(hours=1),
+        )
+        self.assertEqual(result["status"], "blocked")
+        saved = sentinel.list_checks()[0]
+        self.assertEqual(saved["last_value"], "19,99 €")
+        self.assertEqual(saved["price_cents"], 1999)
+        self.assertEqual(saved["failed_reads"], 1)
+        self.assertEqual(self.messages, [])
+
+    def test_missing_price_keeps_the_saved_price(self):
+        self.add_price()
+        self.feed("19,99 €")
+        self.messages.clear()
+        result = self.feed(None, hours=1)
+        self.assertEqual(result["status"], "missing")
+        saved = sentinel.list_checks()[0]
+        self.assertEqual(saved["price_cents"], 1999)
+        self.assertIn("prezzo", saved["last_error"])
+        self.assertEqual(self.messages, [])
+
+    def test_warning_after_three_failed_checks_only_once(self):
+        self.add_price()
+        self.feed("19,99 €")
+        self.messages.clear()
+        for hour in (1, 2):
+            self.feed(None, hours=hour)
+        self.assertEqual(self.messages, [])
+        self.feed(None, hours=3)
+        self.assertEqual(len(self.messages), 2)
+        self.assertIn(
+            "Sentinella Cuffie: non riesco a leggere il prezzo da 3 controlli",
+            self.messages[0][2],
+        )
+        self.feed(None, hours=4)
+        self.assertEqual(len(self.messages), 2)
+
+    def test_recovery_after_failures_sends_one_message(self):
+        self.add_price()
+        self.feed("19,99 €")
+        for hour in (1, 2, 3):
+            self.feed(None, hours=hour)
+        self.messages.clear()
+        result = self.feed("19,99 €", hours=4)
+        self.assertEqual(result["status"], "same")
+        self.assertEqual(len(self.messages), 2)
+        self.assertIn("di nuovo leggo il prezzo", self.messages[0][2])
+        saved = sentinel.list_checks()[0]
+        self.assertEqual(saved["failed_reads"], 0)
+        self.assertFalse(saved["failure_notified"])
+
+    def test_amazon_telegram_add_mentions_the_price_mode(self):
+        reply = sentinel.telegram_reply(
+            f"/sentinella aggiungi Cuffie | {AMAZON_URL} |  | 30"
+        )
+        self.assertIn("leggo il prezzo", reply)
+        listing = sentinel.list_text()
+        self.assertIn("Cuffie", listing)
+        self.assertIn("ogni 30 min", listing)
+
+
 if __name__ == "__main__":
     unittest.main()

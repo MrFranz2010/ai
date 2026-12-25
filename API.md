@@ -74,4 +74,9 @@ Le sentinelle si gestiscono con la sessione dell'app web, non con la chiave API:
 accetta `{"action": "add"}`, `remove`, `toggle` o `check`. Gli stessi comandi
 sono disponibili sul bot Telegram con `/sentinelle` e `/sentinella`.
 
+Il campo `kind` vale `price` per le sentinelle dei prezzi (predefinito sugli
+indirizzi Amazon) e `value` per le altre. Con `price` la sentinella salva il
+prezzo in `price_cents`, avvisa solo quando scende e non tocca il prezzo salvato
+se la pagina è bloccata o senza prezzo.
+
 Il controllo del desktop non fa parte del server: vive nella dock.

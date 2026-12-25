@@ -776,12 +776,14 @@ configurazione:
   numero confronta il testo che segue. Lasciandolo vuoto confronta l'intera
   pagina;
 - **ogni quanti minuti**: da 5 minuti a 7 giorni, valore predefinito 60 minuti.
+- **tipo**: `price` per i prezzi, `value` per tutto il resto. Un indirizzo
+  Amazon sceglie da solo `price`.
 
 Un thread controlla le pagine scadute ogni 30 secondi. Il primo giro salva il
-valore di partenza senza avvisare; poi NOKK manda **un messaggio solo quando il
-valore cambia**, mai a ogni giro. Timeout, pagina irraggiungibile o testo non
-trovato finiscono in `last_error` senza messaggi. La Sentinella si può spegnere
-e riaccendere con `/sentinella spegni` e `/sentinella accendi`.
+valore di partenza; poi NOKK manda **un messaggio solo quando il valore
+cambia**, mai a ogni giro. Timeout, pagina irraggiungibile o testo non trovato
+finiscono in `last_error` senza messaggi. La Sentinella si può spegnere e
+riaccendere con `/sentinella spegni` e `/sentinella accendi`.
 
 Esempio:
 
@@ -789,12 +791,36 @@ Esempio:
 /sentinella aggiungi Prezzo cuffie | https://example.com/cuffie | Prezzo | 120
 ```
 
+#### Sentinella dei prezzi Amazon
+
+Con un link Amazon (per esempio `https://www.amazon.it/dp/...`) la sentinella
+legge il prezzo del prodotto e avvisa **solo quando scende**:
+
+- legge il formato italiano (`19,99 €`, `€ 19,99`, `1.299,00 €`, `7 €`) e
+  ignora il prezzo barrato e il «Prezzo consigliato»;
+- il primo controllo salva il prezzo e manda «Sentinella aggiunta: Nome,
+  prezzo attuale 19,99 €». Non è un ribasso;
+- se il prezzo resta uguale o sale non manda niente: aggiorna solo il prezzo
+  salvato;
+- se il prezzo scende manda un messaggio con prezzo prima, prezzo adesso e
+  risparmio;
+- captcha, pagina «Qualcosa è andato storto» o prezzo assente **non** cambiano
+  il prezzo salvato, quindi non arriva nessun falso ribasso. Dopo tre letture
+  fallite di fila arriva un solo avviso, poi la sentinella riprova al giro
+  dopo; quando torna a leggere manda un messaggio di ripresa;
+- le richieste usano header da browser normale (`User-Agent`, `Accept-Language:
+  it-IT`) e c'è una pausa di due secondi tra una pagina e l'altra.
+
+```
+/sentinella aggiungi Cuffie | https://www.amazon.it/dp/B0C1234567 |  | 60
+```
+
 Le stesse azioni sono disponibili via HTTP, con la sessione dell'app web:
 
 | Metodo | Percorso | Corpo |
 | --- | --- | --- |
 | GET | `/api/sentinels` | — (elenco, stato e limiti) |
-| POST | `/api/sentinels` | `{"action": "add", "name": "...", "url": "https://...", "match": "Prezzo", "interval_minutes": 60}` |
+| POST | `/api/sentinels` | `{"action": "add", "name": "...", "url": "https://...", "match": "Prezzo", "kind": "value", "interval_minutes": 60}` |
 | POST | `/api/sentinels` | `{"action": "remove", "id": "<numero o id>"}` |
 | POST | `/api/sentinels` | `{"action": "toggle", "enabled": false}` |
 | POST | `/api/sentinels` | `{"action": "check", "id": "<numero o id>"}` |
