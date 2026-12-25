@@ -386,6 +386,25 @@ class TelegramWorkspaceTests(WorkspaceTestCase):
         ))
         self.assertIn("Spiega", nokk_workspace.telegram_reply("/prompt-lista", NOW))
 
+    def test_promemoria_commands(self):
+        reply = nokk_workspace.telegram_reply(
+            "/promemoria Riunione domani alle 10", NOW
+        )
+        self.assertIn("Promemoria salvato", reply)
+        listing = nokk_workspace.telegram_reply("/promemoria", NOW)
+        self.assertIn("Riunione", listing)
+        removed = nokk_workspace.telegram_reply("/promemoria rimuovi 3", NOW)
+        self.assertIn("rimosso", removed)
+        self.assertIn("Riunione", removed)
+        titles = [task.get("title") for task in nokk_workspace._reminder_rows()]
+        self.assertNotIn("Riunione", titles)
+
+    def test_liste_command(self):
+        self.note(title="Nota di prova")
+        reply = nokk_workspace.telegram_reply("/liste", NOW)
+        self.assertIn("Liste", reply)
+        self.assertIn("Nota di prova", reply)
+
     def test_deadlines_command_and_passthrough(self):
         self.assertIn("Compito di italiano", nokk_workspace.telegram_reply("/scadenze", NOW))
         self.assertIsNone(nokk_workspace.telegram_reply("ciao NOKK", NOW))

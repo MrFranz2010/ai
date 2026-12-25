@@ -760,6 +760,9 @@ come prima e scrive solo una riga nel log.
 | `/sentinella rimuovi <numero>` | Toglie un controllo |
 | `/sentinella controlla` | Controlla subito tutte le sentinelle |
 | `/sentinella accendi` / `spegni` | Accende o ferma i controlli periodici |
+| `/promemoria Testo data ora` | Aggiunge un promemoria; senza argomenti li elenca |
+| `/promemoria rimuovi <numero>` | Toglie un promemoria |
+| `/liste` | Mostra liste e cose salvate |
 | `/prova` | Manda un messaggio di prova dal bot |
 
 Restano attivi anche i comandi già presenti (`/briefing`, `/oggi`, `/compiti`,

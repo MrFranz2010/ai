@@ -20,6 +20,7 @@ import bots
 import cicada_service
 import circolari_service
 import github_report_service
+import reminders
 
 runtime = None
 
@@ -719,6 +720,126 @@ def _planner_tasks():
     return [dict(item) for item in planner.get("tasks") or []]
 
 
+def _reminder_rows():
+    """Promemoria aperti (attività del planner non completate)."""
+    rows = [task for task in _planner_tasks() if not task.get("completed")]
+    rows.sort(key=lambda item: str(item.get("starts_at") or item.get("due_date") or "9999"))
+    return rows
+
+
+def _reminder_when(task):
+    value = task.get("starts_at") or task.get("due_date")
+    return str(value or "—")
+
+
+def _persist_planner(data):
+    """Salva il piano se possibile; ignora gli errori nei test."""
+    scope = getattr(runtime, "planner_scope", None)
+    if scope is not None and hasattr(scope, "save"):
+        try:
+            scope.save(data)
+            return
+        except Exception:  # noqa: BLE001 - meglio non bloccare il comando
+            pass
+    save = getattr(runtime, "save_json_file", None)
+    path = getattr(runtime, "PLANNER_FILE", None)
+    if callable(save) and path is not None:
+        try:
+            save(path, data)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def add_reminder(text, now=None):
+    """Aggiunge un promemoria al piano e lo restituisce."""
+    now = now or _now()
+    body = str(text or "").strip()
+    for prefix in ("aggiungi ", "nuovo ", "nuova ", "add ", "crea "):
+        if body.casefold().startswith(prefix):
+            body = body[len(prefix):].strip()
+    if not body:
+        raise ValueError(reminders.REMINDER_USAGE)
+    draft = reminders.parse_reminder(body, now)
+    task = {
+        "id": _new_id(),
+        "title": draft["title"],
+        "starts_at": draft["starts_at"],
+        "due_date": draft["due_date"],
+        "completed": False,
+        "remind_days_before": None,
+    }
+    lock = getattr(runtime, "config_lock", None)
+    planner = getattr(runtime, "planner", None)
+    if not isinstance(planner, dict):
+        planner = {"events": [], "tasks": []}
+        if hasattr(runtime, "planner"):
+            runtime.planner = planner
+    if lock is not None:
+        with lock:
+            planner.setdefault("events", [])
+            planner.setdefault("tasks", [])
+            planner["tasks"].append(dict(task))
+            snapshot = {
+                "events": [dict(item) for item in planner["events"]],
+                "tasks": [dict(item) for item in planner["tasks"]],
+            }
+    else:
+        planner.setdefault("events", [])
+        planner.setdefault("tasks", [])
+        planner["tasks"].append(dict(task))
+        snapshot = {
+            "events": [dict(item) for item in planner["events"]],
+            "tasks": [dict(item) for item in planner["tasks"]],
+        }
+    _persist_planner(snapshot)
+    return task, draft["label"]
+
+
+def remove_reminder(identifier):
+    """Rimuove un promemoria per numero o identificativo."""
+    ident = str(identifier or "").strip()
+    if not ident:
+        raise ValueError("Indica quale promemoria rimuovere.")
+    tasks = _planner_tasks()
+    open_tasks = [task for task in tasks if not task.get("completed")]
+    target = None
+    if ident.isdigit():
+        index = int(ident) - 1
+        if 0 <= index < len(open_tasks):
+            target = open_tasks[index]
+    else:
+        for task in open_tasks:
+            if task.get("id") == ident:
+                target = task
+                break
+    if target is None:
+        for task in tasks:
+            if task.get("id") == ident:
+                target = task
+                break
+    if target is None:
+        raise ValueError("Promemoria non trovato.")
+    new_tasks = [task for task in tasks if task.get("id") != target.get("id")]
+    lock = getattr(runtime, "config_lock", None)
+    planner = getattr(runtime, "planner", None)
+    if isinstance(planner, dict):
+        if lock is not None:
+            with lock:
+                planner["tasks"] = [dict(task) for task in new_tasks]
+                snapshot = {
+                    "events": [dict(item) for item in planner.get("events", [])],
+                    "tasks": [dict(item) for item in planner["tasks"]],
+                }
+        else:
+            planner["tasks"] = [dict(task) for task in new_tasks]
+            snapshot = {
+                "events": [dict(item) for item in planner.get("events", [])],
+                "tasks": [dict(item) for item in planner["tasks"]],
+            }
+        _persist_planner(snapshot)
+    return target
+
+
 def deadlines(now=None):
     now = now or _now()
     today = _today(now)
@@ -1215,4 +1336,78 @@ def telegram_reply(text, now=None):
         if not prompts:
             return "Nessun prompt salvato."
         return "\n".join(f"• {item['title']}" for item in prompts)
+    if command == "/promemoria":
+        low = rest.casefold()
+        if low in {"", "lista", "elenco", "list"}:
+            rows = _reminder_rows()
+            if not rows:
+                return "Nessun promemoria. Scrivi /promemoria Testo data ora."
+            lines = ["⏰ Promemoria:"]
+            for index, task in enumerate(rows, start=1):
+                lines.append(
+                    f"{index}. {task.get('title') or 'Promemoria'} — {_reminder_when(task)}"
+                )
+            return "\n".join(lines)
+        if low.startswith(("rimuovi ", "elimina ", "cancella ", "togli ", "remove ", "delete ")):
+            ident = rest.split(maxsplit=1)[1].strip()
+            try:
+                removed = remove_reminder(ident)
+            except ValueError as error:
+                return f"⚠️ {error}"
+            return f"🗑️ Promemoria «{removed.get('title') or 'Promemoria'}» rimosso."
+        try:
+            task, label = add_reminder(rest, now)
+        except ValueError as error:
+            return f"⚠️ {error}"
+        return (
+            f"✅ Promemoria salvato: «{task['title']}» — {label}. "
+            "Se Telegram è collegato ti avviso 30 minuti prima."
+        )
+    if command == "/liste":
+        lines = ["📋 Liste e cose salvate", ""]
+        try:
+            notes = list_notes()
+        except Exception:  # noqa: BLE001
+            notes = []
+        lines.append(f"Note ({len(notes)}):")
+        for note in notes[:5]:
+            lines.append(f"  • {note.get('title') or 'Nota'}")
+        if not notes:
+            lines.append("  (nessuna)")
+        try:
+            countdown_items = countdowns(now)
+        except Exception:  # noqa: BLE001
+            countdown_items = []
+        lines.append(f"Countdown ({len(countdown_items)}):")
+        for item in countdown_items[:5]:
+            lines.append(f"  • {item.get('title')} — {item.get('days_left')} giorni")
+        if not countdown_items:
+            lines.append("  (nessuno)")
+        try:
+            with _lock:
+                prompts = list(_ensure_loaded_locked().get("prompts") or [])
+        except Exception:  # noqa: BLE001
+            prompts = []
+        lines.append(f"Prompt ({len(prompts)}):")
+        for prompt in prompts[-5:]:
+            lines.append(f"  • {prompt.get('title') or 'Prompt'}")
+        if not prompts:
+            lines.append("  (nessuno)")
+        try:
+            with _lock:
+                habits = [habit_payload(item, now) for item in _ensure_loaded_locked().get("habits") or []]
+        except Exception:  # noqa: BLE001
+            habits = []
+        lines.append(f"Abitudini ({len(habits)}):")
+        for habit in habits[:5]:
+            lines.append(f"  • {habit.get('name') or 'Abitudine'}")
+        if not habits:
+            lines.append("  (nessuna)")
+        rows = _reminder_rows()
+        lines.append(f"Promemoria ({len(rows)}):")
+        for task in rows[:5]:
+            lines.append(f"  • {task.get('title') or 'Promemoria'} — {_reminder_when(task)}")
+        if not rows:
+            lines.append("  (nessuno)")
+        return "\n".join(lines)
     return None

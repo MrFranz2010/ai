@@ -438,7 +438,12 @@ def _without_struck(source):
         while changed:
             changed = False
             for match in _SPAN_OPEN.finditer(source):
-                if marker not in match.group(1).casefold().split():
+                classes = match.group(1).casefold().split()
+                struck = (
+                    marker in classes
+                    or 'data-a-strike' in match.group(0).casefold()
+                )
+                if not struck:
                     continue
                 bounds = _element_bounds(source, match.start())
                 if bounds is None:
@@ -471,6 +476,8 @@ def _price_candidates(source):
         if "a-price" not in classes:
             continue
         if any(marker in classes for marker in _STRUCK_CLASSES):
+            continue
+        if 'data-a-strike' in match.group(0).casefold():
             continue
         bounds = _element_bounds(source, match.start())
         if bounds is None:
