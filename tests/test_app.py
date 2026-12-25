@@ -3397,7 +3397,8 @@ class TelegramFormattingTests(unittest.TestCase):
                 "briefing", "oggi", "orario", "data", "compiti", "nuova",
                 "pipeline", "scegli", "nota", "focus", "digest",
                 "musica", "circolari", "github",
-                "stato", "sentinelle", "sentinella", "prova",
+                "stato", "sentinelle", "sentinella", "manda", "ricevuti",
+                "contatti", "prova",
             ],
         )
         for item in payload["commands"]:

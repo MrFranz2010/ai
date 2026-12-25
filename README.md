@@ -731,6 +731,60 @@ curl -X POST http://127.0.0.1:8000/api/sentinels \
   -d '{"action":"add","name":"Prezzo","url":"https://example.com","match":"Prezzo","interval_minutes":60}'
 ```
 
+### Mandare cose tra utenti NOKK
+
+Due profili NOKK possono scambiarsi note, link e file piccoli con lo stesso
+bot Telegram. Non serve un altro bot e non si usa nessun servizio a pagamento.
+
+Come collegare due utenti:
+
+1. Usa **lo stesso token** del bot in tutti i profili NOKK (stesso PC), in
+   **Impostazioni → Telegram** di ciascun profilo. Con lo stesso bot il server
+   interroga Telegram una volta sola e smista le chat al profilo giusto.
+2. In ogni profilo, nella pagina **Impostazioni → Telegram**, premi «Genera
+   codice» e manda al bot `/pair <codice>` dalla chat di quella persona.
+3. Ogni chat compare in `/contatti`: è la rubrica dei profili collegati. Chi non
+   ha collegato la chat non vede la rubrica e non può ricevere nulla.
+
+Comandi:
+
+| Comando | Cosa fa |
+| --- | --- |
+| `/contatti` | Profili collegati e loro codice breve |
+| `/manda <nome o codice> <testo>` | Manda una nota o un link |
+| `/manda <nome o codice>` con un file | Manda un file fino a 5 MB, oppure rispondi con il comando a un messaggio che contiene il file |
+| `/ricevuti` | Cosa hai ricevuto, con mittente e data |
+| `/ricevuti cancella <numero>` | Toglie una voce |
+
+Esempi:
+
+```
+/manda bruno Comprare il pane
+/manda bruno https://example.com/pagina
+/manda anna            (rispondendo a un PDF)
+/ricevuti cancella 2
+```
+
+Regole e limiti:
+
+- solo chat private già collegate con `/pair`: niente gruppi e niente chat
+  sconosciute; se il nome non esiste o è ambiguo il bot lo dice e non manda
+  nulla (in quel caso si usa il codice di `/contatti`);
+- un file non può superare **5 MB** e un messaggio **4000 caratteri**;
+- al massimo **5 invii al minuto** per profilo, per non fare spam;
+- si accetta anche il comando scritto nella didascalia di un file o come
+  risposta a un file già inviato al bot.
+
+Il destinatario riceve un messaggio con il nome di chi lo ha mandato. Lo stesso
+contenuto viene salvato nel suo profilo, in `ricevuti.json` accanto alla
+configurazione (per gli altri profili `users/<nome>/ricevuti.json`): così resta
+anche se la chat di Telegram viene cancellata. Il file è protetto come gli
+altri dati personali del profilo.
+
+**Privacy:** le note e i file passano dai server di Telegram, che li conservano
+nella chat. Non usare questo scambio per password, chiavi o dati sensibili.
+Serve anche che il destinatario abbia avviato quel bot almeno una volta.
+
 ## Note sulla cronologia chat
 
 Sono supportate fino a 100 chat, con fino a 500 messaggi testuali per chat. Gli

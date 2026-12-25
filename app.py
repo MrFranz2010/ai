@@ -84,6 +84,7 @@ from claude_plugins import PluginError, load_claude_plugins, normalize_claude_pl
 import plugin_store
 import repository_reader
 import sentinel
+import telegram_transfer
 from plugin_store import (
     PluginStoreError,
     install_plugin,
@@ -432,6 +433,9 @@ TELEGRAM_BOT_COMMANDS = (
     {"command": "stato", "description": "Stato di NOKK e della Sentinella"},
     {"command": "sentinelle", "description": "Elenco dei controlli Sentinella"},
     {"command": "sentinella", "description": "Aggiungi, rimuovi o ferma una sentinella"},
+    {"command": "manda", "description": "Manda una nota, un link o un file a un altro utente"},
+    {"command": "ricevuti", "description": "Cose ricevute da altri utenti NOKK"},
+    {"command": "contatti", "description": "Utenti NOKK collegati e loro codice"},
     {"command": "prova", "description": "Messaggio di prova dal bot"},
 )
 TELEGRAM_WEEKDAYS = (
@@ -4409,6 +4413,9 @@ def _handle_telegram_update(update):
     chat = message.get("chat")
     sender = message.get("from")
     text = message.get("text")
+    if not isinstance(text, str) or not text.strip():
+        # Un file allegato porta il comando nella didascalia.
+        text = message.get("caption")
     if (
         not isinstance(chat, dict)
         or chat.get("type") != "private"
@@ -4474,6 +4481,10 @@ def _handle_telegram_update(update):
     sentinel_reply = sentinel.telegram_reply(text)
     if sentinel_reply is not None:
         _send_telegram_message(bot["token"], chat["id"], sentinel_reply)
+        return
+    transfer_reply = telegram_transfer.telegram_reply(message, bot["token"])
+    if transfer_reply is not None:
+        _send_telegram_message(bot["token"], chat["id"], transfer_reply)
         return
 
     command = text.strip().split(maxsplit=1)[0].split("@", 1)[0].casefold()

@@ -18,6 +18,7 @@ import app
 import daily_briefing
 import sentinel
 import shared_memory
+import telegram_transfer
 from shared_memory import validate_memories
 
 
@@ -261,6 +262,7 @@ shared_memory.install(
 app.fcm_push.install(app, app.AppHandler)
 daily_briefing.install(app, app.AppHandler)
 sentinel.install(app, app.AppHandler)
+telegram_transfer.install(app)
 
 
 class LocalAppHandler(app.AppHandler):

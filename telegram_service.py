@@ -10,6 +10,7 @@ from urllib.request import Request, urlopen
 import circolari_service
 import github_report_service
 import personal_data
+import telegram_transfer
 
 runtime = None
 
@@ -118,12 +119,26 @@ def _telegram_reminder_loop(stop_event):
         stop_event.wait(20)
 
 
+def _telegram_update_user(update, fallback):
+    """Profilo NOKK della chat che ha scritto, se la chat è collegata."""
+    message = update.get("message") if isinstance(update, dict) else None
+    chat = message.get("chat") if isinstance(message, dict) else None
+    chat_id = chat.get("id") if isinstance(chat, dict) else None
+    if not isinstance(chat_id, int) or isinstance(chat_id, bool):
+        return fallback
+    owner = telegram_transfer.chat_owner(chat_id)
+    if owner is None:
+        return fallback
+    return "" if owner.get("server") else owner.get("username") or fallback
+
+
 def _telegram_poll_loop(stop_event):
     published = {}
     while not stop_event.is_set():
         runtime._wait_while_paused(stop_event)
         if stop_event.is_set():
             return
+        seen_tokens = set()
         for username in personal_data.background_users():
             if stop_event.is_set():
                 return
@@ -133,9 +148,14 @@ def _telegram_poll_loop(stop_event):
                 token = active_config["token"]
                 if not token:
                     continue
-                if published.get(username) != token:
+                # Lo stesso bot si interroga una volta sola: le chat di ogni
+                # profilo vengono poi smistate dal loro id.
+                if token in seen_tokens:
+                    continue
+                seen_tokens.add(token)
+                if published.get(token) != token:
                     runtime.publish_telegram_commands(token)
-                    published[username] = token
+                    published[token] = token
                 try:
                     updates = runtime.telegram_api_call(
                         token,
@@ -176,7 +196,12 @@ def _telegram_poll_loop(stop_event):
                                     )
                                     break
                                 runtime.telegram_config.update(advanced)
-                        runtime._handle_telegram_update(update)
+                        owner = _telegram_update_user(update, username)
+                        if owner == username:
+                            runtime._handle_telegram_update(update)
+                        else:
+                            with personal_data.user_context(owner):
+                                runtime._handle_telegram_update(update)
                 except RuntimeError as error:
                     if not stop_event.is_set():
                         print(f"Telegram ({username or 'server'}): {error}")
