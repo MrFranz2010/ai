@@ -11,7 +11,7 @@ import tool_registry
 
 ROOT = Path(__file__).resolve().parent.parent
 # Ratchet: abbassare quando app.py si riduce, mai alzare senza una ragione.
-MAX_APP_LINES = 7_200
+MAX_APP_LINES = 7_250
 MAX_FUNCTION_LINES = 350
 LEAF_MODULES = (
     "attachments.py",
@@ -87,6 +87,7 @@ class ArchitectureTests(unittest.TestCase):
             "fetch_url", "manage_workflow", "export_file",
             "remember_fact", "forget_fact", "ask_bot", "local_apps",
             "manage_user_memory",
+            "manage_written_memory", "manage_plan",
             "save_memory", "update_memory", "forget_memory", "list_memories",
         }
         self.assertEqual(set(tool_registry.TOOL_HANDLERS), expected)

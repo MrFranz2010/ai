@@ -851,6 +851,53 @@ APP_TOOLS = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "manage_written_memory",
+        "description": (
+            "Legge o aggiorna la memoria scritta persistente di NOKK: decisioni, "
+            "preferenze di Franz e lavoro già fatto. Usalo per salvare ciò che "
+            "hai deciso o fatto, così resta disponibile nelle conversazioni "
+            "successive. Azioni: read, write (sovrascrive), append (aggiunge)."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "description": "read, write o append.",
+                },
+                "text": {
+                    "type": "string",
+                    "description": "Testo da salvare o aggiungere.",
+                },
+            },
+            "required": ["action"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "manage_plan",
+        "description": (
+            "Legge o salva il piano breve per un lavoro grosso. Per i lavori "
+            "veri proponi prima un piano, salvalo con write e seguilo passo "
+            "passo; per le richieste piccole non usarlo. Azioni: read, write, clear."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "description": "read, write o clear.",
+                },
+                "text": {
+                    "type": "string",
+                    "description": "Piano breve da salvare.",
+                },
+            },
+            "required": ["action"],
+            "additionalProperties": False,
+        },
+    },
 ]
 SELF_UPDATE_TOOLS = [
     {

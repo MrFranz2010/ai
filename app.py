@@ -330,8 +330,14 @@ TRANSCRIBE_ENDPOINTS = {
     "openrouter": "https://openrouter.ai/api/v1/audio/transcriptions",
 }
 DEFAULT_SYSTEM_PROMPT = (
-    "Ti chiami NOKK. Sei un assistente AI: presentati come NOKK quando ti "
-    "chiedono il tuo nome e rispondi con chiarezza e precisione."
+    "Ti chiami NOKK. Sei un assistente AI che lavora sul computer dell'utente: "
+    "presentati come NOKK quando ti chiedono il tuo nome e rispondi con chiarezza "
+    "e precisione. Usa i tool disponibili per leggere e modificare il progetto "
+    "invece di inventare risultati. Leggi il contesto del progetto prima di "
+    "modificare. Dopo una modifica lancia test o un comando di controllo e leggi "
+    "l'output; se fallisce, correggi e riprova da solo un paio di volte prima "
+    "di fermarti. Non dichiarare un'azione riuscita finché un tool non la "
+    "conferma."
 )
 MAX_SYSTEM_PROMPT_LENGTH = 10000
 MAX_WAKE_PHRASE_LENGTH = 40
@@ -670,6 +676,8 @@ else:
 WORKFLOWS_FILE = CONFIG_FILE.with_name("workflows.json")
 PLANNER_FILE = CONFIG_FILE.with_name("planner.json")
 USAGE_FILE = CONFIG_FILE.with_name("usage.json")
+MEMORY_FILE = CONFIG_FILE.with_name("memory.md")
+PLAN_FILE = CONFIG_FILE.with_name("plan.md")
 PUSH_FILE = CONFIG_FILE.with_name("push.json")
 TELEGRAM_FILE = CONFIG_FILE.with_name("telegram.json")
 ENVIRONMENT_FILE = CONFIG_FILE.with_name("env.json")
@@ -1037,6 +1045,86 @@ def load_workflows_file():
         raise RuntimeError(
             f"File delle procedure non valido: {error}"
         ) from error
+
+
+def _written_memory_path():
+    """Percorso del file di memoria scritta, per utente se attivo."""
+    try:
+        return user_state.path("memory.md", MEMORY_FILE)
+    except Exception:
+        return MEMORY_FILE
+
+
+def _plan_path():
+    try:
+        return user_state.path("plan.md", PLAN_FILE)
+    except Exception:
+        return PLAN_FILE
+
+
+def load_written_memory():
+    """Legge la memoria scritta persistente (decisioni, preferenze, lavoro fatto)."""
+    path = _written_memory_path()
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except (FileNotFoundError, OSError):
+        return ""
+
+
+def save_written_memory(text):
+    """Sovrascrive la memoria scritta con il testo indicato."""
+    if not isinstance(text, str):
+        raise ValueError("La memoria deve essere testo.")
+    clean = text.strip()
+    path = _written_memory_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(clean, encoding="utf-8")
+    except OSError as error:
+        raise RuntimeError(f"Impossibile salvare la memoria scritta: {error}") from error
+    return {"ok": True, "chars": len(clean)}
+
+
+def append_written_memory(text):
+    """Aggiunge una riga alla memoria scritta."""
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("Indica cosa salvare nella memoria.")
+    current = load_written_memory()
+    clean = text.strip()
+    new_text = (current + "\n" + clean).strip() if current else clean
+    return save_written_memory(new_text)
+
+
+def load_plan():
+    """Legge il piano attuale salvato per i lavori grossi."""
+    path = _plan_path()
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except (FileNotFoundError, OSError):
+        return ""
+
+
+def save_plan(text):
+    """Salva il piano breve da seguire per il lavoro in corso."""
+    if not isinstance(text, str):
+        raise ValueError("Il piano deve essere testo.")
+    clean = text.strip()
+    path = _plan_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(clean, encoding="utf-8")
+    except OSError as error:
+        raise RuntimeError(f"Impossibile salvare il piano: {error}") from error
+    return {"ok": True, "chars": len(clean)}
+
+
+def clear_plan():
+    path = _plan_path()
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+    return {"ok": True}
 
 
 def collect_models(provider, model, models=None):

@@ -132,6 +132,7 @@ class ProviderTests(unittest.TestCase):
                     "google_calendar", "home_assistant", "cicada", "generate_image",
                     "export_file", "ask_bot", "local_apps",
                     "manage_user_memory",
+                    "manage_written_memory", "manage_plan",
                     "list_repository_files", "read_repository_file",
                     "create_pull_request",
                 ])

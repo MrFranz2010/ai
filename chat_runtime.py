@@ -98,6 +98,10 @@ def _build_chat_context(runtime, messages, active_config, mode):
             "because a single command stops after "
             f"{runtime.COMMAND_TIMEOUT_SECONDS} seconds. Read the log to check that a "
             "server actually started. "
+            "After changing code or files, run the relevant tests or a control "
+            "command and read its output; if it fails, fix and retry up to two "
+            "times before stopping. Never claim a change succeeded without "
+            "checking. "
             + (
                 "Approval mode is fully automatic: every command runs "
                 "immediately without confirmation, so state effects clearly "
@@ -179,6 +183,12 @@ def _build_chat_context(runtime, messages, active_config, mode):
             "require login. Cite the page URL when you use its content."
         )
         app_prompt += (
+            " For big jobs, propose a short plan first, save it with manage_plan "
+            "and follow it step by step; small requests stay direct. Update the "
+            "written memory with manage_written_memory when you make a durable "
+            "decision or finish work, so the next conversation knows what was done."
+        )
+        app_prompt += (
             " You can use web_search to look up current or external information "
             "on the web. It uses DuckDuckGo and falls back to Bing without an "
             "API key, plus optionally Exa or Tavily when configured. Cite the "
@@ -248,10 +258,33 @@ def _build_chat_context(runtime, messages, active_config, mode):
         if active_config.get("app_tools_enabled", True)
         else ""
     )
+    written_memory_context = ""
+    try:
+        written_memory = runtime.load_written_memory()
+    except Exception:
+        written_memory = ""
+    if written_memory:
+        written_memory_context = (
+            "Memoria scritta persistente di NOKK (decisioni, preferenze di Franz, "
+            "lavoro già fatto). Usala come contesto e aggiornala con "
+            "manage_written_memory quando decidi o fai qualcosa di duraturo:\n"
+            + written_memory
+        )
+    plan_context = ""
+    try:
+        plan = runtime.load_plan()
+    except Exception:
+        plan = ""
+    if plan:
+        plan_context = (
+            "Piano attuale da seguire per il lavoro in corso. Rispettalo e "
+            "aggiornalo con manage_plan se cambia:\n" + plan
+        )
     system_prompt = "\n\n".join(
         part for part in (
             system_prompt, runtime.build_current_datetime_context(),
-            self_awareness, habits_context,
+            self_awareness, habits_context, written_memory_context,
+            plan_context,
         ) if part
     )
     return {

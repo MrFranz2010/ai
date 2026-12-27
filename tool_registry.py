@@ -439,6 +439,30 @@ def _tool_manage_user_memory(runtime, arguments, user_text):
     return runtime.manage_user_memory(arguments)
 
 
+@_tool("manage_written_memory")
+def _tool_manage_written_memory(runtime, arguments, user_text):
+    action = arguments.get("action")
+    if action == "read":
+        return {"memory": runtime.load_written_memory()}
+    if action == "write":
+        return runtime.save_written_memory(arguments.get("text", ""))
+    if action == "append":
+        return runtime.append_written_memory(arguments.get("text", ""))
+    raise ValueError("Azione memoria scritta non valida: usa read, write o append.")
+
+
+@_tool("manage_plan")
+def _tool_manage_plan(runtime, arguments, user_text):
+    action = arguments.get("action")
+    if action == "read":
+        return {"plan": runtime.load_plan()}
+    if action == "write":
+        return runtime.save_plan(arguments.get("text", ""))
+    if action == "clear":
+        return runtime.clear_plan()
+    raise ValueError("Azione piano non valida: usa read, write o clear.")
+
+
 def execute_app_tool(runtime, name, arguments, user_text=None):
     if not isinstance(arguments, dict):
         raise ValueError("Argomenti dello strumento non validi.")
