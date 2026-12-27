@@ -7,9 +7,11 @@ lookup dinamici usati dai test e dai punti di estensione.
 import json
 import re
 
+import background_runner
 import bots
 import cicada_service
 import local_apps_service
+import local_files
 import personal_data
 import shared_memory
 import tool_text
@@ -461,6 +463,51 @@ def _tool_manage_plan(runtime, arguments, user_text):
     if action == "clear":
         return runtime.clear_plan()
     raise ValueError("Azione piano non valida: usa read, write o clear.")
+
+
+@_tool("list_local_files")
+def _tool_list_local_files(runtime, arguments, user_text):
+    workspace = getattr(runtime, "_current_workspace", None)
+    if not workspace:
+        with runtime.config_lock:
+            workspace = runtime.config.get("workspace", str(runtime.APP_DIR))
+    return local_files.list_local_files(
+        arguments.get("directory", ""), workspace=workspace,
+    )
+
+
+@_tool("read_local_file")
+def _tool_read_local_file(runtime, arguments, user_text):
+    workspace = getattr(runtime, "_current_workspace", None)
+    if not workspace:
+        with runtime.config_lock:
+            workspace = runtime.config.get("workspace", str(runtime.APP_DIR))
+    return local_files.read_local_file(
+        arguments.get("path", ""), workspace=workspace,
+    )
+
+
+@_tool("build_local_file_index")
+def _tool_build_local_file_index(runtime, arguments, user_text):
+    workspace = getattr(runtime, "_current_workspace", None)
+    if not workspace:
+        with runtime.config_lock:
+            workspace = runtime.config.get("workspace", str(runtime.APP_DIR))
+    return local_files.build_local_index(workspace=workspace)
+
+
+@_tool("run_background_task")
+def _tool_run_background_task(runtime, arguments, user_text):
+    workspace = getattr(runtime, "_current_workspace", None)
+    if not workspace:
+        with runtime.config_lock:
+            workspace = runtime.config.get("workspace", str(runtime.APP_DIR))
+    return background_runner.start_background_command(
+        runtime,
+        arguments.get("command", ""),
+        workspace,
+        notify=arguments.get("notify", True) is not False,
+    )
 
 
 def execute_app_tool(runtime, name, arguments, user_text=None):

@@ -133,6 +133,8 @@ class ProviderTests(unittest.TestCase):
                     "export_file", "ask_bot", "local_apps",
                     "manage_user_memory",
                     "manage_written_memory", "manage_plan",
+                    "list_local_files", "read_local_file", "build_local_file_index",
+                    "run_background_task",
                     "list_repository_files", "read_repository_file",
                     "create_pull_request",
                 ])

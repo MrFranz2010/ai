@@ -898,6 +898,76 @@ APP_TOOLS = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "list_local_files",
+        "description": (
+            "Elenca file e cartelle della cartella di lavoro dell'utente "
+            "(documenti e note sul PC). Usalo per fare l'indice dei file "
+            "locali prima di rispondere su ciò che l'utente ha scritto."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "directory": {
+                    "type": "string",
+                    "description": "Cartella relativa alla cartella di lavoro; vuoto per la radice.",
+                },
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "read_local_file",
+        "description": (
+            "Legge un file di testo locale (note, documenti) dalla cartella "
+            "di lavoro. Usalo per rispondere su ciò che l'utente ha scritto."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Percorso del file (relativo o assoluto dentro la cartella di lavoro).",
+                },
+            },
+            "required": ["path"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "build_local_file_index",
+        "description": (
+            "Costruisce un indice dei file di testo presenti nella cartella "
+            "di lavoro. Usalo per avere una panoramica dei documenti locali."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "run_background_task",
+        "description": (
+            "Avvia un comando lungo in background e avvisa l'utente su Telegram "
+            "quando ha finito. Usalo per compiti che richiedono molto tempo."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "command": {
+                    "type": "string",
+                    "description": "Comando da eseguire in background.",
+                },
+                "notify": {
+                    "type": "boolean",
+                    "description": "Se true (default), avvisa su Telegram a fine."
+                },
+            },
+            "required": ["command"],
+            "additionalProperties": False,
+        },
+    },
 ]
 SELF_UPDATE_TOOLS = [
     {

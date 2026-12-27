@@ -105,7 +105,11 @@ def _build_chat_context(runtime, messages, active_config, mode):
             + (
                 "Approval mode is fully automatic: every command runs "
                 "immediately without confirmation, so state effects clearly "
-                "and avoid anything you cannot undo unless asked."
+                "and avoid anything you cannot undo unless asked. Commands "
+                "considered dangerous are still reviewed by a separate agent "
+                "before execution when command protection is enabled (default). "
+                "Protection can be disabled in config (command_protection=false) "
+                "so long tasks are not interrupted."
                 if active_config["approval_mode"] == "auto"
                 else "In automatic read-only mode, only allowlisted read "
                 "commands run without confirmation; every other command "
@@ -186,7 +190,14 @@ def _build_chat_context(runtime, messages, active_config, mode):
             " For big jobs, propose a short plan first, save it with manage_plan "
             "and follow it step by step; small requests stay direct. Update the "
             "written memory with manage_written_memory when you make a durable "
-            "decision or finish work, so the next conversation knows what was done."
+            "decision or finish work, so the next conversation knows what was done. "
+            "When a command fails and you find the fix, save it in memory.md. "
+            "After the coder finishes, do a review pass: reread the changes and "
+            "tests before replying. For long tasks, work in the background with "
+            "run_background_task and notify on Telegram when done. Never push "
+            "without permission: work on a separate branch and ask Franz before "
+            "publishing. Use list_local_files, read_local_file and "
+            "build_local_file_index to answer about what Franz wrote locally."
         )
         app_prompt += (
             " You can use web_search to look up current or external information "
@@ -310,6 +321,7 @@ def run_chat_job(runtime, job_id, messages, active_config, mode=None):
             ),
         )
         return
+    active_config = dict(active_config)
     if (
         active_config.get("model") == runtime.hardware.LIGHT_MODEL
         and active_config.get("provider") == "custom"
@@ -318,8 +330,9 @@ def run_chat_job(runtime, job_id, messages, active_config, mode=None):
     ):
         # Il modello leggero ragiona di nascosto per migliaia di token: senza
         # questo la risposta breve diventerebbe lentissima anche in GPU.
-        active_config = dict(active_config)
         active_config["reasoning_effort"] = "none"
+    # Workspace corrente per i tool che leggono file locali.
+    runtime._current_workspace = active_config.get("workspace")
     tool_events = []
     _context = _build_chat_context(runtime, messages, active_config, mode)
     user_text = _context["user_text"]
@@ -330,6 +343,11 @@ def run_chat_job(runtime, job_id, messages, active_config, mode=None):
     mcp_registry = _context["mcp_registry"]
     mcp_tools = _context["mcp_tools"]
     system_prompt = _context["system_prompt"]
+    # Modelli a due livelli: sceglie il tier in base alla richiesta.
+    tier = runtime.model_router.classify_request_tier(
+        user_text, app_code_request,
+    )
+    active_config = runtime.model_router.apply_tier(active_config, tier)
 
     fallback_used = False
 
@@ -351,7 +369,29 @@ def run_chat_job(runtime, job_id, messages, active_config, mode=None):
         tool_round_limit = (
             runtime.MAX_CODE_TOOL_ROUNDS if app_code_request else runtime.MAX_TOOL_ROUNDS
         )
+        import os
+        job_token_budget = int(
+            active_config.get("job_token_budget")
+            or os.environ.get("NOKK_JOB_TOKEN_BUDGET", "100000")
+        )
+        job_round_budget = int(
+            active_config.get("job_round_budget")
+            or os.environ.get("NOKK_JOB_ROUND_BUDGET", "15")
+        )
+        job_tokens = 0
         while round_index <= tool_round_limit:
+            if round_index > job_round_budget:
+                runtime._finish_job(
+                    job_id,
+                    "complete",
+                    reply=(
+                        "Ho raggiunto il tetto di giri per questo lavoro "
+                        f"({job_round_budget}). Vuoi che continui? "
+                        "Rispondi sì per proseguire."
+                    ),
+                    tool_events=tool_events,
+                )
+                return
             if runtime._job_cancelled(job_id):
                 return
             request = runtime.build_provider_request(
@@ -436,6 +476,26 @@ def run_chat_job(runtime, job_id, messages, active_config, mode=None):
             runtime.record_token_usage(
                 active_config["provider"], active_config["model"], usage_data
             )
+            try:
+                job_tokens += int(
+                    (usage_data or {}).get("total")
+                    or (usage_data or {}).get("input", 0)
+                    + (usage_data or {}).get("output", 0)
+                )
+            except (TypeError, ValueError):
+                pass
+            if job_tokens > job_token_budget:
+                runtime._finish_job(
+                    job_id,
+                    "complete",
+                    reply=(
+                        "Ho raggiunto il tetto di token per questo lavoro "
+                        f"({job_tokens}/{job_token_budget}). Vuoi che continui? "
+                        "Rispondi sì per proseguire."
+                    ),
+                    tool_events=tool_events,
+                )
+                return
             if not tool_calls:
                 reply = assistant_message["content"]
                 if not isinstance(reply, str) or not reply.strip():
@@ -486,10 +546,38 @@ def run_chat_job(runtime, job_id, messages, active_config, mode=None):
                         }
                         command = str(command or "")[:20000]
                     elif active_config["approval_mode"] == "auto":
-                        tool_result = runtime.execute_terminal_command(
-                            command, active_config["workspace"]
+                        protection = runtime.command_guard.protection_enabled(
+                            active_config
                         )
-                        tool_result["executed"] = True
+                        dangerous = runtime.command_guard.is_dangerous_command(
+                            command
+                        )
+                        if protection and dangerous:
+                            approved, reason = (
+                                runtime.command_guard.review_command_with_agent(
+                                    runtime, active_config, command,
+                                    user_text,
+                                )
+                            )
+                            if not approved:
+                                tool_result = {
+                                    "exit_code": 126,
+                                    "output": (
+                                        "Comando bloccato dal secondo parere: "
+                                        + reason
+                                    ),
+                                    "executed": False,
+                                }
+                            else:
+                                tool_result = runtime.execute_terminal_command(
+                                    command, active_config["workspace"]
+                                )
+                                tool_result["executed"] = True
+                        else:
+                            tool_result = runtime.execute_terminal_command(
+                                command, active_config["workspace"]
+                            )
+                            tool_result["executed"] = True
                     elif (
                         active_config["approval_mode"] == "auto_readonly"
                         and runtime.is_read_only_command(
@@ -687,5 +775,9 @@ def run_chat_job(runtime, job_id, messages, active_config, mode=None):
             error=f"Errore inatteso durante la richiesta: {error}",
         )
     finally:
+        try:
+            del runtime._current_workspace
+        except Exception:
+            pass
         if mcp_registry is not None:
             mcp_registry.close()

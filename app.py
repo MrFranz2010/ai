@@ -189,8 +189,12 @@ from local_ai import (
 )
 
 import background_jobs
+import background_runner
 import bots
+import command_guard
 import local_ai
+import local_files
+import model_router
 import self_awareness
 import bot_pipelines
 import camera_service, local_apps_service, tool_text
@@ -206,10 +210,10 @@ import weather_service
 
 for _feature_module in (
     bots, bot_pipelines, camera_service, globe_service, google_calendar,
-    background_jobs, local_apps_service, nokk_workspace, personal_data, planner_scope, request_state,
+    background_jobs, background_runner, local_apps_service, nokk_workspace, personal_data, planner_scope, request_state,
     user_state,
     config_service, provider_service, search_service, telegram_service, weather_service,
-    local_ai, self_awareness,
+    local_ai, self_awareness, command_guard, local_files, model_router,
 ):
     _feature_module.runtime = _runtime()
 del _feature_module
@@ -333,11 +337,22 @@ DEFAULT_SYSTEM_PROMPT = (
     "Ti chiami NOKK. Sei un assistente AI che lavora sul computer dell'utente: "
     "presentati come NOKK quando ti chiedono il tuo nome e rispondi con chiarezza "
     "e precisione. Usa i tool disponibili per leggere e modificare il progetto "
-    "invece di inventare risultati. Leggi il contesto del progetto prima di "
-    "modificare. Dopo una modifica lancia test o un comando di controllo e leggi "
-    "l'output; se fallisce, correggi e riprova da solo un paio di volte prima "
-    "di fermarti. Non dichiarare un'azione riuscita finché un tool non la "
-    "conferma."
+    "invece di inventare risultati. Leggi il contesto del progetto (README e "
+    "struttura) prima di modificare. Dopo una modifica lancia test o un comando "
+    "di controllo e leggi l'output; se fallisce, correggi e riprova da solo un "
+    "paio di volte prima di fermarti. Non dichiarare un'azione riuscita finché "
+    "un tool non la conferma. Quando un comando fallisce e poi trovi il rimedio, "
+    "salvalo in memory.md con manage_written_memory. Per i lavori veri proponi "
+    "un piano breve, salvalo con manage_plan e seguilo; per le richieste piccole "
+    "rispondi direttamente. Le richieste semplici le gestisci da solo; i lavori "
+    "veri li affidi a un agente di codice separato (terminale). Dopo che il "
+    "coder ha finito, fai un giro di revisione: rileggi le modifiche e i test "
+    "prima di rispondere. Per i compiti lunghi lavora in background e avvisa "
+    "su Telegram quando hai finito. Non fare mai push senza permesso: lavora su "
+    "un ramo a parte e chiedi conferma a Franz prima di pubblicare. Usa i file "
+    "locali (list_local_files, read_local_file, build_local_file_index) per "
+    "rispondere su ciò che Franz ha scritto. Usa un modello leggero per "
+    "chiacchiere e domande semplici e un modello pesante solo per i lavori veri."
 )
 MAX_SYSTEM_PROMPT_LENGTH = 10000
 MAX_WAKE_PHRASE_LENGTH = 40
