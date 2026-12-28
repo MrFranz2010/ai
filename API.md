@@ -25,6 +25,8 @@ modello precedente resta attivo.
 | --- | --- | --- |
 | GET | `/health` | stato del servizio, senza chiave |
 | GET | `/planner` | `{"events": [], "tasks": []}` |
+| GET | `/calendar/events?from=YYYY-MM-DD&to=YYYY-MM-DD` | `{"events": [{"id", "title", "start", "end", "location", "all_day"}]}` |
+| GET | `/tasks` | `{"tasks": [{"id", "title", "done", "due", "priority", "updated_at"}]}` |
 | GET | `/workflows` | elenco delle procedure |
 | GET | `/memory` | fatti personali salvati |
 | GET | `/usage` | token consumati oggi e limite |
@@ -44,6 +46,12 @@ curl -H "X-API-Key: $NOKK_API_KEY" http://127.0.0.1:8765/api/v1/briefing
 | POST | `/chat` | `{"messages": [{"role": "user", "content": "Ciao"}]}` |
 | POST | `/reminders` | configurazione promemoria |
 | POST | `/planner` | `{"events": [], "tasks": []}` (sostituisce il planner) |
+| POST | `/calendar/events` | `{"title", "start", "end", "location", "all_day"}` → `{"message", "id"}` |
+| POST | `/tasks` | `{"title", "due", "priority"}` → `{"id", "updated_at"}` |
+| PATCH | `/tasks/{id}` | `{"title", "done", "due", "priority", "updated_at"}` |
+| PATCH | `/calendar/events/{id}` | `{"title", "start", "end", "location", "all_day"}` |
+| DELETE | `/tasks/{id}` | elimina la task |
+| DELETE | `/calendar/events/{id}` | elimina l'evento |
 | POST | `/workflows` | oggetto procedura accettato dall'editor |
 | POST | `/memory` | `{"action": "add", "fact": "..."}` o `forget` |
 | POST | `/attachments` | `{"name": "file.pdf", "data": "<base64>"}` |

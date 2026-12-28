@@ -105,7 +105,6 @@ from api_access import (
 )
 import web_auth
 
-
 def _runtime():
     """Il modulo app, passato ai dispatch per lookups dinamici."""
     return sys.modules[__name__]
@@ -195,6 +194,8 @@ import command_guard
 import local_ai
 import local_files
 import model_router
+import dock_store
+import dock_routes
 import self_awareness
 import bot_pipelines
 import camera_service, local_apps_service, tool_text
@@ -214,10 +215,10 @@ for _feature_module in (
     user_state,
     config_service, provider_service, search_service, telegram_service, weather_service,
     local_ai, self_awareness, command_guard, local_files, model_router,
+    dock_store, dock_routes,
 ):
     _feature_module.runtime = _runtime()
 del _feature_module
-
 
 HOST = os.environ.get("NOKK_HOST", "127.0.0.1").strip() or "127.0.0.1"
 PORT = int(os.environ.get("PORT", "8000"))
@@ -285,7 +286,6 @@ GET_PATH_PERMISSIONS = {
     "/api/bot-pipelines": "bots",
     "/api/workspace": "chat",
 }
-
 
 def filter_config_submission(data, permissions):
     """Tiene solo i campi che l'utente può cambiare; il resto resta com'è."""
@@ -400,7 +400,6 @@ def _env_int(name, default, minimum=1, maximum=1000):
         return default
     return max(minimum, min(maximum, value))
 
-
 # Tetti di passaggi e chiamate: alti ma non infiniti, così un ciclo di
 # strumenti non blocca la conversazione. Configurabili da ambiente.
 MAX_TOOL_ROUNDS = _env_int("NOKK_MAX_TOOL_ROUNDS", 20)
@@ -510,7 +509,6 @@ WEATHER_BACKUP_DESCRIPTIONS = {
     "snowandthunder": "temporale con neve",
 }
 
-
 WEATHER_DESCRIPTIONS = {
     0: "sereno",
     1: "prevalentemente sereno",
@@ -537,7 +535,6 @@ WEATHER_DESCRIPTIONS = {
 WORKFLOW_SCHEDULE_WINDOW_SECONDS = 15 * 60
 WORKFLOW_TIMEZONE = "Europe/Rome"
 
-
 def _local_now(timezone_name=TELEGRAM_REMINDER_TIMEZONE):
     if ZoneInfo is not None:
         try:
@@ -545,7 +542,6 @@ def _local_now(timezone_name=TELEGRAM_REMINDER_TIMEZONE):
         except Exception:
             pass
     return datetime.datetime.now().astimezone()
-
 
 def current_datetime_data(now=None):
     now = now or _local_now()
@@ -556,7 +552,6 @@ def current_datetime_data(now=None):
         "weekday": TELEGRAM_WEEKDAYS[now.weekday()],
         "timezone": TELEGRAM_REMINDER_TIMEZONE,
     }
-
 
 def build_current_datetime_context(now=None):
     now = now or _local_now()
@@ -573,7 +568,6 @@ def build_current_datetime_context(now=None):
         "dedurre la data dal modello. Se serve verificarla, usa "
         "get_app_data con section=datetime."
     )
-
 
 def build_current_datetime_message(now=None):
     now = now or _local_now()
@@ -702,6 +696,8 @@ GOOGLE_CALENDAR_FILE = CONFIG_FILE.with_name("google_calendar.json")
 API_FILE = CONFIG_FILE.with_name("api.json")
 HUB_FILE = CONFIG_FILE.with_name("hub.json")
 AUTH_FILE = CONFIG_FILE.with_name("nokk-auth.json")
+DOCK_CALENDAR_FILE = CONFIG_FILE.with_name("calendar_events.json")
+DOCK_TASKS_FILE = CONFIG_FILE.with_name("tasks.json")
 AUTH = web_auth.AuthGate(
     state_file=lambda: AUTH_FILE,
     username=WEB_USERNAME,
@@ -722,7 +718,7 @@ PUBLIC_AUTH_PATHS = frozenset({
 API_PREFIX = "/api/v1/"
 API_CORS_HEADERS = {
     "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, X-API-Key, Authorization",
     "Access-Control-Max-Age": "600",
 }
@@ -754,7 +750,6 @@ TEXT_ATTACHMENT_NAMES = {
     ".sh",
 }
 
-
 def load_usage_file():
     try:
         usage_path = user_state.path("usage.json", USAGE_FILE)
@@ -784,7 +779,6 @@ def load_usage_file():
         }
     return {"version": 1, "days": clean}
 
-
 def usage_today(now=None):
     now = now or datetime.datetime.now()
     with usage_lock:
@@ -799,7 +793,6 @@ def usage_today(now=None):
         "requests": int(day.get("requests", 0)),
         "budget": int(budget or 0),
     }
-
 
 def record_token_usage(provider, model, usage_data):
 
@@ -818,15 +811,12 @@ def record_token_usage(provider, model, usage_data):
         usage.clear()
         usage.update(updated)
 
-
 def estimate_token_usage(messages, reply=""):
     return estimate_usage(messages, reply)
-
 
 def daily_token_budget_exceeded():
     current = usage_today()
     return current["budget"] > 0 and current["total"] >= current["budget"]
-
 
 def load_push_file():
     try:
@@ -847,7 +837,6 @@ def load_push_file():
         "sent": sent if isinstance(sent, dict) else {},
     }
 
-
 def _save_push_state(updated):
     # I token FCM vivono nello stesso file: un salvataggio Web Push non li tocca.
     if "fcm_devices" not in updated:
@@ -865,7 +854,6 @@ def _save_push_state(updated):
         return
     push.clear()
     push.update(updated)
-
 
 def push_public_info():
     with push_lock:
@@ -894,7 +882,6 @@ def push_public_info():
             "public_key": updated["vapid"]["public"],
             "subscriptions": len(updated["subscriptions"]),
         }
-
 
 def register_push_subscription(data):
     subscription = data.get("subscription") if isinstance(data, dict) else None
@@ -930,7 +917,6 @@ def register_push_subscription(data):
         _save_push_state(updated)
     return {"ok": True, "subscriptions": len(subs[-20:])}
 
-
 def unregister_push_subscription(data):
     endpoint = data.get("endpoint") if isinstance(data, dict) else None
     with push_lock:
@@ -946,7 +932,6 @@ def unregister_push_subscription(data):
         }
         _save_push_state(updated)
     return {"ok": True, "subscriptions": len(subs)}
-
 
 def _send_push_notification(title, body, tag=None):
     with config_lock:
@@ -981,7 +966,6 @@ def _send_push_notification(title, body, tag=None):
             }
             _save_push_state(updated)
     return delivered
-
 
 def _maybe_send_push_reminders(now=None):
     """Send due reminders over Web Push even without Telegram."""
@@ -1022,7 +1006,6 @@ def _maybe_send_push_reminders(now=None):
                 _save_push_state(updated)
     return delivered
 
-
 def load_planner_file():
     try:
         if os.name != "nt":
@@ -1039,7 +1022,6 @@ def load_planner_file():
         return validate_planner(saved)
     except ValueError as error:
         raise RuntimeError(f"File calendario e attività non valido: {error}") from error
-
 
 def load_workflows_file():
     try:
@@ -1061,7 +1043,6 @@ def load_workflows_file():
             f"File delle procedure non valido: {error}"
         ) from error
 
-
 def _written_memory_path():
     """Percorso del file di memoria scritta, per utente se attivo."""
     try:
@@ -1069,13 +1050,11 @@ def _written_memory_path():
     except Exception:
         return MEMORY_FILE
 
-
 def _plan_path():
     try:
         return user_state.path("plan.md", PLAN_FILE)
     except Exception:
         return PLAN_FILE
-
 
 def load_written_memory():
     """Legge la memoria scritta persistente (decisioni, preferenze, lavoro fatto)."""
@@ -1084,7 +1063,6 @@ def load_written_memory():
         return path.read_text(encoding="utf-8").strip()
     except (FileNotFoundError, OSError):
         return ""
-
 
 def save_written_memory(text):
     """Sovrascrive la memoria scritta con il testo indicato."""
@@ -1099,7 +1077,6 @@ def save_written_memory(text):
         raise RuntimeError(f"Impossibile salvare la memoria scritta: {error}") from error
     return {"ok": True, "chars": len(clean)}
 
-
 def append_written_memory(text):
     """Aggiunge una riga alla memoria scritta."""
     if not isinstance(text, str) or not text.strip():
@@ -1109,7 +1086,6 @@ def append_written_memory(text):
     new_text = (current + "\n" + clean).strip() if current else clean
     return save_written_memory(new_text)
 
-
 def load_plan():
     """Legge il piano attuale salvato per i lavori grossi."""
     path = _plan_path()
@@ -1117,7 +1093,6 @@ def load_plan():
         return path.read_text(encoding="utf-8").strip()
     except (FileNotFoundError, OSError):
         return ""
-
 
 def save_plan(text):
     """Salva il piano breve da seguire per il lavoro in corso."""
@@ -1132,7 +1107,6 @@ def save_plan(text):
         raise RuntimeError(f"Impossibile salvare il piano: {error}") from error
     return {"ok": True, "chars": len(clean)}
 
-
 def clear_plan():
     path = _plan_path()
     try:
@@ -1140,7 +1114,6 @@ def clear_plan():
     except FileNotFoundError:
         pass
     return {"ok": True}
-
 
 def collect_models(provider, model, models=None):
     """Return the saved model of every provider, updated for the active one."""
@@ -1159,7 +1132,6 @@ def collect_models(provider, model, models=None):
     if isinstance(model, str) and model.strip():
         saved[provider] = model.strip()
     return saved
-
 
 class _PageTextParser(HTMLParser):
     def __init__(self):
@@ -1190,7 +1162,6 @@ class _PageTextParser(HTMLParser):
             self.title += data
         else:
             self.parts.append(data)
-
 
 def _validate_public_url(value):
     if not isinstance(value, str) or not value.strip() or len(value) > 2048:
@@ -1245,12 +1216,10 @@ def _validate_public_url(value):
     path = parts.path or "/"
     return urlunsplit((parts.scheme, parts.netloc, path, parts.query, ""))
 
-
 class _SafeRedirectHandler(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         _validate_public_url(newurl)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
-
 
 def fetch_url(url, max_chars=DEFAULT_FETCH_CHARS):
     clean_url = _validate_public_url(url)
@@ -1318,7 +1287,6 @@ def fetch_url(url, max_chars=DEFAULT_FETCH_CHARS):
         "truncated": truncated,
     }
 
-
 def _repository_target(relative, want_directory=False, must_exist=True):
     """Validate a repository-relative path and resolve it inside APP_DIR."""
     if not isinstance(relative, str):
@@ -1355,7 +1323,6 @@ def _repository_target(relative, want_directory=False, must_exist=True):
         raise ValueError("File del repository non trovato.")
     return target, "/".join(parts)
 
-
 def list_repository_files(directory=""):
     target, normalized = _repository_target(
         directory or "", want_directory=True,
@@ -1390,7 +1357,6 @@ def list_repository_files(directory=""):
         "truncated": truncated,
     }
 
-
 def read_repository_file(path, start_line=1, max_lines=None):
     """Legge un file del repository, a blocchi quando è molto grande."""
     target, normalized = _repository_target(path)
@@ -1412,7 +1378,6 @@ def read_repository_file(path, start_line=1, max_lines=None):
         **block,
     }
 
-
 def _github_configuration():
     if not GITHUB_TOKEN:
         raise RuntimeError(
@@ -1430,7 +1395,6 @@ def _github_configuration():
         or GITHUB_BASE_BRANCH.endswith("/")
     ):
         raise RuntimeError("GITHUB_BASE_BRANCH non è un branch valido.")
-
 
 def github_api_request(method, path, payload=None):
     headers = {
@@ -1474,18 +1438,15 @@ def github_api_request(method, path, payload=None):
     except (UnicodeDecodeError, json.JSONDecodeError):
         raise RuntimeError("GitHub ha restituito una risposta non valida.") from None
 
-
 def _github_sha(payload, key, label):
     value = payload.get(key) if isinstance(payload, dict) else None
     if not isinstance(value, str) or not re.fullmatch(r"[a-f0-9]{40,64}", value):
         raise RuntimeError(f"GitHub non ha restituito {label}.")
     return value
 
-
 def _pull_request_branch_name(title):
     slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:40] or "update"
     return f"nokk/auto-{slug}-{secrets.token_hex(4)}"
-
 
 def create_self_update_pull_request(title, body="", changes=None):
     """Open a pull request with the requested code changes; never push to base."""
@@ -1601,11 +1562,9 @@ def create_self_update_pull_request(title, body="", changes=None):
         ),
     }
 
-
 def public_environment():
     with environment_lock:
         return env_service.public_snapshot(environment_values)
-
 
 def save_environment(data):
     if not isinstance(data, dict):
@@ -1620,7 +1579,6 @@ def save_environment(data):
         environment_values.clear()
         environment_values.update(updated)
         return env_service.public_snapshot(environment_values)
-
 
 def save_json_file(path, data):
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -1654,7 +1612,6 @@ def save_json_file(path, data):
                 ) from cleanup_error
         raise
 
-
 def default_telegram_reminder():
     return {
         "reminder_enabled": True,
@@ -1662,7 +1619,6 @@ def default_telegram_reminder():
         "reminder_last_sent": None,
         "task_reminders_sent": {},
     }
-
 
 def normalize_telegram_reminder(saved):
     if not isinstance(saved, dict):
@@ -1700,14 +1656,12 @@ def normalize_telegram_reminder(saved):
         "task_reminders_sent": clean_sent,
     }
 
-
 def _env_telegram_token():
     """Token del bot dalla variabile d'ambiente, mai scritto nel codice."""
     token = str(os.environ.get("NOKK_TELEGRAM_TOKEN") or "").strip()
     if not token or not TELEGRAM_TOKEN_PATTERN.fullmatch(token):
         return None
     return token
-
 
 def _with_env_telegram_token(config):
     """La variabile d'ambiente, quando c'è, ha la precedenza sul file."""
@@ -1720,7 +1674,6 @@ def _with_env_telegram_token(config):
     if username:
         updated["bot_username"] = username
     return updated
-
 
 def load_telegram_file():
     try:
@@ -1791,18 +1744,14 @@ def load_telegram_file():
         **reminder,
     })
 
-
 def save_telegram_file(new_config):
     save_json_file(user_state.path("telegram.json", TELEGRAM_FILE), new_config)
-
 
 def default_api_config():
     return _default_api_config()
 
-
 def validate_api_config(saved):
     return _validate_api_config(saved)
-
 
 def load_api_file():
     try:
@@ -1819,10 +1768,8 @@ def load_api_file():
     except ValueError as error:
         raise RuntimeError(f"File di configurazione API non valido: {error}") from error
 
-
 def save_api_file(new_config):
     save_json_file(user_state.path("api.json", API_FILE), new_config)
-
 
 EXPORT_MIME_TYPES = {
     ".md": "text/markdown",
@@ -1838,7 +1785,6 @@ EXPORT_MIME_TYPES = {
 MAX_EXPORT_CHARS = 200_000
 _EXPORT_FILENAME_PATTERN = re.compile(r"[^A-Za-z0-9._-]+")
 
-
 def export_filename(value):
     """Return a safe file name for a document sent through Telegram."""
     raw = str(value or "").replace("\\\\", "/").rsplit("/", 1)[-1].strip()
@@ -1850,12 +1796,10 @@ def export_filename(value):
         extension = ".txt"
     return f"{stem or 'nokk-export'}{extension}"
 
-
 exports = {}
 exports_lock = threading.Lock()
 EXPORT_TTL_SECONDS = 24 * 60 * 60
 MAX_STORED_EXPORTS = 100
-
 
 def store_export(filename, content, mime_type):
     """Keep an exported file downloadable from the web chat for a day."""
@@ -1884,7 +1828,6 @@ def store_export(filename, content, mime_type):
         "url": f"/api/exports/{export_id}",
     }
 
-
 def read_export(export_id):
     with exports_lock:
         artifact = exports.get(export_id)
@@ -1894,7 +1837,6 @@ def read_export(export_id):
             exports.pop(export_id, None)
             return None
         return artifact
-
 
 def export_file(arguments):
     content = arguments.get("content")
@@ -1936,7 +1878,6 @@ def export_file(arguments):
         "artifact": artifact,
     }
 
-
 def generate_image_from_tool(arguments):
     """Generate an image with the configured OpenAI-compatible model."""
     prompt = arguments.get("prompt")
@@ -1962,7 +1903,6 @@ def generate_image_from_tool(arguments):
         "artifact": artifact,
     }
 
-
 def default_google_calendar():
     return {
         "client_id": None,
@@ -1971,7 +1911,6 @@ def default_google_calendar():
         "calendar_id": "primary",
         "account": None,
     }
-
 
 def validate_google_calendar(saved):
     if not isinstance(saved, dict):
@@ -1989,7 +1928,6 @@ def validate_google_calendar(saved):
         "calendar_id": calendar_id,
         "account": _google_calendar_text(saved, "account", 320),
     }
-
 
 def load_google_calendar_file():
     try:
@@ -2012,10 +1950,8 @@ def load_google_calendar_file():
             f"Configurazione Google Calendar non valida: {error}"
         ) from error
 
-
 def save_google_calendar_file(new_config):
     save_json_file(user_state.path("google_calendar.json", GOOGLE_CALENDAR_FILE), new_config)
-
 
 def update_google_calendar_settings(data):
     if not isinstance(data, dict):
@@ -2045,7 +1981,6 @@ def update_google_calendar_settings(data):
         google_access_token_cache["expires_at"] = 0.0
     return validated
 
-
 def disconnect_google_calendar():
     with google_calendar_lock:
         updated = dict(google_calendar_config)
@@ -2057,7 +1992,6 @@ def disconnect_google_calendar():
         google_access_token_cache["expires_at"] = 0.0
         google_oauth_states.clear()
     return updated
-
 
 def validate_hub_stream_url(value):
     """Normalize the hub audio stream address shared by every device."""
@@ -2077,7 +2011,6 @@ def validate_hub_stream_url(value):
         )
     return raw
 
-
 def validate_hub_stream_name(value):
     if value is None:
         return ""
@@ -2087,7 +2020,6 @@ def validate_hub_stream_name(value):
     if len(name) > MAX_HUB_STREAM_NAME_LENGTH:
         raise ValueError("Il nome del flusso audio e troppo lungo.")
     return name
-
 
 def validate_gods_eye_url(value):
     """Address of the God's Eye View app, shared by the bridge and the frame."""
@@ -2131,10 +2063,8 @@ def validate_gods_eye_url(value):
         )
     return raw
 
-
 def default_hub_settings():
     return {"stream_url": "", "stream_name": "", "gods_eye_url": ""}
-
 
 def validate_hub_settings(data):
     if not isinstance(data, dict):
@@ -2144,7 +2074,6 @@ def validate_hub_settings(data):
         "stream_name": validate_hub_stream_name(data.get("stream_name")),
         "gods_eye_url": validate_gods_eye_url(data.get("gods_eye_url")),
     }
-
 
 def load_hub_file():
     try:
@@ -2163,10 +2092,8 @@ def load_hub_file():
             f"Impostazioni del flusso audio non valide in {HUB_FILE}: {error}"
         ) from error
 
-
 def save_hub_file(data):
     save_json_file(user_state.path("hub.json", HUB_FILE), data)
-
 
 config = load_config_file()
 hub_settings = request_state.dict_state("hub", load_hub_file())
@@ -2198,19 +2125,16 @@ PROVIDER_RETRY_BASE_SECONDS = 1.0
 PROVIDER_RETRY_MAX_SECONDS = 8.0
 TRANSIENT_HTTP_CODES = {408, 425, 429, 500, 502, 503, 504}
 
-
 TOOL_LIMIT_REPLY = (
     "Ho raggiunto il limite di passaggi per gli strumenti. "
     "Puoi chiedermi di continuare."
 )
-
 
 def _read_http_body(error):
     try:
         return error.read(4096)
     except (OSError, ValueError):
         return b""
-
 
 def _rejects_system_role(body):
     """True when a gateway error says the system role is not supported."""
@@ -2222,13 +2146,11 @@ def _rejects_system_role(body):
         )
     )
 
-
 def _replayed_http_error(error, body):
     error.close()
     return HTTPError(
         error.url, error.code, error.msg, error.hdrs, io.BytesIO(body or b"")
     )
-
 
 def _final_answer_without_tools(
     active_config, messages, system_prompt, merge_system_prompt=False
@@ -2274,7 +2196,6 @@ def _final_answer_without_tools(
         return reply
     return TOOL_LIMIT_REPLY
 
-
 def _clean_provider_message(message):
     """Drop NOKK-only fields: strict APIs reject unknown message keys."""
     cleaned = {
@@ -2285,7 +2206,6 @@ def _clean_provider_message(message):
     if "content" in cleaned and cleaned["content"] is None:
         cleaned["content"] = ""
     return cleaned
-
 
 def merge_instructions_into_messages(chat_messages, system_prompt):
     """Fold the system instructions into the first user turn.
@@ -2306,13 +2226,11 @@ def merge_instructions_into_messages(chat_messages, system_prompt):
         return merged
     return [{"role": "user", "content": system_prompt}] + merged
 
-
 def transcription_endpoint(provider, base_url=""):
     if provider == "custom":
         base = normalize_base_url(base_url)
         return f"{base}/audio/transcriptions" if base else ""
     return TRANSCRIBE_ENDPOINTS.get(provider, "")
-
 
 def _multipart_audio_body(fields, filename, mime_type, audio):
     boundary = "----NOKK" + uuid.uuid4().hex
@@ -2336,7 +2254,6 @@ def _multipart_audio_body(fields, filename, mime_type, audio):
     )
     parts.append(f"--{boundary}--\r\n".encode("utf-8"))
     return b"".join(parts), f"multipart/form-data; boundary={boundary}"
-
 
 def _transcription_request(provider, api_key, model, audio, mime_type, base_url):
     endpoint = transcription_endpoint(provider, base_url)
@@ -2375,7 +2292,6 @@ def _transcription_request(provider, api_key, model, audio, mime_type, base_url)
         method="POST",
     ), endpoint
 
-
 def extract_reply(provider, response):
     if provider in OPENAI_COMPATIBLE_PROVIDERS:
         return response["choices"][0]["message"]["content"]
@@ -2392,7 +2308,6 @@ def extract_reply(provider, response):
         )
     raise ValueError("Provider non supportato.")
 
-
 def _resolve_workspace_path(value, workspace):
     path = (workspace / value).resolve()
     try:
@@ -2400,7 +2315,6 @@ def _resolve_workspace_path(value, workspace):
     except ValueError:
         raise ValueError("Il comando automatico può accedere solo alla cartella di lavoro.") from None
     return path
-
 
 def _is_sensitive_path(path):
     sensitive_names = {
@@ -2416,7 +2330,6 @@ def _is_sensitive_path(path):
         or part.lower().endswith((".pem", ".key", ".p12", ".pfx"))
         for part in path.parts
     )
-
 
 def is_read_only_command(command, workspace):
     try:
@@ -2474,7 +2387,6 @@ def is_read_only_command(command, workspace):
     except (OSError, ValueError):
         return False
     return True
-
 
 def execute_terminal_command(command, workspace, automatic=False):
     workspace = Path(workspace).resolve(); command = tool_text.strip_tags(command)
@@ -2570,7 +2482,6 @@ def execute_terminal_command(command, workspace, automatic=False):
         output = f"{output[:MAX_COMMAND_OUTPUT]}\n… output troncato."
     return {"exit_code": result.returncode, "output": output}
 
-
 def _prune_chat_jobs_locked(now=None):
     """Rimuove le attività concluse e segna quelle rimaste bloccate."""
     now = time.time() if now is None else now
@@ -2614,7 +2525,6 @@ def _prune_chat_jobs_locked(now=None):
     if dirty:
         _save_chat_jobs_locked()
 
-
 def _active_chat_job_count_locked(now=None):
     now = time.time() if now is None else now
     return sum(
@@ -2623,17 +2533,14 @@ def _active_chat_job_count_locked(now=None):
         and now - job.get("updated_at", now) <= CHAT_JOB_STALE_SECONDS
     )
 
-
 JOB_METADATA_FIELDS = (
     "status", "created_at", "started_at", "finished_at", "updated_at",
     "duration_seconds", "provider", "model", "attempts", "error",
     "last_error", "hint", "cancelled", "user", "chat_id", "decided_by",
 )
 
-
 def _chat_jobs_path():
     return CONFIG_FILE.with_name("jobs.json")
-
 
 def load_chat_jobs():
     """Legge i metadati delle attività salvati su disco."""
@@ -2648,11 +2555,9 @@ def load_chat_jobs():
         return []
     return items[:MAX_STORED_CHAT_JOBS]
 
-
 def save_chat_jobs(jobs):
     """Salva i metadati delle attività; l'hosting sostituisce questa funzione."""
     save_json_file(_chat_jobs_path(), {"version": 1, "jobs": list(jobs)})
-
 
 def _job_metadata(job_id, job):
     metadata = {"id": job_id}
@@ -2660,7 +2565,6 @@ def _job_metadata(job_id, job):
         if key in job:
             metadata[key] = job[key]
     return metadata
-
 
 def _save_chat_jobs_locked():
     try:
@@ -2670,7 +2574,6 @@ def _save_chat_jobs_locked():
         ])
     except Exception as error:  # noqa: BLE001 - jobs must not break chat
         print(f"Impossibile salvare le attività: {error}")
-
 
 def _ensure_chat_jobs_loaded_locked():
     global _chat_jobs_loaded
@@ -2717,7 +2620,6 @@ def _ensure_chat_jobs_loaded_locked():
     if restored:
         _save_chat_jobs_locked()
 
-
 def _job_summary(job_id, job):
     started = job.get("started_at") or job.get("created_at")
     finished = job.get("finished_at")
@@ -2745,7 +2647,6 @@ def _job_summary(job_id, job):
         "decided_by": job.get("decided_by"),
     }
 
-
 def list_chat_jobs(limit=50, user=None):
     owner = personal_data.current_user() if user is None else user
     with chat_jobs_lock:
@@ -2760,7 +2661,6 @@ def list_chat_jobs(limit=50, user=None):
         reverse=True,
     )
     return jobs[: max(1, min(int(limit), MAX_STORED_CHAT_JOBS))]
-
 
 def _wait_for_provider_retry(job_id, attempt, reason):
     delay = min(
@@ -2793,7 +2693,6 @@ def _wait_for_provider_retry(job_id, attempt, reason):
         _save_chat_jobs_locked()
     return True
 
-
 def fallback_chat_config(active_config):
     """Return the fallback provider settings, or None when unavailable."""
     provider = active_config.get("fallback_provider")
@@ -2812,7 +2711,6 @@ def fallback_chat_config(active_config):
         "api_key": key,
         "base_url": "",
     }
-
 
 def _open_provider_response(request, job_id):
     attempt = 1
@@ -2841,7 +2739,6 @@ def _open_provider_response(request, job_id):
                 return None
             attempt += 1
 
-
 def _finish_job(job_id, status, **updates):
     with chat_jobs_lock:
         job = chat_jobs.get(job_id)
@@ -2861,11 +2758,9 @@ def _finish_job(job_id, status, **updates):
                     job["last_error"] = job["error"]
             _save_chat_jobs_locked()
 
-
 def _job_cancelled(job_id):
     with chat_jobs_lock:
         return bool(chat_jobs.get(job_id, {}).get("cancelled"))
-
 
 def _set_job_partial(job_id, text):
     with chat_jobs_lock:
@@ -2874,7 +2769,6 @@ def _set_job_partial(job_id, text):
             job["partial_reply"] = text[-100_000:]
             job["updated_at"] = time.time()
 
-
 def _touch_chat_job_locked(job_id, now=None):
     """Rinnova l'attività di un job ancora in corso."""
     job = chat_jobs.get(job_id)
@@ -2882,7 +2776,6 @@ def _touch_chat_job_locked(job_id, now=None):
         return False
     job["updated_at"] = time.time() if now is None else now
     return True
-
 
 def _start_job_heartbeat(job_id):
     """Tiene vivo un job durante le operazioni lunghe, così la soglia di
@@ -2899,7 +2792,6 @@ def _start_job_heartbeat(job_id):
         target=beat, name=f"chat-heartbeat-{job_id[:8]}", daemon=True,
     ).start()
     return stop
-
 
 def _wait_for_approval(job_id, command):
     action_id = uuid.uuid4().hex
@@ -2945,14 +2837,11 @@ def _wait_for_approval(job_id, command):
     result["executed"] = True
     return result
 
-
 def run_chat_job(job_id, messages, active_config, mode=None):
     return _run_chat_job(_runtime(), job_id, messages, active_config, mode)
 
-
 CHAT_JOB_STALE_SECONDS = 300
 CHAT_JOB_HEARTBEAT_SECONDS = 30
-
 
 def _run_chat_job_safely(job_id, messages, active_config, mode=None):
     """Never leave a job running when the worker dies unexpectedly."""
@@ -2990,7 +2879,6 @@ def _run_chat_job_safely(job_id, messages, active_config, mode=None):
                 job["last_error"] = job["error"]
                 _save_chat_jobs_locked()
 
-
 def _send_telegram_message(token, chat_id, text):
     if not isinstance(text, str) or not text.strip():
         return
@@ -3020,7 +2908,6 @@ def _send_telegram_message(token, chat_id, text):
                 },
             )
 
-
 def _normalize_weekday_name(value):
     return (
         unicodedata.normalize("NFKD", value)
@@ -3029,7 +2916,6 @@ def _normalize_weekday_name(value):
         .casefold()
     )
 
-
 def _weekday_index(value):
     normalized = _normalize_weekday_name(value)
     for index, day in enumerate(TELEGRAM_WEEKDAYS):
@@ -3037,13 +2923,11 @@ def _weekday_index(value):
             return index
     raise ValueError("Giorno della settimana non valido.")
 
-
 def _strip_memory_file_prefix(fact):
     fact = fact.strip()
     if fact.startswith("[") and "] " in fact:
         fact = fact.split("] ", 1)[1]
     return fact.lstrip("-•* ").strip()
-
 
 def _memory_lines(facts):
     lines = []
@@ -3056,22 +2940,18 @@ def _memory_lines(facts):
                 lines.append(line)
     return lines
 
-
 def _timetable_cells(line):
     return [
         cell.strip()
         for cell in re.split(r"\s*[|;,\t]\s*|\s{2,}", line)
     ]
 
-
 def _is_weekday_cell(cell):
     match = TELEGRAM_WEEKDAY_PATTERN.search(cell)
     return bool(match and not cell[match.end():].strip(" .:-–—"))
 
-
 def _is_timetable_header(line):
     return sum(1 for cell in _timetable_cells(line) if _is_weekday_cell(cell)) >= 3
-
 
 def _split_subjects(text):
     subjects = []
@@ -3080,7 +2960,6 @@ def _split_subjects(text):
         if subject:
             subjects.append(subject)
     return subjects
-
 
 def _append_subjects(schedule, day, subjects, preserve_repeats=False):
     bucket = schedule.setdefault(day, [])
@@ -3092,7 +2971,6 @@ def _append_subjects(schedule, day, subjects, preserve_repeats=False):
         ):
             bucket.append(subject)
             known.add(normalized)
-
 
 def _timetable_from_flat_grid(lines):
     """Read a PDF grid that lost its headers and contains only subjects.
@@ -3114,7 +2992,6 @@ def _timetable_from_flat_grid(lines):
         # Keep repeated subjects: they represent double periods.
         schedule[day] = subjects[day * 6:(day + 1) * 6]
     return schedule
-
 
 def _timetable_from_table(lines):
     header_index = None
@@ -3143,7 +3020,6 @@ def _timetable_from_table(lines):
             _append_subjects(schedule, day, _split_subjects(cell))
     return schedule
 
-
 def _timetable_from_positions(lines):
     for index, line in enumerate(lines):
         matches = list(TELEGRAM_WEEKDAY_PATTERN.finditer(line))
@@ -3169,7 +3045,6 @@ def _timetable_from_positions(lines):
             return schedule
     return {}
 
-
 def _timetable_from_blocks(lines):
     schedule = {}
     current_day = None
@@ -3187,7 +3062,6 @@ def _timetable_from_blocks(lines):
         _append_subjects(schedule, current_day, _split_subjects(line))
     return schedule if saw_day else {}
 
-
 def _timetable_from_line(line):
     schedule = {}
     matches = list(TELEGRAM_WEEKDAY_PATTERN.finditer(line))
@@ -3201,7 +3075,6 @@ def _timetable_from_line(line):
             preserve_repeats=True,
         )
     return schedule
-
 
 def timetable_from_memories(facts):
     if not isinstance(facts, list):
@@ -3229,7 +3102,6 @@ def timetable_from_memories(facts):
             schedule.setdefault(day, []).extend(subjects)
     return schedule
 
-
 def build_timetable_reminder(now, facts):
     subjects = timetable_from_memories(facts).get(now.weekday(), [])
     if not subjects:
@@ -3242,7 +3114,6 @@ def build_timetable_reminder(now, facts):
         [f"📚 Materie di oggi, {date_label}:", ""]
         + [f"• {subject}" for subject in subjects]
     )
-
 
 def build_weekly_timetable(now, facts):
     schedule = timetable_from_memories(facts)
@@ -3266,7 +3137,6 @@ def build_weekly_timetable(now, facts):
     lines.extend(["", "Scrivi /oggi per le materie di oggi."])
     return "\n".join(lines)
 
-
 def _task_due_label(now, due_date):
     try:
         due = datetime.date.fromisoformat(due_date)
@@ -3285,7 +3155,6 @@ def _task_due_label(now, due_date):
     if 2 <= days <= 6:
         return TELEGRAM_WEEKDAYS[due.weekday()]
     return date_label
-
 
 def build_tasks_message(now, tasks):
     """List the open assignments the user still has to do."""
@@ -3317,7 +3186,6 @@ def build_tasks_message(now, tasks):
         lines.append("Senza scadenza:")
         lines.extend(f"• {title}" for title in undated)
     return "\n".join(lines)
-
 
 def build_task_reminders(now, tasks):
     """Messages for tasks whose lead time matches today."""
@@ -3353,7 +3221,6 @@ def build_task_reminders(now, tasks):
         })
     reminders.sort(key=lambda item: item["message"])
     return reminders
-
 
 def _maybe_send_task_reminders(now=None):
     with telegram_lock:
@@ -3413,7 +3280,6 @@ def _maybe_send_task_reminders(now=None):
         telegram_config.update(updated)
     return True
 
-
 def _maybe_send_due_soon_reminders(now=None):
     """Warn half an hour before a task that has a start time."""
     with telegram_lock:
@@ -3462,10 +3328,8 @@ def _maybe_send_due_soon_reminders(now=None):
         telegram_config.update(updated)
     return True
 
-
 alert_last_sent = {}
 alert_last_sent_lock = threading.Lock()
-
 
 def machine_metrics():
     """Current disk and memory usage as percentages."""
@@ -3478,7 +3342,6 @@ def machine_metrics():
     if total and available is not None:
         memory_percent = round((total - available) / total * 100)
     return {"disk": disk_percent, "memory": memory_percent}
-
 
 def build_machine_alerts(active_config, metrics):
     """Alert messages for thresholds that were exceeded."""
@@ -3508,7 +3371,6 @@ def build_machine_alerts(active_config, metrics):
             )
         )
     return alerts
-
 
 def _check_machine_alerts(now=None):
     with config_lock:
@@ -3544,14 +3406,11 @@ def _check_machine_alerts(now=None):
             delivered = True
     return delivered
 
-
 weather_cache = {"city": None, "fetched_at": 0.0, "data": None}
 weather_cache_lock = threading.Lock()
 
-
 def _is_weather_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool)
-
 
 def _open_meteo_weather(place, city):
     latitude = place["latitude"]
@@ -3592,7 +3451,6 @@ def _open_meteo_weather(place, city):
             timespec="seconds"
         ),
     }
-
 
 def _backup_weather(place, city):
     """met.no forecast, used when Open-Meteo refuses the request."""
@@ -3648,7 +3506,6 @@ def _backup_weather(place, city):
         ),
     }
 
-
 # The hub's "god's eye": live views drawn on request. Sources are public and
 # keyless on purpose, so the same code serves the desktop and the hosted app.
 
@@ -3669,7 +3526,6 @@ WORLD_WEBCAMS_PAGE = "https://www.windy.com/-Webcams/webcams"
 WORLD_WEBCAMS_API = "https://api.windy.com/webcams/api/v3/webcams"
 world_cache = {}
 world_cache_lock = threading.Lock()
-
 
 def _world_json(url, parameters=None, headers=None, timeout=15):
     """One call to a public world service, with NOKK's own error wording."""
@@ -3694,7 +3550,6 @@ def _world_json(url, parameters=None, headers=None, timeout=15):
     except (json.JSONDecodeError, UnicodeDecodeError):
         raise RuntimeError("Il servizio ha risposto in modo non valido.") from None
 
-
 def _world_cached(key, builder, seconds=WORLD_CACHE_SECONDS):
     now = time.time()
     with world_cache_lock:
@@ -3705,7 +3560,6 @@ def _world_cached(key, builder, seconds=WORLD_CACHE_SECONDS):
     with world_cache_lock:
         world_cache[key] = {"at": time.time(), "value": value}
     return value
-
 
 def world_city(city=None):
     """Resolve a city name to coordinates, reusing the weather geocoder."""
@@ -3731,7 +3585,6 @@ def world_city(city=None):
         "longitude": float(place["longitude"]),
     }
 
-
 def _world_distance_km(lat1, lon1, lat2, lon2):
     radius = 6371.0
     phi1, phi2 = math.radians(lat1), math.radians(lat2)
@@ -3742,7 +3595,6 @@ def _world_distance_km(lat1, lon1, lat2, lon2):
         + math.cos(phi1) * math.cos(phi2) * math.sin(delta_lambda / 2) ** 2
     )
     return 2 * radius * math.asin(min(1.0, math.sqrt(value)))
-
 
 def _plane_item(callsign, model, altitude_ft, speed_kmh, latitude, longitude, origin):
     return {
@@ -3759,7 +3611,6 @@ def _plane_item(callsign, model, altitude_ft, speed_kmh, latitude, longitude, or
         ),
     }
 
-
 def _planes_view(planes, place):
     planes.sort(key=lambda plane: plane["distance_km"])
     return {
@@ -3774,7 +3625,6 @@ def _planes_view(planes, place):
         ),
         "items": planes[:WORLD_MAX_PLANES],
     }
-
 
 def _planes_from_feed(payload, origin, place):
     """adsb.fi and adsb.lol both answer with readsb-style aircraft."""
@@ -3800,7 +3650,6 @@ def _planes_from_feed(payload, origin, place):
         ))
     return _planes_view(planes, place)
 
-
 def _planes_from_opensky(payload, origin, place):
     states = payload.get("states") if isinstance(payload, dict) else None
     planes = []
@@ -3820,7 +3669,6 @@ def _planes_from_opensky(payload, origin, place):
             latitude, longitude, origin,
         ))
     return _planes_view(planes, place)
-
 
 def planes_overhead(city=None):
     """Aircraft currently flying around a city, the nearest first."""
@@ -3859,7 +3707,6 @@ def planes_overhead(city=None):
     return _world_cached(
         ("planes", round(origin[0], 2), round(origin[1], 2)), fetch
     )
-
 
 def webcams_view(city=None):
     """A live map around the city, plus real webcams when a key is set."""
@@ -3919,7 +3766,6 @@ def webcams_view(city=None):
         view["subtitle"] = f"{len(items)} webcam vicine"
     return view
 
-
 def world_view(arguments):
     """The assistant's god's eye: images, planes or webcams for the hub."""
     action = arguments.get("action")
@@ -3962,7 +3808,6 @@ def world_view(arguments):
         raise ValueError("Scegli immagini, aerei o webcam.")
     return {"reply": reply, "view": view}
 
-
 # The hub's own globe. God's Eye View is one app built on public, keyless
 # feeds; NOKK reads the same feeds itself, so the hub needs no second server
 # running. The browser draws the result on a MapLibre globe (web/vendor) and
@@ -3987,7 +3832,6 @@ OVERPASS_ENDPOINTS = (
     "https://overpass-api.de/api/interpreter",
 )
 
-
 # adsb.lol and adsb.fi answer with the same readsb rows. Both cap the calls per
 # day, so one of them running out is the normal case, not an outage.
 GLOBE_PLANE_SOURCES = (
@@ -3997,7 +3841,6 @@ GLOBE_PLANE_SOURCES = (
         "https://opendata.adsb.fi/api/v3/lat/{lat:.4f}/lon/{lon:.4f}/dist/{nm}",
     ),
 )
-
 
 def _overpass_race(query, timeout=8):
     """The first mirror that answers wins, but never later than the deadline:
@@ -4023,13 +3866,11 @@ def _overpass_race(query, timeout=8):
         pool.shutdown(wait=False)
     raise RuntimeError("La mappa delle telecamere non risponde.")
 
-
 # Most surveillance nodes are plain poles, but the ones tagged contact:webcam
 # (or url/image) publish a picture or a page: those are the cameras you can
 # actually watch, so their stream travels with the point.
 CAMERA_STREAM_TAGS = ("contact:webcam", "webcam", "camera:url")
 CAMERA_PAGE_TAGS = ("url", "website", "image")
-
 
 # Only the nodes that name an address are asked for. Asking for every
 # man_made=surveillance node in the box filled the reply's limit with poles that
@@ -4057,7 +3898,6 @@ CAMERA_BOXES = (
     (500.0, 1.2, 600),
     (GLOBE_MAX_RADIUS_KM, 1.35, 700),
 )
-
 
 # Some cameras publish a page, not a picture: OSM's contact:webcam often points
 # at a site (viewsurf, webcam-ski, roundshot, balisemeteo) that builds the frame
@@ -4106,7 +3946,6 @@ CAMERA_LIVE_GOOD_SECONDS = 1800
 CAMERA_LIVE_BROKEN_SECONDS = 300
 camera_live = {}
 
-
 # Watching a camera: the viewer asks again and again, and the answer is only
 # downloaded when it really changed. The picture address, its bytes and the
 # validators the camera sends are kept here.
@@ -4115,12 +3954,10 @@ CAMERA_STREAM_SECONDS = 600
 camera_watch = {}
 camera_streams = {}
 
-
 # A tap on the globe is a question about a place: who is there and how high is
 # the ground. Both answers come from public, keyless services.
 GLOBE_POINT_REVERSE_URL = "https://nominatim.openstreetmap.org/reverse"
 GLOBE_POINT_ELEVATION_URL = "https://api.open-meteo.com/v1/elevation"
-
 
 # God's Eye View (github.com/bilawalsidhu/gods-eye-view) runs on the same
 # machine and serves its tools over MCP at /mcp. NOKK asks it from the server,
@@ -4155,7 +3992,6 @@ GODS_EYE_POINT_ACTIONS = frozenset({"satellites", "military"})
 godseye_cache = {"at": 0.0, "tools": None}
 godseye_cache_lock = threading.Lock()
 
-
 def gods_eye_url():
     """Where God's Eye View runs: the hub setting wins over the env default.
 
@@ -4166,13 +4002,11 @@ def gods_eye_url():
         configured = hub_settings.get("gods_eye_url") or ""
     return configured or GODS_EYE_DEFAULT_URL
 
-
 def gods_eye_frame_origin():
     parts = urlsplit(gods_eye_url())
     if parts.netloc:
         return f"{parts.scheme}://{parts.netloc}"
     return gods_eye_url()
-
 
 def _url_host_name(value):
     """Hostname from a Host header or an origin: lowercase, without port."""
@@ -4186,9 +4020,7 @@ def _url_host_name(value):
         return raw[1:].split("]", 1)[0].lower()
     return raw.split(":", 1)[0].lower()
 
-
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0", "[::1]"})
-
 
 def gods_eye_browser_url(request_host=None):
     """The globe address a browser can load.
@@ -4209,10 +4041,8 @@ def gods_eye_browser_url(request_host=None):
     host = f"[{page_host}]" if ":" in page_host else page_host
     return f"{parts.scheme}://{host}:{parts.port}" if parts.port else f"{parts.scheme}://{host}"
 
-
 def gods_eye_embed_url(request_host=None):
     return f"{gods_eye_browser_url(request_host)}/?embed=1"
-
 
 def _godseye_rpc(method, params, timeout=GODS_EYE_TIMEOUT):
     payload = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
@@ -4250,7 +4080,6 @@ def _godseye_rpc(method, params, timeout=GODS_EYE_TIMEOUT):
     result = answer.get("result")
     return result if isinstance(result, dict) else {}
 
-
 def godseye_tools(refresh=False):
     now = time.time()
     with godseye_cache_lock:
@@ -4266,7 +4095,6 @@ def godseye_tools(refresh=False):
     with godseye_cache_lock:
         godseye_cache.update({"at": time.time(), "tools": tools})
     return tools
-
 
 def godseye_status(request_host=None):
     with hub_lock:
@@ -4288,7 +4116,6 @@ def godseye_status(request_host=None):
         "default_url": GODS_EYE_DEFAULT_URL, "browser_url": browser_url,
         "reachable": True, "embed": embed, "tools": len(tools), "error": "",
     }
-
 
 def _godseye_payload(result):
     """MCP answers carry the summary and the data structured or as JSON text."""
@@ -4314,7 +4141,6 @@ def _godseye_payload(result):
             data = parsed["data"]
     return summary, data if isinstance(data, dict) else {}
 
-
 def godseye_call(tool, arguments=None):
     if tool == "panel_request":
         raise ValueError("Quello strumento serve solo al pannello di God's Eye View.")
@@ -4326,7 +4152,6 @@ def godseye_call(tool, arguments=None):
         raise RuntimeError(summary or f"God's Eye View non ha completato {tool}.")
     url = data.get("url") if isinstance(data.get("url"), str) else ""
     return {"tool": tool, "summary": summary, "data": data, "url": url}
-
 
 def godseye_request(arguments, request_host=None):
     """Map a hub action to a God's Eye View tool and return its link."""
@@ -4373,9 +4198,7 @@ def godseye_request(arguments, request_host=None):
         reply += " Il link apre il globo sulla stessa vista."
     return {"reply": reply, "view": view, "url": outcome["url"], "tool": tool}
 
-
 search_extra_provider = None
-
 
 def collect_search_documents():
     """Everything the in-app search can look at, gathered once per query."""
@@ -4414,13 +4237,10 @@ def collect_search_documents():
             pass
     return documents
 
-
 briefing_sent_day = None
-
 
 def build_daily_briefing(now=None):
     return build_briefing(_runtime(), now)
-
 
 def _maybe_send_briefing(now=None):
     """Send the morning briefing once a day at the configured time."""
@@ -4456,7 +4276,6 @@ def _maybe_send_briefing(now=None):
     if delivered:
         briefing_sent_day = today
     return delivered
-
 
 def _maybe_send_telegram_reminder(now=None):
     global telegram_reminder_sent_day
@@ -4506,7 +4325,6 @@ def _maybe_send_telegram_reminder(now=None):
             print(f"Telegram promemoria: stato non salvato: {error}")
         telegram_config.update(updated)
     return True
-
 
 def _handle_telegram_update(update):
     global telegram_pairing
@@ -4680,7 +4498,6 @@ def _handle_telegram_update(update):
         telegram_conversations[chat_id][:] = telegram_conversations[chat_id][-38:]
     _send_telegram_message(bot["token"], chat["id"], reply)
 
-
 def publish_telegram_commands(token):
     """Expose NOKK's commands in Telegram's "/" menu."""
     if not isinstance(token, str) or not token:
@@ -4695,7 +4512,6 @@ def publish_telegram_commands(token):
         print(f"Telegram: comandi non pubblicati: {error}")
         return False
     return True
-
 
 def start_telegram_polling():
     global telegram_polling_thread, telegram_reminder_thread, telegram_stop_event
@@ -4718,10 +4534,8 @@ def start_telegram_polling():
         )
         telegram_reminder_thread.start()
 
-
 def stop_telegram_polling():
     telegram_stop_event.set()
-
 
 def store_workflow(data):
     action = data.get("action")
@@ -4788,7 +4602,6 @@ def store_workflow(data):
         workflows[:] = updated
         return updated
 
-
 def _workflow_now():
     if ZoneInfo is not None:
         try:
@@ -4796,7 +4609,6 @@ def _workflow_now():
         except Exception:
             pass
     return datetime.datetime.now().astimezone()
-
 
 def _workflow_is_due(workflow, now):
     if workflow.get("schedule_enabled") is not True:
@@ -4820,7 +4632,6 @@ def _workflow_is_due(workflow, now):
         and last_run[:10] == now.strftime("%Y-%m-%d")
     )
 
-
 def record_workflow_run(workflow_id, status, result):
     with config_lock:
         updated = [item.copy() for item in workflows]
@@ -4835,7 +4646,6 @@ def record_workflow_run(workflow_id, status, result):
         updated = validate_workflows(updated)
         save_json_file(user_state.path("workflows.json", WORKFLOWS_FILE), updated)
         workflows[:] = updated
-
 
 def start_workflow_run(workflow_id, values=None):
     with config_lock:
@@ -4854,7 +4664,6 @@ def start_workflow_run(workflow_id, values=None):
     )
     thread.start()
     return {"ok": True, "status": "running", "id": workflow_id}
-
 
 def run_scheduled_workflow(workflow, values=None):
     with config_lock:
@@ -4899,10 +4708,8 @@ def run_scheduled_workflow(workflow, values=None):
             job.get("error") or "La procedura non ha prodotto un risultato.",
         )
 
-
 def _workflow_scheduler_loop(stop_event):
     background_jobs.scheduler_loop(stop_event)
-
 
 def start_workflow_scheduler():
     global workflow_scheduler_thread, workflow_scheduler_stop_event
@@ -4917,10 +4724,8 @@ def start_workflow_scheduler():
     )
     workflow_scheduler_thread.start()
 
-
 def stop_workflow_scheduler():
     workflow_scheduler_stop_event.set()
-
 
 def store_planner_item(data):
     kind = data.get("kind")
@@ -4989,11 +4794,9 @@ def store_planner_item(data):
             for key in ("events", "tasks")
         }
 
-
 TIMETABLE_TOOL_DAY_KEYS = (
     "lunedi", "martedi", "mercoledi", "giovedi", "venerdi", "sabato",
 )
-
 
 def _timetable_tool_facts(days):
     if not isinstance(days, dict):
@@ -5017,7 +4820,6 @@ def _timetable_tool_facts(days):
         raise ValueError("L'orario non contiene materie.")
     return facts
 
-
 def add_user_memory(text):
     """Store one personal fact, ignoring an exact duplicate."""
     if not isinstance(text, str):
@@ -5036,7 +4838,6 @@ def add_user_memory(text):
     saver(updated)
     return {"ok": True, "already_saved": False, "fact": fact, "memories": updated}
 
-
 def forget_user_memory(text):
     """Remove one personal fact by exact text."""
     if not isinstance(text, str) or not text.strip():
@@ -5053,7 +4854,6 @@ def forget_user_memory(text):
     saver(kept)
     return {"ok": True, "fact": text.strip(), "memories": kept}
 
-
 def home_assistant_request(arguments):
     """Call the configured Home Assistant REST API."""
     with config_lock:
@@ -5065,7 +4865,6 @@ def home_assistant_request(arguments):
             "nelle impostazioni dei dati."
         )
     return _home_assistant_request(base_url, token, arguments)
-
 
 def save_timetable_from_tool(days):
     facts = _timetable_tool_facts(days)
@@ -5086,7 +4885,6 @@ def save_timetable_from_tool(days):
     saver(kept + facts)
     return {"ok": True, "days": len(facts), "facts": facts}
 
-
 MACHINE_MUTATION_ACTIONS = {
     "volume", "volume_up", "volume_down", "mute", "media", "lock",
     "notify", "open_url",
@@ -5099,13 +4897,11 @@ MACHINE_INTENT_WORDS = {
     "mute", "lock", "notify", "open", "play", "pause", "next", "previous",
 }
 
-
 def has_machine_control_intent(text):
     if not isinstance(text, str) or not text.strip():
         return False
     words = set(re.findall(r"[a-zà-ÿ0-9'-]+", text.casefold()))
     return bool(words & MACHINE_INTENT_WORDS)
-
 
 PLANNER_MUTATION_ACTIONS = {"create", "update", "delete"}
 PLANNER_MUTATION_WORDS = {
@@ -5157,7 +4953,6 @@ PLANNER_TOPIC_TOOL_NAMES = frozenset({
     "save_timetable", "manage_workflow",
 })
 
-
 def has_app_code_intent(text):
     """Return True when the user is talking about NOKK's own software."""
     if not isinstance(text, str) or not text.strip():
@@ -5167,7 +4962,6 @@ def has_app_code_intent(text):
     return len(references) >= 2 or bool(
         references and words & APP_CODE_ACTIONS
     )
-
 
 def has_ambiguous_topic_intent(text):
     """Return True for bare 'temi/argomenti', which may be code or study."""
@@ -5179,7 +4973,6 @@ def has_ambiguous_topic_intent(text):
         and not words & STRONG_PLANNER_WORDS
         and not has_app_code_intent(text)
     )
-
 
 def has_explicit_planner_intent(text):
     """Return True only for an explicit request to change calendar or tasks."""
@@ -5194,7 +4987,6 @@ def has_explicit_planner_intent(text):
         return False
     return True
 
-
 def _is_planner_mutation(name, arguments):
     if not isinstance(arguments, dict):
         return False
@@ -5204,10 +4996,8 @@ def _is_planner_mutation(name, arguments):
         return arguments.get("action") in {"create", "delete"}
     return False
 
-
 def execute_app_tool(name, arguments, user_text=None):
     return _execute_app_tool(_runtime(), name, arguments, user_text)
-
 
 def import_calendar_events(data):
     """Merge VEVENT drafts from an uploaded .ics into the local planner."""
@@ -5242,13 +5032,11 @@ def import_calendar_events(data):
             "events": [item.copy() for item in fresh],
         }
 
-
 def build_calendar_ics():
     with config_lock:
         events = [item.copy() for item in planner["events"]]
         tasks = [item.copy() for item in planner["tasks"]]
     return _build_calendar_ics(events, tasks)
-
 
 def export_snapshot():
     with config_lock:
@@ -5276,7 +5064,6 @@ def export_snapshot():
         "config": safe_config,
     }
 
-
 def restart_nokk(delay=0.8):
     """Riavvia il processo NOKK mantenendo gli stessi argomenti di avvio."""
     def _restart():
@@ -5285,7 +5072,6 @@ def restart_nokk(delay=0.8):
 
     print("Riavvio di NOKK in corso…", flush=True)
     threading.Thread(target=_restart, daemon=True).start()
-
 
 def check_nokk_update():
     """Restituisce lo stato dell'aggiornamento Git senza applicarlo."""
@@ -5306,7 +5092,6 @@ def check_nokk_update():
         "recent": list(status.recent_commits),
         "changed_files": list(status.changed_files),
     }
-
 
 def apply_nokk_update():
     """Applica un fast-forward già verificato e restituisce l'esito."""
@@ -5336,7 +5121,6 @@ def apply_nokk_update():
         "changed_files": list(result.changed_files),
         "requirements_changed": result.requirements_changed,
     }
-
 
 def build_doctor_report():
     """Controlli rapidi sullo stato di NOKK, senza chiamate di rete."""
@@ -5476,7 +5260,6 @@ def build_doctor_report():
         "warnings": warnings,
         "generated_at": int(time.time()),
     }
-
 
 class AppHandler(BaseHTTPRequestHandler):
     server_version = "AIStarter/1.0"
@@ -5912,7 +5695,6 @@ class AppHandler(BaseHTTPRequestHandler):
         effective["__user"] = personal_data.data_username(self._current_user())
         return effective
 
-
     def do_GET(self):
         if local_apps_service.intercept(self, _runtime()) or not self._require_web_auth():
             return
@@ -5947,6 +5729,26 @@ class AppHandler(BaseHTTPRequestHandler):
         token = request_state.bind(personal_data.data_username(self._current_user()))
         try:
             dispatch_post(self, _runtime())
+        finally:
+            request_state.unbind(token)
+
+    def do_PATCH(self):
+        token = request_state.bind(personal_data.data_username(self._current_user()))
+        try:
+            if self.path.startswith(API_PREFIX):
+                dock_routes.patch(self, _runtime())
+                return
+            self._send_json(404, {"error": "Endpoint non trovato."})
+        finally:
+            request_state.unbind(token)
+
+    def do_DELETE(self):
+        token = request_state.bind(personal_data.data_username(self._current_user()))
+        try:
+            if self.path.startswith(API_PREFIX):
+                dock_routes.delete(self, _runtime())
+                return
+            self._send_json(404, {"error": "Endpoint non trovato."})
         finally:
             request_state.unbind(token)
 
@@ -6814,6 +6616,8 @@ class AppHandler(BaseHTTPRequestHandler):
                 }
             self._send_json(200, payload)
             return
+        if dock_routes.handle_get(self, _runtime()):
+            return
         if path == "/api/v1/workflows":
             self._send_json(200, {
                 "workflows": [item.copy() for item in workflows],
@@ -6883,6 +6687,8 @@ class AppHandler(BaseHTTPRequestHandler):
                 self._save_reminder(data)
             elif path == "/api/v1/planner":
                 self._save_planner(data)
+            elif dock_routes.handle_post(self, _runtime(), data):
+                pass
             elif path == "/api/v1/workflows":
                 self._save_workflow(data)
             elif path == "/api/v1/memory":
@@ -7226,7 +7032,6 @@ class AppHandler(BaseHTTPRequestHandler):
 
     def log_message(self, format, *args):
         print(f"{self.address_string()} - {format % args}")
-
 
 if __name__ == "__main__":
     prepare_local_model()

@@ -11,6 +11,7 @@ from urllib.request import Request, urlopen
 
 import api_access
 import app
+import dock_store
 
 
 class ApiTests(unittest.TestCase):
@@ -24,6 +25,8 @@ class ApiTests(unittest.TestCase):
         app.TELEGRAM_FILE = base / "telegram.json"
         app.GOOGLE_CALENDAR_FILE = base / "google_calendar.json"
         app.API_FILE = base / "api.json"
+        app.DOCK_CALENDAR_FILE = base / "calendar_events.json"
+        app.DOCK_TASKS_FILE = base / "tasks.json"
         cls.server = ThreadingHTTPServer(("127.0.0.1", 0), app.AppHandler)
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
@@ -44,6 +47,8 @@ class ApiTests(unittest.TestCase):
             app.TELEGRAM_FILE,
             app.GOOGLE_CALENDAR_FILE,
             app.API_FILE,
+            app.DOCK_CALENDAR_FILE,
+            app.DOCK_TASKS_FILE,
         ):
             path.unlink(missing_ok=True)
         with app.config_lock:
@@ -51,6 +56,8 @@ class ApiTests(unittest.TestCase):
             app.workflows.clear()
             app.planner.clear()
             app.planner.update(app.default_planner())
+            dock_store._calendar_events[:] = []
+            dock_store._tasks[:] = []
         with app.api_lock:
             app.api_config.clear()
             app.api_config.update(app.default_api_config())
@@ -351,6 +358,96 @@ class ApiTests(unittest.TestCase):
         key = self.create_key()
         status, _, _ = self.send("/api/v1/nope", method="GET", key=key)
         self.assertEqual(status, 404)
+
+    def test_dock_calendar_events_crud(self):
+        key = self.create_key()
+        status, created, _ = self.send(
+            "/api/v1/calendar/events", method="POST", key=key,
+            payload={"title": "Dentista", "start": "2026-12-29T10:00",
+                     "end": "2026-12-29T11:00", "location": "Studio",
+                     "all_day": False},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(created["message"], "Evento creato.")
+        event_id = created["id"]
+        self.assertTrue(event_id)
+
+        status, listed, _ = self.send(
+            "/api/v1/calendar/events?from=2026-12-01&to=2026-12-31",
+            method="GET", key=key,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(len(listed["events"]), 1)
+        self.assertEqual(listed["events"][0]["title"], "Dentista")
+
+        status, updated, _ = self.send(
+            f"/api/v1/calendar/events/{event_id}", method="PATCH", key=key,
+            payload={"title": "Dentista (spostato)", "start": "2026-12-29T11:00",
+                     "end": "2026-12-29T12:00", "location": "Studio",
+                     "all_day": False},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(updated["title"], "Dentista (spostato)")
+
+        status, _, _ = self.send(
+            f"/api/v1/calendar/events/{event_id}", method="DELETE", key=key,
+        )
+        self.assertEqual(status, 200)
+
+        status, listed, _ = self.send(
+            "/api/v1/calendar/events?from=2026-12-01&to=2026-12-31",
+            method="GET", key=key,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(listed["events"], [])
+
+    def test_dock_tasks_crud(self):
+        key = self.create_key()
+        status, created, _ = self.send(
+            "/api/v1/tasks", method="POST", key=key,
+            payload={"title": "Comprare il pane", "due": "2026-12-29",
+                     "priority": 2},
+        )
+        self.assertEqual(status, 200)
+        task_id = created["id"]
+        self.assertTrue(task_id)
+        self.assertIn("updated_at", created)
+
+        status, listed, _ = self.send("/api/v1/tasks", method="GET", key=key)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(listed["tasks"]), 1)
+        self.assertEqual(listed["tasks"][0]["title"], "Comprare il pane")
+        self.assertEqual(listed["tasks"][0]["priority"], 2)
+        self.assertFalse(listed["tasks"][0]["done"])
+
+        status, updated, _ = self.send(
+            f"/api/v1/tasks/{task_id}", method="PATCH", key=key,
+            payload={"title": "Comprare il pane", "done": True,
+                     "due": "2026-12-29", "priority": 2,
+                     "updated_at": 12345},
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(updated["done"])
+        self.assertEqual(updated["updated_at"], 12345)
+
+        status, _, _ = self.send(
+            f"/api/v1/tasks/{task_id}", method="DELETE", key=key,
+        )
+        self.assertEqual(status, 200)
+
+        status, listed, _ = self.send("/api/v1/tasks", method="GET", key=key)
+        self.assertEqual(status, 200)
+        self.assertEqual(listed["tasks"], [])
+
+    def test_dock_routes_need_a_key(self):
+        self.create_key()
+        status, _, _ = self.send("/api/v1/tasks", method="GET")
+        self.assertEqual(status, 401)
+        status, _, _ = self.send(
+            "/api/v1/calendar/events?from=2026-12-01&to=2026-12-31",
+            method="GET",
+        )
+        self.assertEqual(status, 401)
 
 
 def _tomorrow_at(hour):
