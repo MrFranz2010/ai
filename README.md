@@ -921,3 +921,12 @@ l'indirizzo del server e la password, se è attiva.
 ## Test
 
 Esegui `python -m unittest discover -s tests`.
+
+## Bacheche (pagina web)
+
+La pagina delle bacheche è servita dal server NOKK su `/boards` e `/boards/`.
+I file statici sono in `web/boards/` (`index.html`, `style.css`, `app.js`).
+
+Tema: i valori di colore, font e spaziature sono presi da NOKK OS
+(https://mrfranz2010.github.io/nokk-os/) e dalla dock. Per cambiare il tema
+modifica le variabili CSS in cima a `web/boards/style.css` (blocco `:root`).

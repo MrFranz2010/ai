@@ -1,24 +1,38 @@
+/* Tema NOKK: valori presi da nokk-os (css/style.css) e dock (Palette).
+   Cambia i colori qui, in un solo posto. */
 :root {
-  --bg: #0f1115;
-  --panel: #171a21;
-  --panel-2: #1f232c;
-  --border: #2a2f3a;
-  --text: #e6e8ec;
-  --muted: #9aa3b2;
-  --accent: #4f8cff;
-  --danger: #e05a5a;
-  --radius: 0;
+  color-scheme: dark;
+  --bg: #0b0d17;
+  --bg-deep: #0a0c1c;
+  --panel: #111326;
+  --panel-forte: #14172e;
+  --barra: #191c35;
+  --barra-attiva: #212544;
+  --superficie: rgba(255, 255, 255, .05);
+  --superficie-2: rgba(255, 255, 255, .10);
+  --border: rgba(255, 255, 255, .10);
+  --border-forte: rgba(255, 255, 255, .20);
+  --text: #eef0ff;
+  --text-2: #a6abc9;
+  --accent: #7c5cff;
+  --accent-chiaro: color-mix(in srgb, var(--accent) 62%, white);
+  --accent-testo: color-mix(in srgb, var(--accent) 72%, white);
+  --pericolo: #ff5c7a;
+  --raggio: 0px;
+  --font-ui: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", "Cascadia Code", Consolas, "Liberation Mono", monospace;
 }
+
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; height: 100%; }
 body {
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family: var(--font-ui);
   background: var(--bg);
   color: var(--text);
   font-size: 14px;
 }
 button, input, select, textarea { font: inherit; color: inherit; }
-button { cursor: pointer; }
+button { cursor: pointer; border-radius: var(--raggio); }
 a { color: var(--accent); }
 
 .topbar {
@@ -26,45 +40,51 @@ a { color: var(--accent); }
   align-items: center;
   justify-content: space-between;
   padding: 10px 14px;
-  background: var(--panel);
+  background: var(--barra);
   border-bottom: 1px solid var(--border);
   position: sticky; top: 0; z-index: 10;
 }
 .topbar-left { display: flex; align-items: center; gap: 8px; }
-.logo { font-weight: 700; letter-spacing: 1px; }
-.sep { color: var(--muted); }
+.logo { font-weight: 700; letter-spacing: 1px; color: var(--accent-testo); }
+.sep { color: var(--text-2); }
 .board-title { font-weight: 600; }
 .topbar-right { display: flex; gap: 8px; }
 
 .btn {
-  background: var(--panel-2);
+  background: var(--superficie);
   border: 1px solid var(--border);
   color: var(--text);
   padding: 6px 10px;
-  border-radius: var(--radius);
+  border-radius: var(--raggio);
 }
+.btn:hover { border-color: var(--border-forte); background: var(--superficie-2); }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-.btn.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
-.btn:active { opacity: 0.85; }
+.btn.primary:hover { background: var(--accent-chiaro); border-color: var(--accent-chiaro); }
+.btn.danger { background: var(--pericolo); border-color: var(--pericolo); color: #fff; }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
 
 .app { padding: 14px; }
 .screen { max-width: 100%; }
 .entry { max-width: 480px; margin: 0 auto; }
 .entry h1 { margin: 0 0 8px; }
-.muted { color: var(--muted); font-size: 13px; }
+.muted { color: var(--text-2); font-size: 13px; }
 .field { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; }
-.field span { font-size: 12px; color: var(--muted); }
+.field span { font-size: 12px; color: var(--text-2); }
 .field input, .field textarea, .field select {
-  background: var(--panel-2);
+  background: var(--panel-forte);
   border: 1px solid var(--border);
   padding: 8px;
-  border-radius: var(--radius);
+  border-radius: var(--raggio);
   color: var(--text);
+}
+.field input:focus, .field textarea:focus, .field select:focus {
+  outline: none;
+  border-color: var(--accent);
 }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
 .small { flex: 1; min-width: 120px; }
 .check { display: flex; align-items: center; gap: 6px; margin: 8px 0; }
-.error { color: var(--danger); margin: 8px 0; }
+.error { color: var(--pericolo); margin: 8px 0; }
 
 .boards-list { list-style: none; padding: 0; margin: 10px 0; }
 .boards-list li {
@@ -74,7 +94,7 @@ a { color: var(--accent); }
   margin-bottom: 8px;
   cursor: pointer;
 }
-.boards-list li:hover { border-color: var(--accent); }
+.boards-list li:hover { border-color: var(--accent); background: var(--barra-attiva); }
 
 .filters-bar {
   display: flex;
@@ -85,7 +105,7 @@ a { color: var(--accent); }
   background: var(--panel);
   border: 1px solid var(--border);
 }
-.filters-bar input, .filters-bar select { background: var(--panel-2); border: 1px solid var(--border); padding: 6px; color: var(--text); }
+.filters-bar input, .filters-bar select { background: var(--panel-forte); border: 1px solid var(--border); padding: 6px; color: var(--text); border-radius: var(--raggio); }
 
 .columns {
   display: flex;
@@ -120,37 +140,41 @@ a { color: var(--accent); }
   min-height: 40px;
 }
 .card {
-  background: var(--panel-2);
+  background: var(--panel-forte);
   border: 1px solid var(--border);
   padding: 8px;
   cursor: grab;
   user-select: none;
 }
+.card:hover { border-color: var(--border-forte); }
 .card:active { cursor: grabbing; }
 .card .title { font-weight: 600; margin-bottom: 4px; }
-.card .meta { font-size: 12px; color: var(--muted); display: flex; gap: 6px; flex-wrap: wrap; }
+.card .meta { font-size: 12px; color: var(--text-2); display: flex; gap: 6px; flex-wrap: wrap; }
 .label-dot { display: inline-block; width: 10px; height: 10px; border: 1px solid var(--border); }
 .add-card {
   margin: 8px;
   background: transparent;
   border: 1px dashed var(--border);
-  color: var(--muted);
+  color: var(--text-2);
   padding: 6px;
   text-align: center;
+  border-radius: var(--raggio);
 }
+.add-card:hover { border-color: var(--accent); color: var(--accent-testo); }
 .add-list {
   min-width: 200px;
   background: var(--panel);
   border: 1px dashed var(--border);
-  color: var(--muted);
+  color: var(--text-2);
   padding: 12px;
   align-self: flex-start;
+  border-radius: var(--raggio);
 }
 
 .modal {
   position: fixed;
   inset: 0;
-  background: rgba(0,0,0,0.7);
+  background: rgba(0, 0, 0, .7);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -160,28 +184,30 @@ a { color: var(--accent); }
 .modal[hidden] { display: none; }
 .modal-card {
   background: var(--panel);
-  border: 1px solid var(--border);
+  border: 1px solid var(--accent);
   width: 100%;
   max-width: 720px;
   max-height: 90vh;
   overflow: auto;
   padding: 14px;
+  border-radius: var(--raggio);
 }
 .modal-card.small { max-width: 480px; }
 .modal-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
-.title-input { flex: 1; background: var(--panel-2); border: 1px solid var(--border); padding: 8px; color: var(--text); font-weight: 600; font-size: 16px; }
+.title-input { flex: 1; background: var(--panel-forte); border: 1px solid var(--border); padding: 8px; color: var(--text); font-weight: 600; font-size: 16px; border-radius: var(--raggio); }
 .modal-body { display: flex; flex-direction: column; gap: 10px; }
 
-.progress { height: 6px; background: var(--panel-2); border: 1px solid var(--border); }
+.progress { height: 6px; background: var(--panel-forte); border: 1px solid var(--border); border-radius: var(--raggio); }
 .progress-fill { height: 100%; background: var(--accent); width: 0%; }
 .checklist, .comments { list-style: none; padding: 0; margin: 0; }
 .checklist li, .comments li { padding: 6px 0; border-bottom: 1px solid var(--border); }
 .checklist li label { display: flex; align-items: center; gap: 6px; }
-.comment-author { font-weight: 600; font-size: 12px; color: var(--muted); }
+.comment-author { font-weight: 600; font-size: 12px; color: var(--text-2); }
 .members-list { list-style: none; padding: 0; }
-.members-list li { padding: 4px 0; display: flex; justify-content: space-between; }
+.members-list li { padding: 4px 0; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 
 @media (max-width: 600px) {
   .column { flex: 0 0 85vw; min-width: 85vw; }
   .modal-card { max-height: 100vh; }
+  input, select, textarea { font-size: 16px; }
 }
