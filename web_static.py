@@ -11,6 +11,10 @@ def static_files():
     """Mappa i percorsi pubblici ai file e ai content type serviti."""
     return {
         "/": (WEB_DIR / "index.html", "text/html; charset=utf-8"),
+        "/boards": (WEB_DIR / "boards" / "index.html", "text/html; charset=utf-8"),
+        "/boards/": (WEB_DIR / "boards" / "index.html", "text/html; charset=utf-8"),
+        "/boards/style.css": (WEB_DIR / "boards" / "style.css", "text/css; charset=utf-8"),
+        "/boards/app.js": (WEB_DIR / "boards" / "app.js", "text/javascript; charset=utf-8"),
         "/login": (WEB_DIR / "login.html", "text/html; charset=utf-8"),
         "/login.css": (WEB_DIR / "login.css", "text/css; charset=utf-8"),
         "/login.js": (WEB_DIR / "login.js", "text/javascript; charset=utf-8"),

@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>NOKK Bacheche</title>
+<link rel="stylesheet" href="/boards/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-left">
+    <span class="logo">NOKK</span>
+    <span class="sep">/</span>
+    <span id="boardTitle" class="board-title">Bacheche</span>
+  </div>
+  <div class="topbar-right">
+    <button id="btnSearch" class="btn" type="button">Cerca</button>
+    <button id="btnInvite" class="btn" type="button">Invita</button>
+    <button id="btnBoardMenu" class="btn" type="button" hidden>⋯</button>
+  </div>
+</header>
+
+<main id="app" class="app">
+  <!-- Schermata 1: ingresso -->
+  <section id="screenEntry" class="screen">
+    <div class="entry">
+      <h1>Bacheche</h1>
+      <p class="muted">Scegli il tuo nome utente NOKK. Resta salvato nel browser.</p>
+      <label class="field">
+        <span>Nome utente</span>
+        <input id="usernameInput" type="text" maxlength="40" autocomplete="nickname" placeholder="es. Franz">
+      </label>
+      <button id="btnSaveUser" class="btn primary" type="button">Continua</button>
+
+      <div id="boardsListWrap" hidden>
+        <h2>Le tue bacheche</h2>
+        <ul id="boardsList" class="boards-list"></ul>
+        <button id="btnNewBoard" class="btn primary" type="button">+ Nuova bacheca</button>
+      </div>
+
+      <div id="joinWrap" hidden>
+        <h2>Ingresso in bacheca</h2>
+        <p class="muted">Codice invito: <code id="inviteCodeShown"></code></p>
+        <label class="field">
+          <span>Il tuo nome in questa bacheca</span>
+          <input id="joinNameInput" type="text" maxlength="40" placeholder="es. Anna">
+        </label>
+        <button id="btnJoin" class="btn primary" type="button">Entra</button>
+        <p id="joinError" class="error" hidden></p>
+      </div>
+
+      <div id="newBoardWrap" hidden>
+        <h2>Nuova bacheca</h2>
+        <label class="field">
+          <span>Nome</span>
+          <input id="newBoardName" type="text" maxlength="80" placeholder="es. Casa">
+        </label>
+        <div class="row">
+          <button id="btnCreateBoard" class="btn primary" type="button">Crea</button>
+          <button id="btnCancelNewBoard" class="btn" type="button">Annulla</button>
+        </div>
+      </div>
+
+      <p id="entryError" class="error" hidden></p>
+    </div>
+  </section>
+
+  <!-- Schermata 2: bacheca -->
+  <section id="screenBoard" class="screen" hidden>
+    <div id="filtersBar" class="filters-bar" hidden>
+      <input id="filterText" type="search" placeholder="Cerca testo…">
+      <select id="filterMember"><option value="">Tutti i membri</option></select>
+      <select id="filterLabel"><option value="">Tutte le etichette</option></select>
+      <select id="filterDue">
+        <option value="">Tutte le scadenze</option>
+        <option value="today">Oggi</option>
+        <option value="overdue">In ritardo</option>
+        <option value="upcoming">Future</option>
+      </select>
+      <button id="btnApplyFilter" class="btn" type="button">Applica</button>
+      <button id="btnClearFilter" class="btn" type="button">Pulisci</button>
+    </div>
+
+    <div id="columns" class="columns"></div>
+  </section>
+</main>
+
+<!-- Dettaglio card -->
+<div id="cardModal" class="modal" hidden>
+  <div class="modal-card">
+    <div class="modal-head">
+      <input id="cardTitle" class="title-input" type="text" maxlength="200">
+      <button id="btnCloseCard" class="btn" type="button">Chiudi</button>
+    </div>
+    <div class="modal-body">
+      <label class="field">
+        <span>Descrizione</span>
+        <textarea id="cardDesc" rows="4"></textarea>
+      </label>
+      <div class="row">
+        <label class="field small">
+          <span>Etichetta</span>
+          <input id="cardLabel" type="text" maxlength="40">
+        </label>
+        <label class="field small">
+          <span>Colore</span>
+          <input id="cardColor" type="text" maxlength="20" placeholder="#e74c3c">
+        </label>
+        <label class="field small">
+          <span>Scadenza</span>
+          <input id="cardDue" type="date">
+        </label>
+        <label class="field small">
+          <span>Assegnatario</span>
+          <select id="cardAssignee"><option value="">—</option></select>
+        </label>
+      </div>
+      <label class="check">
+        <input id="cardDone" type="checkbox"> Completata
+      </label>
+
+      <h3>Checklist <span id="checkProgressText" class="muted"></span></h3>
+      <div id="checkProgressBar" class="progress"><div class="progress-fill"></div></div>
+      <ul id="checklist" class="checklist"></ul>
+      <div class="row">
+        <input id="newCheckItem" type="text" placeholder="Nuova voce">
+        <button id="btnAddCheckItem" class="btn" type="button">Aggiungi</button>
+      </div>
+
+      <h3>Commenti</h3>
+      <ul id="comments" class="comments"></ul>
+      <div class="row">
+        <input id="newComment" type="text" placeholder="Scrivi un commento">
+        <button id="btnAddComment" class="btn" type="button">Invia</button>
+      </div>
+
+      <div class="row modal-actions">
+        <button id="btnSaveCard" class="btn primary" type="button">Salva</button>
+        <button id="btnDeleteCard" class="btn danger" type="button">Elimina card</button>
+      </div>
+      <p id="cardError" class="error" hidden></p>
+    </div>
+  </div>
+</div>
+
+<!-- Modale invito -->
+<div id="inviteModal" class="modal" hidden>
+  <div class="modal-card small">
+    <div class="modal-head">
+      <h2>Invita qualcuno</h2>
+      <button id="btnCloseInvite" class="btn" type="button">Chiudi</button>
+    </div>
+    <div class="modal-body">
+      <p class="muted">Condividi questo link. Chi lo apre sceglie il proprio nome ed entra nella bacheca.</p>
+      <input id="inviteLink" type="text" readonly>
+      <div class="row">
+        <button id="btnCopyInvite" class="btn" type="button">Copia link</button>
+        <button id="btnRegenInvite" class="btn danger" type="button">Rigenera (il vecchio smette di funzionare)</button>
+      </div>
+      <p id="inviteError" class="error" hidden></p>
+    </div>
+  </div>
+</div>
+
+<!-- Modale bacheca (admin) -->
+<div id="boardModal" class="modal" hidden>
+  <div class="modal-card small">
+    <div class="modal-head">
+      <h2>Gestisci bacheca</h2>
+      <button id="btnCloseBoard" class="btn" type="button">Chiudi</button>
+    </div>
+    <div class="modal-body">
+      <label class="field">
+        <span>Nome bacheca</span>
+        <input id="boardNameInput" type="text" maxlength="80">
+      </label>
+      <div class="row">
+        <button id="btnRenameBoard" class="btn" type="button">Rinomina</button>
+        <button id="btnDeleteBoard" class="btn danger" type="button">Elimina bacheca</button>
+      </div>
+      <h3>Membri</h3>
+      <ul id="membersList" class="members-list"></ul>
+      <p id="boardError" class="error" hidden></p>
+    </div>
+  </div>
+</div>
+
+<script src="/boards/app.js"></script>
+</body>
+</html>
