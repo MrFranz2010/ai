@@ -196,6 +196,8 @@ import local_files
 import model_router
 import dock_store
 import dock_routes
+import board_store
+import board_routes
 import self_awareness
 import bot_pipelines
 import camera_service, local_apps_service, tool_text
@@ -215,7 +217,7 @@ for _feature_module in (
     user_state,
     config_service, provider_service, search_service, telegram_service, weather_service,
     local_ai, self_awareness, command_guard, local_files, model_router,
-    dock_store, dock_routes,
+    dock_store, dock_routes, board_store, board_routes,
 ):
     _feature_module.runtime = _runtime()
 del _feature_module
@@ -698,6 +700,7 @@ HUB_FILE = CONFIG_FILE.with_name("hub.json")
 AUTH_FILE = CONFIG_FILE.with_name("nokk-auth.json")
 DOCK_CALENDAR_FILE = CONFIG_FILE.with_name("calendar_events.json")
 DOCK_TASKS_FILE = CONFIG_FILE.with_name("tasks.json")
+BOARDS_FILE = CONFIG_FILE.with_name("boards.json")
 AUTH = web_auth.AuthGate(
     state_file=lambda: AUTH_FILE,
     username=WEB_USERNAME,
@@ -5736,7 +5739,11 @@ class AppHandler(BaseHTTPRequestHandler):
         token = request_state.bind(personal_data.data_username(self._current_user()))
         try:
             if self.path.startswith(API_PREFIX):
-                dock_routes.patch(self, _runtime())
+                path = self.path.split("?", 1)[0]
+                if path.startswith("/api/v1/boards") or path.startswith("/api/v1/lists") or path.startswith("/api/v1/cards"):
+                    board_routes.patch(self, _runtime())
+                else:
+                    dock_routes.patch(self, _runtime())
                 return
             self._send_json(404, {"error": "Endpoint non trovato."})
         finally:
@@ -5746,7 +5753,11 @@ class AppHandler(BaseHTTPRequestHandler):
         token = request_state.bind(personal_data.data_username(self._current_user()))
         try:
             if self.path.startswith(API_PREFIX):
-                dock_routes.delete(self, _runtime())
+                path = self.path.split("?", 1)[0]
+                if path.startswith("/api/v1/boards") or path.startswith("/api/v1/lists") or path.startswith("/api/v1/cards"):
+                    board_routes.delete(self, _runtime())
+                else:
+                    dock_routes.delete(self, _runtime())
                 return
             self._send_json(404, {"error": "Endpoint non trovato."})
         finally:
@@ -6606,8 +6617,14 @@ class AppHandler(BaseHTTPRequestHandler):
         # letture non devono consumare il limite di richieste della chiave,
         # altrimenti una risposta lenta esaurisce il limite e il client si
         # ferma con 429 prima che il job finisca.
-        if self._api_key_record(rate_limit=job_match is None) is None:
-            return
+        _is_board_path = (
+            path.startswith("/api/v1/boards")
+            or path.startswith("/api/v1/lists")
+            or path.startswith("/api/v1/cards")
+        )
+        if not _is_board_path:
+            if self._api_key_record(rate_limit=job_match is None) is None:
+                return
         if path == "/api/v1/planner":
             with config_lock:
                 payload = {
@@ -6617,6 +6634,8 @@ class AppHandler(BaseHTTPRequestHandler):
             self._send_json(200, payload)
             return
         if dock_routes.handle_get(self, _runtime()):
+            return
+        if board_routes.handle_get(self, _runtime()):
             return
         if path == "/api/v1/workflows":
             self._send_json(200, {
@@ -6664,8 +6683,32 @@ class AppHandler(BaseHTTPRequestHandler):
     def _handle_api_post(self):
         self._api_cors = True
         path = self.path.split("?", 1)[0]
-        if self._api_key_record() is None:
+        # Rotte pubbliche del gestore bacheche (senza chiave API).
+        if path in ("/api/v1/boards", "/api/v1/boards/join"):
+            try:
+                data = self._read_json()
+                if not isinstance(data, dict):
+                    raise ValueError("Il corpo della richiesta deve essere un oggetto JSON.")
+                if path == "/api/v1/boards":
+                    board_routes.create_board(self, _runtime(), data)
+                else:
+                    board_routes.join_board(self, _runtime(), data)
+            except ValueError as error:
+                self._send_json(400, {"error": str(error)})
+            except RuntimeError as error:
+                self._send_json(502, {"error": str(error)})
+            except Exception as error:  # noqa: BLE001
+                self.log_error("Errore imprevisto su %s: %r", self.path, error)
+                self._send_json(500, {"error": "Errore interno del server. Riprova."})
             return
+        _is_board_path = (
+            path.startswith("/api/v1/boards")
+            or path.startswith("/api/v1/lists")
+            or path.startswith("/api/v1/cards")
+        )
+        if not _is_board_path:
+            if self._api_key_record() is None:
+                return
         try:
             data = self._read_json()
             if not isinstance(data, dict):
@@ -6688,6 +6731,8 @@ class AppHandler(BaseHTTPRequestHandler):
             elif path == "/api/v1/planner":
                 self._save_planner(data)
             elif dock_routes.handle_post(self, _runtime(), data):
+                pass
+            elif board_routes.handle_post(self, _runtime(), data):
                 pass
             elif path == "/api/v1/workflows":
                 self._save_workflow(data)

@@ -12,6 +12,7 @@ from urllib.request import Request, urlopen
 import api_access
 import app
 import dock_store
+import board_store
 
 
 class ApiTests(unittest.TestCase):
@@ -27,6 +28,7 @@ class ApiTests(unittest.TestCase):
         app.API_FILE = base / "api.json"
         app.DOCK_CALENDAR_FILE = base / "calendar_events.json"
         app.DOCK_TASKS_FILE = base / "tasks.json"
+        app.BOARDS_FILE = base / "boards.json"
         cls.server = ThreadingHTTPServer(("127.0.0.1", 0), app.AppHandler)
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
@@ -49,6 +51,7 @@ class ApiTests(unittest.TestCase):
             app.API_FILE,
             app.DOCK_CALENDAR_FILE,
             app.DOCK_TASKS_FILE,
+            app.BOARDS_FILE,
         ):
             path.unlink(missing_ok=True)
         with app.config_lock:
@@ -58,6 +61,7 @@ class ApiTests(unittest.TestCase):
             app.planner.update(app.default_planner())
             dock_store._calendar_events[:] = []
             dock_store._tasks[:] = []
+            board_store._boards[:] = []
         with app.api_lock:
             app.api_config.clear()
             app.api_config.update(app.default_api_config())

@@ -72,6 +72,48 @@ curl -X POST http://127.0.0.1:8765/api/v1/memory \
 `/jobs/{id}` finché `status` diventa `done` o `failed`. Gli allegati PDF/DOCX
 restituiscono `{"text": "..."}` e devono essere più piccoli di 4 MB.
 
+## Bacheche (task di gruppo, stile Trello)
+
+File dati: `boards.json` accanto a `config.json`. Accesso tramite gettone
+personale della bacheca (header `X-Board-Token`) oppure chiave API (amministratore
+server). Le rotte di ingresso sono pubbliche.
+
+| Metodo | Percorso | Descrizione |
+| --- | --- | --- |
+| POST | `/boards` | crea bacheca `{name, creator}` → `{board, token, invite_code}` |
+| POST | `/boards/join` | ingresso con codice `{code, name}` → `{board_id, token}` |
+| GET | `/boards` | elenco bacheche (solo chiave API) |
+| GET | `/boards/{id}` | dettaglio bacheca (liste, card, membri) |
+| PATCH | `/boards/{id}` | rinomina `{name}` (admin bacheca) |
+| DELETE | `/boards/{id}` | elimina bacheca (admin bacheca) |
+| GET | `/boards/{id}/invite` | codice invito (admin) |
+| POST | `/boards/{id}/invite/regenerate` | rigenera codice invito (admin) |
+| GET | `/boards/{id}/members` | elenco membri |
+| PATCH | `/boards/{id}/members/{id}` | cambia ruolo `{role}` (admin) |
+| DELETE | `/boards/{id}/members/{id}` | rimuove membro (admin) |
+| GET | `/boards/{id}/lists` | elenco liste |
+| POST | `/boards/{id}/lists` | crea lista `{name}` (admin) |
+| POST | `/boards/{id}/lists/reorder` | riordina `{order: [id,...]}` (admin) |
+| PATCH | `/lists/{id}` | rinomina/posizione `{name, position}` |
+| DELETE | `/lists/{id}` | elimina lista (admin) |
+| GET | `/lists/{id}` | dettaglio lista |
+| GET | `/boards/{id}/cards` | ricerca/filtri `?member=&label=&due=&q=` |
+| POST | `/lists/{id}/cards` | crea card `{title, description, label, color, due, assignee, ...}` |
+| POST | `/lists/{id}/cards/reorder` | riordina `{order}` |
+| GET | `/cards/{id}` | dettaglio card |
+| PATCH | `/cards/{id}` | modifica/sposta `{title, description, list_id, position, done, ...}` |
+| DELETE | `/cards/{id}` | elimina card |
+| POST | `/cards/{id}/move` | sposta `{list_id, position}` |
+| GET | `/cards/{id}/comments` | elenco commenti |
+| POST | `/cards/{id}/comments` | aggiunge commento `{text, author}` |
+| DELETE | `/cards/{id}/comments/{id}` | elimina commento (autore o admin) |
+| GET | `/cards/{id}/checklist` | voci checklist |
+| POST | `/cards/{id}/checklist` | aggiunge voce `{text}` |
+| PATCH | `/cards/{id}/checklist/{id}` | aggiorna `{text, done}` |
+| DELETE | `/cards/{id}/checklist/{id}` | elimina voce |
+| GET | `/boards/{id}/my-cards?member=&view=todo|today|overdue` | card assegnate a me |
+| GET | `/boards/{id}/activity?limit=50` | attività recente |
+
 `GET /jobs/{id}` non consuma il limite di richieste della chiave API: il client
 può chiedere lo stato ogni 700 ms senza prendere 429 prima della fine del job.
 
