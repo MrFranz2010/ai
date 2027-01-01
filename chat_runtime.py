@@ -32,7 +32,9 @@ def _build_chat_context(runtime, messages, active_config, mode):
     recent_user_text = "\n".join(
         user_texts[-runtime.RECENT_USER_MESSAGES_FOR_ROUTING:]
     )
-    planner_requested = runtime.has_explicit_planner_intent(user_text)
+    planner_requested = runtime.has_explicit_planner_intent(
+        user_text, messages=messages,
+    )
     app_code_request = (
         runtime.has_app_code_intent(recent_user_text) and not planner_requested
     )
@@ -651,6 +653,7 @@ def run_chat_job(runtime, job_id, messages, active_config, mode=None):
                     try:
                         app_result = runtime.execute_app_tool(
                             call["name"], arguments, user_text,
+                            messages=messages,
                         )
                         if (
                             isinstance(app_result, dict)

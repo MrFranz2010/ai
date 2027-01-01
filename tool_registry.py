@@ -510,7 +510,9 @@ def _tool_run_background_task(runtime, arguments, user_text):
     )
 
 
-def execute_app_tool(runtime, name, arguments, user_text=None):
+def execute_app_tool(runtime, name, arguments, user_text=None,
+                    messages=None, conversation=None, history=None,
+                    context=None, **kwargs):
     if not isinstance(arguments, dict):
         raise ValueError("Argomenti dello strumento non validi.")
     if name == "create_pull_request":
@@ -518,10 +520,27 @@ def execute_app_tool(runtime, name, arguments, user_text=None):
     else:
         cleaned_arguments = tool_text.clean_args(arguments)
     arguments = _normalize_arguments(name, cleaned_arguments)
+    collected_messages = None
+    for candidate in (messages, conversation, history, context):
+        if candidate is not None:
+            collected_messages = (
+                candidate if collected_messages is None
+                else list(collected_messages) + (
+                    list(candidate) if isinstance(candidate, (list, tuple))
+                    else [candidate]
+                )
+            )
+    if collected_messages is None:
+        for value in kwargs.values():
+            if isinstance(value, (list, tuple, str, dict)):
+                collected_messages = value
+                break
     if (
         user_text is not None
         and runtime._is_planner_mutation(name, arguments)
-        and not runtime.has_explicit_planner_intent(user_text)
+        and not runtime.has_explicit_planner_intent(
+            user_text, messages=collected_messages,
+        )
     ):
         raise ValueError(
             "Calendario e attività non modificati: manca una richiesta "

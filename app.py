@@ -4977,18 +4977,12 @@ def has_ambiguous_topic_intent(text):
         and not has_app_code_intent(text)
     )
 
-def has_explicit_planner_intent(text):
-    """Return True only for an explicit request to change calendar or tasks."""
-    if not isinstance(text, str) or not text.strip():
-        return False
-    words = set(re.findall(r"[a-zà-ÿ0-9'-]+", text.casefold()))
-    if "ricordami" in words or "remind" in words:
-        return True
-    if not (words & PLANNER_MUTATION_WORDS and words & PLANNER_INTENT_WORDS):
-        return False
-    if words & TERMINAL_CONTEXT_WORDS and not (words & STRONG_PLANNER_WORDS):
-        return False
-    return True
+from planner_intent import (
+    has_explicit_planner_intent as _has_explicit_planner_intent,
+    PLANNER_CONFIRMATION_WORDS,
+    PLANNER_PROPOSAL_KEYWORDS,
+)
+has_explicit_planner_intent = _has_explicit_planner_intent
 
 def _is_planner_mutation(name, arguments):
     if not isinstance(arguments, dict):
@@ -4999,8 +4993,14 @@ def _is_planner_mutation(name, arguments):
         return arguments.get("action") in {"create", "delete"}
     return False
 
-def execute_app_tool(name, arguments, user_text=None):
-    return _execute_app_tool(_runtime(), name, arguments, user_text)
+def execute_app_tool(name, arguments, user_text=None, messages=None,
+                     conversation=None, history=None, context=None,
+                     **kwargs):
+    return _execute_app_tool(
+        _runtime(), name, arguments, user_text,
+        messages=messages, conversation=conversation, history=history,
+        context=context, **kwargs,
+    )
 
 def import_calendar_events(data):
     """Merge VEVENT drafts from an uploaded .ics into the local planner."""
