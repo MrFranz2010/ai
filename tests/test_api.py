@@ -1,4 +1,5 @@
 import json
+import shutil
 import tempfile
 import time
 import threading
@@ -13,6 +14,7 @@ import api_access
 import app
 import dock_store
 import board_store
+import personal_data
 
 
 class ApiTests(unittest.TestCase):
@@ -68,6 +70,10 @@ class ApiTests(unittest.TestCase):
         app.api_rate_limiter.reset()
         with app.chat_jobs_lock:
             app.chat_jobs.clear()
+        shutil.rmtree(app.CONFIG_FILE.parent / "users", ignore_errors=True)
+        app.CONFIG_FILE.with_name("user_data.json").unlink(missing_ok=True)
+        personal_data.reset_cache()
+        personal_data.set_current_user("")
 
     def send(self, path, payload=None, key=None, method="POST", headers=None):
         body = None if payload is None else json.dumps(payload).encode("utf-8")
@@ -349,6 +355,89 @@ class ApiTests(unittest.TestCase):
         finally:
             gateway.shutdown()
             gateway.server_close()
+
+    def create_user_key(self, username="jenny"):
+        record, secret = api_access.make_api_key_record("Utente")
+        folder = app.CONFIG_FILE.parent / "users" / username
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "api.json").write_text(
+            json.dumps({"enabled": True, "keys": [record]}), encoding="utf-8"
+        )
+        return secret
+
+    def test_a_user_api_key_chat_job_belongs_to_the_key_owner(self):
+        with app.config_lock:
+            app.config.update(app.validate_config(
+                "custom",
+                "server-model",
+                "server-secret",
+                workspace=str(app.APP_DIR),
+                system_prompt="Prompt del server.",
+                base_url="http://127.0.0.1:9/v1",
+            ))
+        personal_data.save_personal("jenny", {
+            "provider": "openai",
+            "model": "gpt-4o-mini",
+            "api_key": "sk-jenny",
+            "base_url": "",
+        })
+        key = self.create_user_key("jenny")
+        with (
+            patch("app.urlopen", side_effect=TimeoutError("stop")),
+            patch("app.time.sleep"),
+        ):
+            status, started, _ = self.send(
+                "/api/v1/chat",
+                {"messages": [{"role": "user", "content": "Ciao"}]},
+                key=key,
+            )
+            self.assertEqual(status, 202)
+            job_id = started["job_id"]
+            status, job, _ = self.send(
+                f"/api/v1/jobs/{job_id}", method="GET", key=key
+            )
+            self.assertEqual(status, 200, job)
+            status, listing, _ = self.send(
+                "/api/v1/jobs", method="GET", key=key
+            )
+            self.assertEqual(status, 200)
+        with app.chat_jobs_lock:
+            stored = dict(app.chat_jobs[job_id])
+        self.assertEqual(stored["user"], "jenny")
+        self.assertEqual(stored["provider"], "openai")
+        self.assertEqual(stored["model"], "gpt-4o-mini")
+        self.assertIn(job_id, [item["id"] for item in listing["jobs"]])
+
+    def test_a_server_api_key_chat_job_still_works(self):
+        with app.config_lock:
+            app.config.update(app.validate_config(
+                "custom",
+                "server-model",
+                "server-secret",
+                workspace=str(app.APP_DIR),
+                system_prompt="Prompt del server.",
+                base_url="http://127.0.0.1:9/v1",
+            ))
+        key = self.create_key("Server")
+        with (
+            patch("app.urlopen", side_effect=TimeoutError("stop")),
+            patch("app.time.sleep"),
+        ):
+            status, started, _ = self.send(
+                "/api/v1/chat",
+                {"messages": [{"role": "user", "content": "Ciao"}]},
+                key=key,
+            )
+            self.assertEqual(status, 202)
+            job_id = started["job_id"]
+            status, job, _ = self.send(
+                f"/api/v1/jobs/{job_id}", method="GET", key=key
+            )
+            self.assertEqual(status, 200, job)
+        with app.chat_jobs_lock:
+            stored = dict(app.chat_jobs[job_id])
+        self.assertEqual(stored["user"], "")
+        self.assertEqual(stored["model"], "server-model")
 
     def test_an_unknown_job_is_reported(self):
         key = self.create_key()

@@ -5331,9 +5331,26 @@ class AppHandler(BaseHTTPRequestHandler):
             return user
         return self._basic_user()
 
+    def _api_key_owner_name(self):
+        """Proprietario della chiave API della richiesta, se c'è."""
+        return getattr(self, "_api_key_owner", None)
+
+    def _data_user(self):
+        """Utente i cui dati usare: sessione web o proprietario della chiave."""
+        owner = self._api_key_owner_name()
+        if owner is not None:
+            return owner
+        return personal_data.data_username(self._current_user())
+
     def _permissions(self):
-        user = self._current_user()
+        owner = self._api_key_owner_name()
+        if owner:
+            user = AUTH.get_user(owner) if AUTH.enabled else None
+        else:
+            user = self._current_user()
         if not user:
+            if not AUTH.enabled:
+                return set(web_auth.PERMISSIONS)
             return set()
         if user.get("role") == web_auth.ROLE_ADMIN:
             return set(web_auth.PERMISSIONS)
@@ -5694,11 +5711,15 @@ class AppHandler(BaseHTTPRequestHandler):
         self._send_json(404, {"error": "Endpoint non trovato."})
 
     def _effective_config(self):
-        effective = personal_data.effective_for(self._current_user())
-        effective["__user"] = personal_data.data_username(self._current_user())
+        username = self._data_user()
+        with config_lock:
+            base = config.copy()
+        effective = personal_data.effective_config(username, base)
+        effective["__user"] = username
         return effective
 
     def do_GET(self):
+        self._api_key_owner = None
         if local_apps_service.intercept(self, _runtime()) or not self._require_web_auth():
             return
         token = request_state.bind(personal_data.data_username(self._current_user()))
@@ -5729,6 +5750,7 @@ class AppHandler(BaseHTTPRequestHandler):
             self._head_only = False
 
     def do_POST(self):
+        self._api_key_owner = None
         token = request_state.bind(personal_data.data_username(self._current_user()))
         try:
             dispatch_post(self, _runtime())
@@ -6598,6 +6620,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 return None
             self._send_json(401, {"error": "Chiave API mancante o non valida."})
             return None
+        self._api_key_owner = owner
         personal_data.use_api_owner(owner)
         if rate_limit and not api_rate_limiter.allow(record["id"]):
             self._send_json(429, {
