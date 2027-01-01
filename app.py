@@ -5345,7 +5345,8 @@ class AppHandler(BaseHTTPRequestHandler):
     def _permissions(self):
         owner = self._api_key_owner_name()
         if owner:
-            user = AUTH.get_user(owner) if AUTH.enabled else None
+            getter = getattr(AUTH, "get_user", None)
+            user = getter(owner) if (getter is not None and AUTH.enabled) else None
         else:
             user = self._current_user()
         if not user:
@@ -5699,6 +5700,8 @@ class AppHandler(BaseHTTPRequestHandler):
             raise ValueError("Il corpo della richiesta deve essere JSON valido.") from None
 
     def do_OPTIONS(self):
+        self._api_key_owner = None
+        personal_data.set_current_user("")
         if local_apps_service.intercept(self, _runtime()) or not self._require_web_auth():
             return
         if self.path.startswith(API_PREFIX):
@@ -5720,6 +5723,7 @@ class AppHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         self._api_key_owner = None
+        personal_data.set_current_user("")
         if local_apps_service.intercept(self, _runtime()) or not self._require_web_auth():
             return
         token = request_state.bind(personal_data.data_username(self._current_user()))
@@ -5730,6 +5734,8 @@ class AppHandler(BaseHTTPRequestHandler):
 
     def do_HEAD(self):
         """Risponde alle sonde HEAD senza scaricare la pagina."""
+        self._api_key_owner = None
+        personal_data.set_current_user("")
         if self.path.split("?", 1)[0] == "/api/health":
             self._head_only = True
             try:
@@ -5751,6 +5757,7 @@ class AppHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         self._api_key_owner = None
+        personal_data.set_current_user("")
         token = request_state.bind(personal_data.data_username(self._current_user()))
         try:
             dispatch_post(self, _runtime())
@@ -5758,6 +5765,8 @@ class AppHandler(BaseHTTPRequestHandler):
             request_state.unbind(token)
 
     def do_PATCH(self):
+        self._api_key_owner = None
+        personal_data.set_current_user("")
         token = request_state.bind(personal_data.data_username(self._current_user()))
         try:
             if self.path.startswith(API_PREFIX):
@@ -5772,6 +5781,8 @@ class AppHandler(BaseHTTPRequestHandler):
             request_state.unbind(token)
 
     def do_DELETE(self):
+        self._api_key_owner = None
+        personal_data.set_current_user("")
         token = request_state.bind(personal_data.data_username(self._current_user()))
         try:
             if self.path.startswith(API_PREFIX):
@@ -6116,7 +6127,7 @@ class AppHandler(BaseHTTPRequestHandler):
         self._send_json(200, result)
 
     def _save_config(self, data):
-        username = personal_data.data_username(self._current_user())
+        username = self._data_user()
         current_config = self._effective_config()
         data, locked_fields = filter_config_submission(data, self._permissions())
         if username:
